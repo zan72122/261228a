@@ -1,0 +1,2925 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Cat Paw Table Pusher 3D</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 35%, #f3dfc1 0%, #d8b589 65%, #b98e5c 100%);
+      touch-action: none;
+    }
+    #app {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      touch-action: none;
+    }
+    #game-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+      cursor: grab;
+    }
+    #game-canvas:active {
+      cursor: grabbing;
+    }
+    .icon-hud {
+      position: fixed;
+      top: 16px;
+      right: 16px;
+      display: flex;
+      gap: 12px;
+      z-index: 20;
+      pointer-events: auto;
+    }
+    .icon-btn {
+      width: 54px;
+      height: 54px;
+      border-radius: 50%;
+      border: 2.5px solid rgba(255, 255, 255, 0.9);
+      background: rgba(255, 246, 230, 0.88);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      box-shadow: 0 6px 18px rgba(72, 42, 16, 0.24), inset 0 2px 4px rgba(255, 255, 255, 0.9);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: transform 0.16s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.2s ease, box-shadow 0.2s ease;
+      touch-action: manipulation;
+    }
+    .icon-btn:hover {
+      transform: scale(1.07);
+      background: rgba(255, 252, 245, 0.98);
+    }
+    .icon-btn:active {
+      transform: scale(0.92);
+    }
+    .icon-btn svg {
+      width: 27px;
+      height: 27px;
+      stroke: #4e321b;
+      fill: none;
+      stroke-width: 2.4;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      pointer-events: none;
+    }
+    .icon-btn.pulse-ready {
+      background: #ffd54f;
+      border-color: #ffffff;
+      animation: pulseGlow 1.15s infinite ease-in-out;
+    }
+    @keyframes pulseGlow {
+      0%, 100% {
+        transform: scale(1);
+        box-shadow: 0 6px 20px rgba(214, 128, 12, 0.42), 0 0 0 0 rgba(255, 196, 46, 0.72);
+      }
+      50% {
+        transform: scale(1.12);
+        box-shadow: 0 8px 26px rgba(214, 128, 12, 0.62), 0 0 0 12px rgba(255, 196, 46, 0);
+      }
+    }
+    .hidden-icon {
+      display: none;
+    }
+  </style>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+  <div id="app">
+    <canvas id="game-canvas"></canvas>
+    <div class="icon-hud">
+      <button id="btn-sound" class="icon-btn" type="button" aria-label="Sound">
+        <svg id="svg-sound-on" viewBox="0 0 24 24">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="#f5a623"></polygon>
+          <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+          <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+        </svg>
+        <svg id="svg-sound-off" class="hidden-icon" viewBox="0 0 24 24">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="#bfb2a3"></polygon>
+          <line x1="22" y1="9" x2="16" y2="15"></line>
+          <line x1="16" y1="9" x2="22" y2="15"></line>
+        </svg>
+      </button>
+      <button id="btn-reset" class="icon-btn" type="button" aria-label="Replay">
+        <svg viewBox="0 0 24 24">
+          <polyline points="23 4 23 10 17 10"></polyline>
+          <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      /* =====================================================================
+       * 1. NUMERICAL QUANTITIES & CORE CONSTANTS (核の指示文の数値・物量定義)
+       * ===================================================================== */
+      const QUANTITIES = Object.freeze({
+        ACCUMULATION_TYPES: 2,         // 2種類の主蓄積: (1) 猫の小さな王冠, (2) 飼い主の灰色のためいき雲 (+ 床の落下物蓄積)
+        CROWN_PER_DROPPED_ITEM: 1,     // 物を1つ突き落とすたび小さな王冠が「1つずつ」積み上がる
+        MAX_CROWNS_FOR_TILT: 10,       // 王冠10個到達で猫がテーブル(家具)ごと傾け始めるフィナーレ
+        CLOUD_PER_INCIDENT: 1,         // ためいき雲は1回のため息/発覚ごとに1つ積もる
+        MAX_SIGH_CLOUDS_FOR_TAPE: 5,   // ためいき雲5個到達で飼い主が全ての物をテープで固定し猫がふてくされる
+        STAGE_COUNT: 4,                // 4段階構成: 1.序盤(小物) -> 2.中盤(警戒&ケーキ/時計) -> 3.終盤(厳戒&特大連鎖) -> 4.決着段階
+        STAGE2_CROWN_THRESHOLD: 3,     // 王冠3個で第2段階へ昇格
+        STAGE3_CROWN_THRESHOLD: 7,     // 王冠7個で第3段階へ昇格
+        INITIAL_TABLE_ITEMS: 6,        // 第1段階の初期テーブル配置数: 軽い小物6個
+        STAGE2_TARGET_ITEMS: 7,        // 第2段階のテーブル同時維持数: 7個
+        STAGE3_TARGET_ITEMS: 8,        // 第3段階のテーブル同時維持数: 8個
+        AVALANCHE_BONUS_ITEMS: 8,      // 王冠満タン時の家具傾斜フィーバーで追加滑落するボーナス物量: 8個
+        MAX_FLOOR_PILE_ITEMS: 28,      // 床に消えずに溜まり続ける3D落下物の最大保持数
+        PARTICLES_PER_DROP_LIGHT: 14,  // 軽い小物落下時の3Dパーティクル数
+        PARTICLES_PER_DROP_HEAVY: 30,  // 大物(ケーキ・時計・花瓶)落下時の3Dパーティクル数
+        TABLE_WIDTH: 3.50,
+        TABLE_DEPTH: 2.28,
+        TABLE_TOP_Y: 1.65,
+        TABLE_THICKNESS: 0.14,
+        GAZE_STEALTH_MAX: 0.40,        // ownerGazeLevel < 0.40 : 完全よそ見(安全タイミング)
+        GAZE_CAUTION_MAX: 0.75,        // 0.40 <= ownerGazeLevel < 0.75 : 半警戒(大物落下で騒ぎ&雲+1)
+        TAP_PUSH_STEP: 0.34,           // タップ1回で必ず端へ向かって前進する基本距離(m)
+        CAUGHT_NUDGE_STEP: 0.09        // 直視中に触れた際も少しだけ端へ動いた瞬間に制止される前進距離(m)
+      });
+
+      const TABLE_HALF_W = QUANTITIES.TABLE_WIDTH * 0.5;
+      const TABLE_HALF_D = QUANTITIES.TABLE_DEPTH * 0.5;
+
+      /* Deterministic PRNG */
+      let rngSeed = 20261228;
+      function nextRand() {
+        rngSeed = (rngSeed * 1664525 + 1013904223) >>> 0;
+        return rngSeed / 4294967296;
+      }
+      function randRange(min, max) {
+        return min + (max - min) * nextRand();
+      }
+
+      /* =====================================================================
+       * 2. PROCEDURAL WEB AUDIO ENGINE (文字なし・効果音とBGMの厚み)
+       * ===================================================================== */
+      class ProceduralSoundEngine {
+        constructor() {
+          this.ctx = null;
+          this.muted = false;
+          this.masterGain = null;
+          this.bgmGain = null;
+          this.sfxGain = null;
+          this.bgmTimer = 0;
+          this.bgmStep = 0;
+          this.started = false;
+        }
+
+        ensureStarted() {
+          if (!this.ctx) {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtx) return;
+            this.ctx = new AudioCtx();
+            this.masterGain = this.ctx.createGain();
+            this.masterGain.gain.value = this.muted ? 0 : 0.85;
+            this.masterGain.connect(this.ctx.destination);
+
+            this.bgmGain = this.ctx.createGain();
+            this.bgmGain.gain.value = 0.13;
+            this.bgmGain.connect(this.masterGain);
+
+            this.sfxGain = this.ctx.createGain();
+            this.sfxGain.gain.value = 0.9;
+            this.sfxGain.connect(this.masterGain);
+          }
+          if (this.ctx && this.ctx.state === 'suspended') {
+            this.ctx.resume().catch(() => {});
+          }
+          this.started = true;
+        }
+
+        toggleMute() {
+          this.ensureStarted();
+          this.muted = !this.muted;
+          if (this.masterGain && this.ctx) {
+            this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.85, this.ctx.currentTime, 0.03);
+          }
+          return this.muted;
+        }
+
+        duckBgm(durationSec) {
+          if (!this.ctx || !this.bgmGain) return;
+          const now = this.ctx.currentTime;
+          this.bgmGain.gain.cancelScheduledValues(now);
+          this.bgmGain.gain.setTargetAtTime(0.035, now, 0.02);
+          this.bgmGain.gain.setTargetAtTime(0.13, now + durationSec, 0.25);
+        }
+
+        updateBgm(dt, stage, isTerminal, terminalId) {
+          if (!this.started || !this.ctx || this.muted || this.ctx.state !== 'running') return;
+          const stepInterval = isTerminal
+            ? (terminalId === 'TERMINAL_TAPE_LOCKDOWN_SULK' ? 0.65 : 0.22)
+            : (stage === 1 ? 0.42 : stage === 2 ? 0.35 : 0.28);
+          this.bgmTimer += dt;
+          if (this.bgmTimer < stepInterval) return;
+          this.bgmTimer -= stepInterval;
+
+          const sneakyNotes = [349.23, 0, 440.0, 523.25, 0, 440.0, 392.0, 0, 349.23, 587.33, 523.25, 0, 466.16, 440.0, 392.0, 0];
+          const sulkNotes = [293.66, 0, 277.18, 0, 261.63, 0, 246.94, 0];
+          const feverNotes = [523.25, 659.25, 783.99, 1046.5, 783.99, 659.25, 587.33, 783.99];
+
+          const seq = isTerminal
+            ? (terminalId === 'TERMINAL_TAPE_LOCKDOWN_SULK' ? sulkNotes : feverNotes)
+            : sneakyNotes;
+          const freq = seq[this.bgmStep % seq.length];
+          this.bgmStep++;
+          if (!freq) return;
+
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const g = this.ctx.createGain();
+          osc.type = isTerminal && terminalId !== 'TERMINAL_TAPE_LOCKDOWN_SULK' ? 'triangle' : 'sine';
+          osc.frequency.setValueAtTime(freq, now);
+          g.gain.setValueAtTime(0.001, now);
+          g.gain.linearRampToValueAtTime(0.22, now + 0.015);
+          g.gain.exponentialRampToValueAtTime(0.001, now + stepInterval * 0.85);
+          osc.connect(g);
+          g.connect(this.bgmGain);
+          osc.start(now);
+          osc.stop(now + stepInterval * 0.9);
+        }
+
+        playTone(freqStart, freqEnd, duration, type, gainVal, delaySec) {
+          if (!this.ctx || this.muted) return;
+          const now = this.ctx.currentTime + (delaySec || 0);
+          const osc = this.ctx.createOscillator();
+          const g = this.ctx.createGain();
+          osc.type = type || 'sine';
+          osc.frequency.setValueAtTime(freqStart, now);
+          if (freqEnd && freqEnd !== freqStart) {
+            osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), now + duration);
+          }
+          g.gain.setValueAtTime(0.001, now);
+          g.gain.linearRampToValueAtTime(gainVal || 0.25, now + 0.012);
+          g.gain.exponentialRampToValueAtTime(0.001, now + duration);
+          osc.connect(g);
+          g.connect(this.sfxGain);
+          osc.start(now);
+          osc.stop(now + duration + 0.02);
+        }
+
+        playNoiseBurst(duration, filterFreq, gainVal, delaySec) {
+          if (!this.ctx || this.muted) return;
+          const now = this.ctx.currentTime + (delaySec || 0);
+          const sampleCount = Math.max(1, Math.floor(this.ctx.sampleRate * duration));
+          const buf = this.ctx.createBuffer(1, sampleCount, this.ctx.sampleRate);
+          const data = buf.getChannelData(0);
+          for (let i = 0; i < sampleCount; i++) {
+            data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (sampleCount * 0.45));
+          }
+          const src = this.ctx.createBufferSource();
+          src.buffer = buf;
+          const filter = this.ctx.createBiquadFilter();
+          filter.type = 'bandpass';
+          filter.frequency.value = filterFreq || 900;
+          filter.Q.value = 1.4;
+          const g = this.ctx.createGain();
+          g.gain.setValueAtTime(gainVal || 0.22, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + duration);
+          src.connect(filter);
+          filter.connect(g);
+          g.connect(this.sfxGain);
+          src.start(now);
+        }
+
+        playPawPush(weight) {
+          this.ensureStarted();
+          const base = 260 - Math.min(110, (weight || 1) * 35);
+          this.playTone(base, base * 1.35, 0.09, 'triangle', 0.16, 0);
+          this.playNoiseBurst(0.06, 650, 0.08, 0);
+        }
+
+        playWhiffTap() {
+          this.ensureStarted();
+          this.playTone(190, 140, 0.07, 'sine', 0.14, 0);
+        }
+
+        playChainHit() {
+          this.ensureStarted();
+          this.playTone(540, 360, 0.08, 'triangle', 0.24, 0);
+          this.playTone(810, 620, 0.07, 'sine', 0.16, 0.03);
+        }
+
+        playItemDrop(kind, chainCount) {
+          this.ensureStarted();
+          const boost = Math.min(1.35, 1 + (chainCount || 0) * 0.15);
+          if (kind === 'plastic_cup') {
+            this.playTone(420, 250, 0.13, 'triangle', 0.24 * boost, 0);
+            this.playTone(510, 340, 0.09, 'triangle', 0.16 * boost, 0.11);
+          } else if (kind === 'paper_ball') {
+            this.playNoiseBurst(0.11, 1600, 0.16 * boost, 0);
+            this.playTone(320, 220, 0.08, 'sine', 0.12, 0.02);
+          } else if (kind === 'toy_pen') {
+            this.playTone(680, 490, 0.08, 'triangle', 0.18 * boost, 0);
+            this.playTone(640, 520, 0.06, 'triangle', 0.13 * boost, 0.09);
+          } else if (kind === 'wood_blocks') {
+            this.duckBgm(0.5);
+            this.playTone(380, 240, 0.11, 'square', 0.16 * boost, 0);
+            this.playTone(480, 310, 0.10, 'triangle', 0.22 * boost, 0.07);
+            this.playTone(590, 370, 0.09, 'triangle', 0.18 * boost, 0.15);
+          } else if (kind === 'shortcake' || kind === 'grand_cake') {
+            this.duckBgm(0.85);
+            const big = kind === 'grand_cake' ? 1.25 : 1.0;
+            this.playTone(170, 430, 0.22, 'sine', 0.34 * big, 0);
+            this.playTone(430, 190, 0.24, 'triangle', 0.28 * big, 0.12);
+            this.playNoiseBurst(0.22, 520, 0.25 * big, 0.02);
+            if (kind === 'grand_cake') {
+              this.playTone(523.25, 783.99, 0.22, 'triangle', 0.24, 0.18);
+              this.playTone(783.99, 1046.5, 0.28, 'triangle', 0.24, 0.30);
+            }
+          } else if (kind === 'alarm_clock') {
+            this.duckBgm(1.2);
+            this.playTone(320, 160, 0.14, 'sawtooth', 0.22, 0);
+            for (let i = 0; i < 7; i++) {
+              this.playTone(i % 2 === 0 ? 1320 : 1560, i % 2 === 0 ? 1280 : 1500, 0.055, 'square', 0.15, 0.06 + i * 0.065);
+            }
+          } else if (kind === 'flower_vase') {
+            this.duckBgm(0.9);
+            this.playTone(740, 360, 0.18, 'triangle', 0.28, 0);
+            this.playNoiseBurst(0.32, 1350, 0.28, 0.04);
+            this.playTone(520, 880, 0.16, 'sine', 0.20, 0.10);
+          }
+        }
+
+        playCrownEarned(crownCount) {
+          this.ensureStarted();
+          const base = 587.33 + Math.min(10, crownCount) * 48;
+          this.playTone(base, base * 1.25, 0.18, 'triangle', 0.24, 0.05);
+          this.playTone(base * 1.5, base * 1.5, 0.22, 'sine', 0.18, 0.14);
+        }
+
+        playSighCloud(cloudCount) {
+          this.ensureStarted();
+          const startF = 310 - cloudCount * 22;
+          this.playNoiseBurst(0.34, 420, 0.20, 0);
+          this.playTone(startF, startF * 0.62, 0.38, 'sawtooth', 0.14, 0.02);
+        }
+
+        playCaughtAlert() {
+          this.ensureStarted();
+          this.duckBgm(0.7);
+          this.playTone(420, 840, 0.14, 'square', 0.16, 0);
+          this.playTone(760, 520, 0.16, 'triangle', 0.18, 0.13);
+        }
+
+        playTapeLockdown() {
+          this.ensureStarted();
+          this.duckBgm(2.0);
+          for (let i = 0; i < 4; i++) {
+            this.playNoiseBurst(0.12, 1900, 0.22, i * 0.14);
+          }
+          this.playTone(311.13, 293.66, 0.28, 'sawtooth', 0.17, 0.55);
+          this.playTone(293.66, 277.18, 0.28, 'sawtooth', 0.17, 0.86);
+          this.playTone(261.63, 196.00, 0.65, 'sawtooth', 0.18, 1.18);
+        }
+
+        playLockedTapeBounce() {
+          this.ensureStarted();
+          this.playTone(240, 180, 0.08, 'square', 0.12, 0);
+        }
+
+        playTableTiltFanfare() {
+          this.ensureStarted();
+          this.duckBgm(2.2);
+          const notes = [523.25, 659.25, 783.99, 1046.5];
+          notes.forEach((n, idx) => {
+            this.playTone(n, n * 1.02, 0.24, 'triangle', 0.25, idx * 0.12);
+          });
+        }
+      }
+
+      const sound = new ProceduralSoundEngine();
+
+      /* =====================================================================
+       * 3. THREE.JS SCENE, PBR MATERIALS, ENVIRONMENT, SHADOWS & CAMERA
+       * ===================================================================== */
+      const canvas = document.getElementById('game-canvas');
+      const renderer = new THREE.WebGLRenderer({
+        canvas: canvas,
+        antialias: true,
+        powerPreference: 'high-performance'
+      });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.outputEncoding = THREE.sRGBEncoding;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 0.92;
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0xead6ba);
+      scene.fog = new THREE.Fog(0xead6ba, 12, 24);
+
+      const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 50);
+      // Slight diagonal 3/4 framing so the cat's cute smug face, stacked crowns, table items, and owner are all richly visible!
+      const camState = {
+        basePos: new THREE.Vector3(0.72, 3.72, 4.38),
+        baseLook: new THREE.Vector3(-0.08, 1.66, -0.22),
+        curPos: new THREE.Vector3(0.72, 3.72, 4.38),
+        curLook: new THREE.Vector3(-0.08, 1.66, -0.22),
+        actionOffset: new THREE.Vector3(0, 0, 0),
+        lookOffset: new THREE.Vector3(0, 0, 0),
+        orbitYaw: 0.16,
+        orbitPitch: 0,
+        dropLeanX: 0,
+        dropLeanZ: 0,
+        shakeAmp: 0
+      };
+      camera.position.copy(camState.curPos);
+      camera.lookAt(camState.curLook);
+
+      /* Balanced Studio/Room PMREM Environment Map for crisp metallic & ceramic reflections without washing out diffuse colors */
+      try {
+        const pmremGen = new THREE.PMREMGenerator(renderer);
+        pmremGen.compileEquirectangularShader();
+        const envScene = new THREE.Scene();
+        envScene.background = new THREE.Color(0x524438);
+
+        const skyPanel = new THREE.Mesh(
+          new THREE.PlaneGeometry(10, 7),
+          new THREE.MeshBasicMaterial({ color: 0x9ec9e2, side: THREE.DoubleSide })
+        );
+        skyPanel.position.set(-6, 4, 0);
+        skyPanel.rotation.y = Math.PI * 0.5;
+        envScene.add(skyPanel);
+
+        const ceilingLight = new THREE.Mesh(
+          new THREE.PlaneGeometry(8, 8),
+          new THREE.MeshBasicMaterial({ color: 0xb8aa96, side: THREE.DoubleSide })
+        );
+        ceilingLight.position.set(0, 7, 0);
+        ceilingLight.rotation.x = Math.PI * 0.5;
+        envScene.add(ceilingLight);
+
+        const warmFloor = new THREE.Mesh(
+          new THREE.PlaneGeometry(16, 16),
+          new THREE.MeshBasicMaterial({ color: 0x3b2818, side: THREE.DoubleSide })
+        );
+        warmFloor.position.set(0, -4, 0);
+        warmFloor.rotation.x = -Math.PI * 0.5;
+        envScene.add(warmFloor);
+
+        const envRT = pmremGen.fromScene(envScene, 0.04);
+        scene.environment = envRT.texture;
+        pmremGen.dispose();
+      } catch (e) {}
+
+      /* Lights: Warm Sun with crisp soft shadows + subtle ambient bounce */
+      const hemiLight = new THREE.HemisphereLight(0xfff4e0, 0x8a5e3b, 0.44);
+      hemiLight.position.set(0, 10, 0);
+      scene.add(hemiLight);
+
+      const sunLight = new THREE.DirectionalLight(0xfff0d4, 1.05);
+      sunLight.position.set(-4.8, 8.2, 4.4);
+      sunLight.castShadow = true;
+      sunLight.shadow.mapSize.width = 2048;
+      sunLight.shadow.mapSize.height = 2048;
+      sunLight.shadow.camera.near = 1.0;
+      sunLight.shadow.camera.far = 22.0;
+      sunLight.shadow.camera.left = -5.5;
+      sunLight.shadow.camera.right = 5.5;
+      sunLight.shadow.camera.top = 5.5;
+      sunLight.shadow.camera.bottom = -5.5;
+      sunLight.shadow.bias = -0.0005;
+      scene.add(sunLight);
+
+      const fillLight = new THREE.PointLight(0xffd6a5, 0.34, 14);
+      fillLight.position.set(3.8, 4.2, 3.4);
+      scene.add(fillLight);
+
+      /* High-Contrast Toy-Diorama PBR Materials */
+      const MATS = {
+        woodTable: new THREE.MeshStandardMaterial({ color: 0x8f5226, roughness: 0.42, metalness: 0.05 }),
+        woodTableTrim: new THREE.MeshStandardMaterial({ color: 0x6b3a17, roughness: 0.46, metalness: 0.05 }),
+        tableRunner: new THREE.MeshStandardMaterial({ color: 0xf4e6cf, roughness: 0.85, metalness: 0.0 }),
+        tableRunnerStripe: new THREE.MeshStandardMaterial({ color: 0xd95d39, roughness: 0.80, metalness: 0.0 }),
+        floorBase: new THREE.MeshStandardMaterial({ color: 0xb57c47, roughness: 0.62, metalness: 0.03 }),
+        floorPlankA: new THREE.MeshStandardMaterial({ color: 0xad743f, roughness: 0.58, metalness: 0.03 }),
+        floorPlankB: new THREE.MeshStandardMaterial({ color: 0xbd834d, roughness: 0.55, metalness: 0.03 }),
+        rugMain: new THREE.MeshStandardMaterial({ color: 0xead2b0, roughness: 0.92, metalness: 0.0 }),
+        rugBorder: new THREE.MeshStandardMaterial({ color: 0xc8553d, roughness: 0.88, metalness: 0.0 }),
+        wallCream: new THREE.MeshStandardMaterial({ color: 0xe6d1b3, roughness: 0.90, metalness: 0.0 }),
+        wainscot: new THREE.MeshStandardMaterial({ color: 0xc6a377, roughness: 0.75, metalness: 0.02 }),
+        catCream: new THREE.MeshStandardMaterial({ color: 0xf7e5c8, roughness: 0.75, metalness: 0.02 }),
+        catGinger: new THREE.MeshStandardMaterial({ color: 0xd96b1f, roughness: 0.74, metalness: 0.02 }),
+        catMocha: new THREE.MeshStandardMaterial({ color: 0x4d2d1b, roughness: 0.78, metalness: 0.02 }),
+        catPink: new THREE.MeshStandardMaterial({ color: 0xf27994, roughness: 0.55, metalness: 0.02 }),
+        eyeDark: new THREE.MeshStandardMaterial({ color: 0x1a110d, roughness: 0.12, metalness: 0.08 }),
+        eyeSparkle: new THREE.MeshBasicMaterial({ color: 0xffffff }),
+        goldCrown: new THREE.MeshStandardMaterial({ color: 0xffc400, roughness: 0.20, metalness: 0.88, emissive: 0x3a2300, emissiveIntensity: 0.20 }),
+        gemRuby: new THREE.MeshPhysicalMaterial({ color: 0xe6194b, roughness: 0.14, metalness: 0.1, clearcoat: 1.0 }),
+        gemCyan: new THREE.MeshPhysicalMaterial({ color: 0x00b4d8, roughness: 0.14, metalness: 0.1, clearcoat: 1.0 }),
+        ownerSkin: new THREE.MeshStandardMaterial({ color: 0xf4be9b, roughness: 0.64, metalness: 0.02 }),
+        ownerCheek: new THREE.MeshStandardMaterial({ color: 0xe86f68, roughness: 0.70, metalness: 0.0 }),
+        ownerSweater: new THREE.MeshStandardMaterial({ color: 0x1f7a6e, roughness: 0.80, metalness: 0.02 }),
+        ownerApron: new THREE.MeshStandardMaterial({ color: 0xf7ead7, roughness: 0.85, metalness: 0.0 }),
+        ownerHair: new THREE.MeshStandardMaterial({ color: 0x422717, roughness: 0.70, metalness: 0.04 }),
+        sighCloud: new THREE.MeshStandardMaterial({ color: 0x6c737f, roughness: 0.88, metalness: 0.04 }),
+        sighCloudDark: new THREE.MeshStandardMaterial({ color: 0x4d535e, roughness: 0.90, metalness: 0.05 }),
+        tapeYellow: new THREE.MeshStandardMaterial({ color: 0xf2be22, roughness: 0.42, metalness: 0.05, side: THREE.DoubleSide }),
+        tapeCore: new THREE.MeshStandardMaterial({ color: 0x8f683c, roughness: 0.75, metalness: 0.02 })
+      };
+
+      function buildCapsuleGroup(radius, length, mat) {
+        const g = new THREE.Group();
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, length, 16), mat);
+        cyl.castShadow = true;
+        cyl.receiveShadow = true;
+        g.add(cyl);
+        const topS = new THREE.Mesh(new THREE.SphereGeometry(radius, 16, 12), mat);
+        topS.position.y = length * 0.5;
+        topS.castShadow = true;
+        g.add(topS);
+        const botS = new THREE.Mesh(new THREE.SphereGeometry(radius, 16, 12), mat);
+        botS.position.y = -length * 0.5;
+        botS.castShadow = true;
+        g.add(botS);
+        return g;
+      }
+
+      /* =====================================================================
+       * 4. BUILD 3D LIVING ROOM, FLOOR, WINDOW, TABLE, CAT & OWNER
+       * ===================================================================== */
+      const worldGroup = new THREE.Group();
+      scene.add(worldGroup);
+
+      /* 4A. Real 3D Floor + Planks + Rug */
+      const floorGroup = new THREE.Group();
+      worldGroup.add(floorGroup);
+
+      const floorBase = new THREE.Mesh(new THREE.BoxGeometry(20, 0.3, 18), MATS.floorBase);
+      floorBase.position.set(0, -0.15, 0);
+      floorBase.receiveShadow = true;
+      floorGroup.add(floorBase);
+
+      for (let i = -9; i <= 9; i++) {
+        const plank = new THREE.Mesh(
+          new THREE.BoxGeometry(0.95, 0.028, 16),
+          i % 2 === 0 ? MATS.floorPlankA : MATS.floorPlankB
+        );
+        plank.position.set(i * 1.0, 0.01, -0.5);
+        plank.receiveShadow = true;
+        floorGroup.add(plank);
+      }
+
+      const rugDisc = new THREE.Mesh(new THREE.CylinderGeometry(3.25, 3.3, 0.035, 44), MATS.rugMain);
+      rugDisc.position.set(0, 0.022, 0.0);
+      rugDisc.receiveShadow = true;
+      floorGroup.add(rugDisc);
+
+      const rugRing = new THREE.Mesh(new THREE.TorusGeometry(3.15, 0.09, 10, 48), MATS.rugBorder);
+      rugRing.rotation.x = Math.PI * 0.5;
+      rugRing.position.set(0, 0.036, 0.0);
+      rugRing.receiveShadow = true;
+      floorGroup.add(rugRing);
+
+      /* 4B. Background 3D Room Walls, Sunlit Window & Sideboard */
+      const backWall = new THREE.Mesh(new THREE.BoxGeometry(20, 9, 0.3), MATS.wallCream);
+      backWall.position.set(0, 4.3, -5.6);
+      backWall.receiveShadow = true;
+      worldGroup.add(backWall);
+
+      const backWainscot = new THREE.Mesh(new THREE.BoxGeometry(20, 1.9, 0.36), MATS.wainscot);
+      backWainscot.position.set(0, 0.95, -5.58);
+      backWainscot.receiveShadow = true;
+      worldGroup.add(backWainscot);
+
+      const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.3, 9, 16), MATS.wallCream);
+      leftWall.position.set(-7.2, 4.3, 0);
+      leftWall.receiveShadow = true;
+      worldGroup.add(leftWall);
+
+      const windowGroup = new THREE.Group();
+      windowGroup.position.set(-7.0, 3.8, -0.6);
+      worldGroup.add(windowGroup);
+      const winSky = new THREE.Mesh(
+        new THREE.BoxGeometry(0.08, 2.5, 3.0),
+        new THREE.MeshBasicMaterial({ color: 0xa2dcf7 })
+      );
+      windowGroup.add(winSky);
+      const winFrameMat = new THREE.MeshStandardMaterial({ color: 0xf7efe2, roughness: 0.5 });
+      const wfTop = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 3.2), winFrameMat);
+      wfTop.position.y = 1.25;
+      const wfBot = wfTop.clone();
+      wfBot.position.y = -1.25;
+      const wfMidH = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 3.0), winFrameMat);
+      const wfMidV = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.5, 0.1), winFrameMat);
+      windowGroup.add(wfTop, wfBot, wfMidH, wfMidV);
+
+      const sideboard = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.45, 0.85), MATS.woodTableTrim);
+      sideboard.position.set(3.2, 0.73, -4.75);
+      sideboard.castShadow = true;
+      sideboard.receiveShadow = true;
+      worldGroup.add(sideboard);
+
+      const potMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.28, 0.21, 0.42, 18),
+        new THREE.MeshStandardMaterial({ color: 0xc8553d, roughness: 0.6 })
+      );
+      potMesh.position.set(3.85, 1.66, -4.7);
+      potMesh.castShadow = true;
+      worldGroup.add(potMesh);
+
+      const leafMat = new THREE.MeshStandardMaterial({ color: 0x3b8c52, roughness: 0.55 });
+      for (let l = 0; l < 5; l++) {
+        const lf = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 12), leafMat);
+        const ang = (l / 5) * Math.PI * 2;
+        lf.scale.set(1.2, 0.75, 0.85);
+        lf.position.set(3.85 + Math.cos(ang) * 0.2, 1.96 + (l % 2) * 0.12, -4.7 + Math.sin(ang) * 0.2);
+        lf.castShadow = true;
+        worldGroup.add(lf);
+      }
+
+      /* 4C. 3D Dining Table */
+      const tablePivotGroup = new THREE.Group();
+      tablePivotGroup.position.set(0, 0, 0);
+      worldGroup.add(tablePivotGroup);
+
+      const tableTopY = QUANTITIES.TABLE_TOP_Y;
+      const tableMain = new THREE.Mesh(
+        new THREE.BoxGeometry(QUANTITIES.TABLE_WIDTH, QUANTITIES.TABLE_THICKNESS, QUANTITIES.TABLE_DEPTH),
+        MATS.woodTable
+      );
+      tableMain.position.set(0, tableTopY - QUANTITIES.TABLE_THICKNESS * 0.5, 0);
+      tableMain.castShadow = true;
+      tableMain.receiveShadow = true;
+      tablePivotGroup.add(tableMain);
+
+      const tableApron = new THREE.Mesh(
+        new THREE.BoxGeometry(QUANTITIES.TABLE_WIDTH - 0.22, 0.13, QUANTITIES.TABLE_DEPTH - 0.22),
+        MATS.woodTableTrim
+      );
+      tableApron.position.set(0, tableTopY - QUANTITIES.TABLE_THICKNESS - 0.05, 0);
+      tableApron.castShadow = true;
+      tablePivotGroup.add(tableApron);
+
+      const runner = new THREE.Mesh(
+        new THREE.BoxGeometry(0.95, 0.012, QUANTITIES.TABLE_DEPTH + 0.02),
+        MATS.tableRunner
+      );
+      runner.position.set(0, tableTopY + 0.004, 0);
+      runner.receiveShadow = true;
+      tablePivotGroup.add(runner);
+
+      const runnerStripeL = new THREE.Mesh(
+        new THREE.BoxGeometry(0.065, 0.015, QUANTITIES.TABLE_DEPTH + 0.022),
+        MATS.tableRunnerStripe
+      );
+      runnerStripeL.position.set(-0.38, tableTopY + 0.006, 0);
+      const runnerStripeR = runnerStripeL.clone();
+      runnerStripeR.position.x = 0.38;
+      tablePivotGroup.add(runnerStripeL, runnerStripeR);
+
+      const legOffsets = [
+        [-TABLE_HALF_W + 0.22, -TABLE_HALF_D + 0.22],
+        [TABLE_HALF_W - 0.22, -TABLE_HALF_D + 0.22],
+        [-TABLE_HALF_W + 0.22, TABLE_HALF_D - 0.22],
+        [TABLE_HALF_W - 0.22, TABLE_HALF_D - 0.22]
+      ];
+      legOffsets.forEach(([lx, lz]) => {
+        const legH = tableTopY - QUANTITIES.TABLE_THICKNESS;
+        const leg = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.095, 0.068, legH, 16),
+          MATS.woodTableTrim
+        );
+        leg.position.set(lx, legH * 0.5, lz);
+        leg.castShadow = true;
+        leg.receiveShadow = true;
+        tablePivotGroup.add(leg);
+      });
+
+      const tableRayPlane = new THREE.Mesh(
+        new THREE.PlaneGeometry(7.0, 5.5),
+        new THREE.MeshBasicMaterial({ visible: false })
+      );
+      tableRayPlane.rotation.x = -Math.PI * 0.5;
+      tableRayPlane.position.set(0, tableTopY, 0);
+      tablePivotGroup.add(tableRayPlane);
+
+      /* Wordless Onboarding Guide Ring + Arrow */
+      const guideGroup = new THREE.Group();
+      guideGroup.position.y = tableTopY + 0.018;
+      tablePivotGroup.add(guideGroup);
+
+      const guideRingMat = new THREE.MeshBasicMaterial({
+        color: 0xffd13b,
+        transparent: true,
+        opacity: 0.88,
+        side: THREE.DoubleSide
+      });
+      const guideRing = new THREE.Mesh(new THREE.RingGeometry(0.21, 0.29, 32), guideRingMat);
+      guideRing.rotation.x = -Math.PI * 0.5;
+      guideGroup.add(guideRing);
+
+      const guideArrow = new THREE.Mesh(
+        new THREE.ConeGeometry(0.12, 0.24, 16),
+        new THREE.MeshBasicMaterial({ color: 0xff8c1a, transparent: true, opacity: 0.90 })
+      );
+      guideArrow.rotation.z = -Math.PI * 0.5;
+      guideGroup.add(guideArrow);
+
+      /* 4D. 3D Cat Hero (Positioned at x=-0.52, z=1.55 so center of table is wide open & smug face peeks clearly!) */
+      const catRoot = new THREE.Group();
+      catRoot.position.set(-0.52, 0, 1.56);
+      worldGroup.add(catRoot);
+
+      const catBodyGroup = new THREE.Group();
+      catRoot.add(catBodyGroup);
+
+      const catTorso = new THREE.Mesh(new THREE.SphereGeometry(0.48, 24, 20), MATS.catCream);
+      catTorso.scale.set(1.05, 1.24, 0.92);
+      catTorso.position.set(0, 1.22, 0.12);
+      catTorso.castShadow = true;
+      catBodyGroup.add(catTorso);
+
+      const patchGinger = new THREE.Mesh(new THREE.SphereGeometry(0.30, 16, 14), MATS.catGinger);
+      patchGinger.position.set(0.20, 1.35, 0.25);
+      catBodyGroup.add(patchGinger);
+      const patchMocha = new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 14), MATS.catMocha);
+      patchMocha.position.set(-0.22, 1.20, 0.28);
+      catBodyGroup.add(patchMocha);
+
+      const catTailPivot = new THREE.Group();
+      catTailPivot.position.set(0, 1.02, 0.44);
+      catBodyGroup.add(catTailPivot);
+      const tailSeg1 = buildCapsuleGroup(0.08, 0.50, MATS.catGinger);
+      tailSeg1.position.set(0, 0.26, 0.15);
+      tailSeg1.rotation.x = 0.45;
+      catTailPivot.add(tailSeg1);
+      const tailTip = new THREE.Mesh(new THREE.SphereGeometry(0.095, 14, 12), MATS.catMocha);
+      tailTip.position.set(0, 0.53, 0.28);
+      catTailPivot.add(tailTip);
+
+      const catHeadGroup = new THREE.Group();
+      catHeadGroup.position.set(0, 1.92, -0.02);
+      catBodyGroup.add(catHeadGroup);
+
+      const catHeadMesh = new THREE.Mesh(new THREE.SphereGeometry(0.39, 26, 22), MATS.catCream);
+      catHeadMesh.scale.set(1.12, 0.96, 1.0);
+      catHeadMesh.castShadow = true;
+      catHeadGroup.add(catHeadMesh);
+
+      const headPatchG = new THREE.Mesh(new THREE.SphereGeometry(0.20, 16, 14), MATS.catGinger);
+      headPatchG.position.set(0.20, 0.17, 0.05);
+      catHeadGroup.add(headPatchG);
+      const headPatchM = new THREE.Mesh(new THREE.SphereGeometry(0.17, 16, 14), MATS.catMocha);
+      headPatchM.position.set(-0.21, 0.16, 0.07);
+      catHeadGroup.add(headPatchM);
+
+      function makeCatEar(isLeft) {
+        const earPivot = new THREE.Group();
+        earPivot.position.set(isLeft ? -0.25 : 0.25, 0.29, -0.02);
+        const outer = new THREE.Mesh(
+          new THREE.ConeGeometry(0.15, 0.28, 16),
+          isLeft ? MATS.catMocha : MATS.catGinger
+        );
+        outer.position.y = 0.11;
+        outer.castShadow = true;
+        earPivot.add(outer);
+        const inner = new THREE.Mesh(new THREE.ConeGeometry(0.088, 0.18, 12), MATS.catPink);
+        inner.position.set(0, 0.10, -0.042);
+        earPivot.add(inner);
+        earPivot.rotation.z = isLeft ? 0.30 : -0.30;
+        return earPivot;
+      }
+      const catEarL = makeCatEar(true);
+      const catEarR = makeCatEar(false);
+      catHeadGroup.add(catEarL, catEarR);
+
+      const catFaceGroup = new THREE.Group();
+      catHeadGroup.add(catFaceGroup);
+
+      function makeCatEye(xSign) {
+        const eg = new THREE.Group();
+        eg.position.set(xSign * 0.16, 0.05, -0.34);
+        const eyeball = new THREE.Mesh(new THREE.SphereGeometry(0.074, 16, 14), MATS.eyeDark);
+        eg.add(eyeball);
+        const shine = new THREE.Mesh(new THREE.SphereGeometry(0.025, 10, 10), MATS.eyeSparkle);
+        shine.position.set(xSign * 0.022, 0.026, -0.058);
+        eg.add(shine);
+        const lid = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.042, 0.09), MATS.catCream);
+        lid.position.set(0, 0.072, -0.02);
+        eg.add(lid);
+        return { group: eg, lid: lid };
+      }
+      const catEyeL = makeCatEye(-1);
+      const catEyeR = makeCatEye(1);
+      catFaceGroup.add(catEyeL.group, catEyeR.group);
+
+      const catNose = new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 10), MATS.catPink);
+      catNose.scale.set(1.2, 0.85, 0.8);
+      catNose.position.set(0, -0.03, -0.385);
+      catFaceGroup.add(catNose);
+
+      const catMouthGroup = new THREE.Group();
+      catMouthGroup.position.set(0, -0.082, -0.37);
+      const mouthArcL = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.013, 8, 16, Math.PI), MATS.catMocha);
+      mouthArcL.rotation.z = Math.PI;
+      mouthArcL.position.x = -0.041;
+      const mouthArcR = mouthArcL.clone();
+      mouthArcR.position.x = 0.041;
+      catMouthGroup.add(mouthArcL, mouthArcR);
+      catFaceGroup.add(catMouthGroup);
+
+      const crownStackGroup = new THREE.Group();
+      crownStackGroup.position.set(0, 0.36, 0.0);
+      catHeadGroup.add(crownStackGroup);
+
+      function createMiniCrownMesh(index, isGrandTop) {
+        const cg = new THREE.Group();
+        const scale = isGrandTop ? 1.38 : 1.0;
+        const baseRing = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.15 * scale, 0.13 * scale, 0.085 * scale, 16),
+          MATS.goldCrown
+        );
+        baseRing.castShadow = true;
+        cg.add(baseRing);
+
+        const pointCount = 5;
+        for (let p = 0; p < pointCount; p++) {
+          const a = (p / pointCount) * Math.PI * 2;
+          const spike = new THREE.Mesh(
+            new THREE.ConeGeometry(0.044 * scale, 0.10 * scale, 8),
+            MATS.goldCrown
+          );
+          spike.position.set(Math.cos(a) * 0.125 * scale, 0.085 * scale, Math.sin(a) * 0.125 * scale);
+          spike.castShadow = true;
+          cg.add(spike);
+
+          const gem = new THREE.Mesh(
+            new THREE.SphereGeometry(0.022 * scale, 10, 10),
+            p % 2 === 0 ? MATS.gemRuby : MATS.gemCyan
+          );
+          gem.position.set(Math.cos(a) * 0.14 * scale, 0.0, Math.sin(a) * 0.14 * scale);
+          cg.add(gem);
+        }
+        cg.userData = { index: index, popAnim: 1.0 };
+        return cg;
+      }
+
+      function buildCatPawMesh() {
+        const pg = new THREE.Group();
+        const pawBall = new THREE.Mesh(new THREE.SphereGeometry(0.145, 18, 16), MATS.catCream);
+        pawBall.scale.set(1.08, 0.72, 1.18);
+        pawBall.castShadow = true;
+        pg.add(pawBall);
+
+        const mainPad = new THREE.Mesh(new THREE.SphereGeometry(0.058, 12, 10), MATS.catPink);
+        mainPad.scale.set(1.1, 0.45, 1.0);
+        mainPad.position.set(0, -0.068, -0.01);
+        pg.add(mainPad);
+
+        for (let b = 0; b < 4; b++) {
+          const ang = -0.75 + (b / 3) * 1.5;
+          const bean = new THREE.Mesh(new THREE.SphereGeometry(0.026, 10, 8), MATS.catPink);
+          bean.position.set(Math.sin(ang) * 0.085, -0.062, -0.075 - Math.cos(ang) * 0.03);
+          pg.add(bean);
+        }
+        return pg;
+      }
+
+      const restingLeftPaw = buildCatPawMesh();
+      restingLeftPaw.position.set(-0.88, tableTopY + 0.07, 1.08);
+      worldGroup.add(restingLeftPaw);
+
+      const activePawGroup = new THREE.Group();
+      worldGroup.add(activePawGroup);
+      const pawTipMesh = buildCatPawMesh();
+      activePawGroup.add(pawTipMesh);
+
+      const pawArmMesh = buildCapsuleGroup(0.09, 1.0, MATS.catCream);
+      worldGroup.add(pawArmMesh);
+
+      const pawState = {
+        restPos: new THREE.Vector3(-0.08, tableTopY + 0.08, 1.06),
+        curPos: new THREE.Vector3(-0.08, tableTopY + 0.08, 1.06),
+        targetPos: new THREE.Vector3(-0.08, tableTopY + 0.08, 1.06),
+        shoulderPos: new THREE.Vector3(-0.18, 1.58, 1.48),
+        swipeTimer: 0,
+        recoilTimer: 0
+      };
+      activePawGroup.position.copy(pawState.curPos);
+
+      /* 4E. 3D Owner Across the Table (Uncovered Expressive Face + Hair Cap Tilted Back!) */
+      const ownerRoot = new THREE.Group();
+      ownerRoot.position.set(0, 0, -2.08);
+      worldGroup.add(ownerRoot);
+
+      const ownerBodyPivot = new THREE.Group();
+      ownerRoot.add(ownerBodyPivot);
+
+      const ownerTorso = buildCapsuleGroup(0.44, 0.88, MATS.ownerSweater);
+      ownerTorso.position.set(0, 1.65, 0);
+      ownerBodyPivot.add(ownerTorso);
+
+      const ownerApronMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.45, 0.48, 0.78, 20, 1, false, -Math.PI * 0.42, Math.PI * 0.84),
+        MATS.ownerApron
+      );
+      ownerApronMesh.position.set(0, 1.60, 0.01);
+      ownerBodyPivot.add(ownerApronMesh);
+
+      const ownerHeadPivot = new THREE.Group();
+      ownerHeadPivot.position.set(0, 2.52, 0);
+      ownerBodyPivot.add(ownerHeadPivot);
+
+      const ownerHead = new THREE.Mesh(new THREE.SphereGeometry(0.39, 24, 20), MATS.ownerSkin);
+      ownerHead.castShadow = true;
+      ownerHeadPivot.add(ownerHead);
+
+      // Hair cap tilted BACKWARD (+0.52 rad) so forehead, eyebrows, and eyes are 100% clear!
+      const ownerHairMain = new THREE.Mesh(
+        new THREE.SphereGeometry(0.408, 22, 18, 0, Math.PI * 2, 0, Math.PI * 0.56),
+        MATS.ownerHair
+      );
+      ownerHairMain.position.set(0, 0.04, -0.03);
+      ownerHairMain.rotation.x = 0.55;
+      ownerHairMain.castShadow = true;
+      ownerHeadPivot.add(ownerHairMain);
+
+      const ownerBun = new THREE.Mesh(new THREE.SphereGeometry(0.18, 16, 14), MATS.ownerHair);
+      ownerBun.position.set(0, 0.34, -0.28);
+      ownerHeadPivot.add(ownerBun);
+
+      function makeOwnerEye(xSign) {
+        const g = new THREE.Group();
+        g.position.set(xSign * 0.14, 0.05, 0.35);
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.056, 14, 12), MATS.eyeDark);
+        g.add(eye);
+        const sp = new THREE.Mesh(new THREE.SphereGeometry(0.019, 8, 8), MATS.eyeSparkle);
+        sp.position.set(0.016, 0.022, 0.046);
+        g.add(sp);
+        const brow = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.034, 0.04), MATS.ownerHair);
+        brow.position.set(0, 0.105, 0.01);
+        g.add(brow);
+        return { group: g, eye: eye, brow: brow };
+      }
+      const ownerEyeL = makeOwnerEye(-1);
+      const ownerEyeR = makeOwnerEye(1);
+      ownerHeadPivot.add(ownerEyeL.group, ownerEyeR.group);
+
+      const ownerNose = new THREE.Mesh(new THREE.SphereGeometry(0.044, 12, 10), MATS.ownerCheek);
+      ownerNose.position.set(0, -0.03, 0.39);
+      ownerHeadPivot.add(ownerNose);
+
+      const cheekL = new THREE.Mesh(new THREE.SphereGeometry(0.058, 10, 10), MATS.ownerCheek);
+      cheekL.scale.set(1.2, 0.8, 0.5);
+      cheekL.position.set(-0.23, -0.05, 0.33);
+      const cheekR = cheekL.clone();
+      cheekR.position.x = 0.23;
+      ownerHeadPivot.add(cheekL, cheekR);
+
+      const ownerMouth = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.016, 10, 18), MATS.catMocha);
+      ownerMouth.position.set(0, -0.14, 0.36);
+      ownerMouth.scale.set(1.0, 0.45, 1.0);
+      ownerHeadPivot.add(ownerMouth);
+
+      const dizzyRingGroup = new THREE.Group();
+      dizzyRingGroup.position.set(0, 0.52, 0);
+      dizzyRingGroup.visible = false;
+      ownerHeadPivot.add(dizzyRingGroup);
+      for (let s = 0; s < 4; s++) {
+        const st = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.075, 0),
+          new THREE.MeshStandardMaterial({ color: 0xffcf00, emissive: 0x996600, emissiveIntensity: 0.4, roughness: 0.2 })
+        );
+        const a = (s / 4) * Math.PI * 2;
+        st.position.set(Math.cos(a) * 0.42, 0, Math.sin(a) * 0.42);
+        dizzyRingGroup.add(st);
+      }
+
+      const ownerArmL = new THREE.Group();
+      ownerArmL.position.set(-0.50, 1.95, 0);
+      ownerBodyPivot.add(ownerArmL);
+      const armMeshL = buildCapsuleGroup(0.10, 0.56, MATS.ownerSweater);
+      armMeshL.position.set(0, -0.24, 0.16);
+      armMeshL.rotation.x = -0.7;
+      ownerArmL.add(armMeshL);
+      const handL = new THREE.Mesh(new THREE.SphereGeometry(0.105, 14, 12), MATS.ownerSkin);
+      handL.position.set(0, -0.46, 0.36);
+      ownerArmL.add(handL);
+
+      const ownerArmR = new THREE.Group();
+      ownerArmR.position.set(0.50, 1.95, 0);
+      ownerBodyPivot.add(ownerArmR);
+      const armMeshR = buildCapsuleGroup(0.10, 0.56, MATS.ownerSweater);
+      armMeshR.position.set(0, -0.24, 0.16);
+      armMeshR.rotation.x = -0.7;
+      ownerArmR.add(armMeshR);
+      const handR = new THREE.Mesh(new THREE.SphereGeometry(0.105, 14, 12), MATS.ownerSkin);
+      handR.position.set(0, -0.46, 0.36);
+      ownerArmR.add(handR);
+
+      const propBook = new THREE.Group();
+      propBook.position.set(0.12, -0.42, 0.46);
+      const coverL = new THREE.Mesh(
+        new THREE.BoxGeometry(0.28, 0.36, 0.03),
+        new THREE.MeshStandardMaterial({ color: 0xd94e34, roughness: 0.55 })
+      );
+      coverL.position.x = -0.13;
+      coverL.rotation.y = 0.28;
+      const coverR = coverL.clone();
+      coverR.position.x = 0.13;
+      coverR.rotation.y = -0.28;
+      propBook.add(coverL, coverR);
+      ownerArmR.add(propBook);
+
+      const warningTapeRoll = new THREE.Group();
+      warningTapeRoll.position.set(-0.08, -0.44, 0.44);
+      warningTapeRoll.visible = false;
+      const tapeOuter = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.048, 12, 24), MATS.tapeYellow);
+      const tapeInner = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.02, 10, 20), MATS.tapeCore);
+      warningTapeRoll.add(tapeOuter, tapeInner);
+      ownerArmL.add(warningTapeRoll);
+
+      const gazeConeMat = new THREE.MeshBasicMaterial({
+        color: 0xff5722,
+        transparent: true,
+        opacity: 0.0,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      });
+      const gazeConeMesh = new THREE.Mesh(new THREE.ConeGeometry(1.55, 3.3, 28, 1, true), gazeConeMat);
+      gazeConeMesh.geometry.translate(0, -1.65, 0);
+      gazeConeMesh.rotation.x = -Math.PI * 0.5 + 0.26;
+      gazeConeMesh.position.set(0, 0.02, 0.35);
+      ownerHeadPivot.add(gazeConeMesh);
+
+      const sighCloudStackGroup = new THREE.Group();
+      sighCloudStackGroup.position.set(0, 2.85, -0.68);
+      ownerRoot.add(sighCloudStackGroup);
+
+      function createSighCloudMesh(index) {
+        const cg = new THREE.Group();
+        const mat = index >= 3 ? MATS.sighCloudDark : MATS.sighCloud;
+        const puffs = [
+          [0, 0, 0, 0.27],
+          [-0.22, -0.04, 0.04, 0.21],
+          [0.23, -0.03, 0.03, 0.22],
+          [-0.11, 0.13, -0.02, 0.19],
+          [0.13, 0.14, 0.02, 0.20],
+          [0.0, -0.09, 0.11, 0.18]
+        ];
+        puffs.forEach(([px, py, pz, r]) => {
+          const s = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 14), mat);
+          s.position.set(px, py, pz);
+          s.castShadow = true;
+          cg.add(s);
+        });
+        cg.userData = { index: index, popAnim: 1.0, basePos: new THREE.Vector3() };
+        return cg;
+      }
+
+      /* =====================================================================
+       * 5. 3D TABLE ITEMS FACTORY (Vivid Saturated Toy-Like PBR Colors)
+       * ===================================================================== */
+      const tableItemsGroup = new THREE.Group();
+      tablePivotGroup.add(tableItemsGroup);
+
+      const floorItemsGroup = new THREE.Group();
+      worldGroup.add(floorItemsGroup);
+
+      const effectsGroup = new THREE.Group();
+      worldGroup.add(effectsGroup);
+
+      const ITEM_DEFS = {
+        plastic_cup: {
+          stageMin: 1,
+          noiseTier: 1,
+          weight: 0.7,
+          radius: 0.18,
+          halfH: 0.18,
+          buildMesh: function (variant) {
+            const g = new THREE.Group();
+            const colors = [0x1e88e5, 0xe91e63, 0x2ecc71, 0xffb300];
+            const col = colors[variant % colors.length];
+            const cupMat = new THREE.MeshPhysicalMaterial({
+              color: col,
+              roughness: 0.22,
+              metalness: 0.04,
+              clearcoat: 0.85
+            });
+            const body = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.105, 0.34, 20), cupMat);
+            body.castShadow = true;
+            body.receiveShadow = true;
+            g.add(body);
+            const rim = new THREE.Mesh(new THREE.TorusGeometry(0.145, 0.016, 10, 22), cupMat);
+            rim.rotation.x = Math.PI * 0.5;
+            rim.position.y = 0.17;
+            g.add(rim);
+            return g;
+          }
+        },
+        paper_ball: {
+          stageMin: 1,
+          noiseTier: 1,
+          weight: 0.45,
+          radius: 0.15,
+          halfH: 0.13,
+          buildMesh: function () {
+            const g = new THREE.Group();
+            const m = new THREE.MeshStandardMaterial({ color: 0xf6efe0, roughness: 0.85, flatShading: true });
+            const ball = new THREE.Mesh(new THREE.DodecahedronGeometry(0.135, 0), m);
+            ball.scale.set(1.08, 0.92, 1.02);
+            ball.castShadow = true;
+            g.add(ball);
+            return g;
+          }
+        },
+        toy_pen: {
+          stageMin: 1,
+          noiseTier: 1,
+          weight: 0.55,
+          radius: 0.17,
+          halfH: 0.065,
+          buildMesh: function (variant) {
+            const g = new THREE.Group();
+            const cols = [0xe53935, 0x1e88e5, 0xfb8c00];
+            const bodyMat = new THREE.MeshStandardMaterial({ color: cols[variant % cols.length], roughness: 0.35 });
+            const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.054, 0.35, 10), bodyMat);
+            shaft.rotation.z = Math.PI * 0.5;
+            shaft.castShadow = true;
+            g.add(shaft);
+            const tip = new THREE.Mesh(
+              new THREE.ConeGeometry(0.054, 0.10, 10),
+              new THREE.MeshStandardMaterial({ color: 0xf5cba7, roughness: 0.6 })
+            );
+            tip.rotation.z = -Math.PI * 0.5;
+            tip.position.x = 0.225;
+            g.add(tip);
+            return g;
+          }
+        },
+        wood_blocks: {
+          stageMin: 2,
+          noiseTier: 2,
+          weight: 1.15,
+          radius: 0.22,
+          halfH: 0.19,
+          buildMesh: function () {
+            const g = new THREE.Group();
+            const mA = new THREE.MeshStandardMaterial({ color: 0xf39c12, roughness: 0.5 });
+            const mB = new THREE.MeshStandardMaterial({ color: 0x16a085, roughness: 0.5 });
+            const mC = new THREE.MeshStandardMaterial({ color: 0xd35400, roughness: 0.5 });
+            const b1 = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.20, 0.13), mA);
+            b1.position.set(-0.08, -0.08, 0);
+            b1.castShadow = true;
+            const b2 = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.20, 0.13), mB);
+            b2.position.set(0.08, -0.08, 0);
+            b2.castShadow = true;
+            const roof = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.18, 4), mC);
+            roof.rotation.y = Math.PI * 0.25;
+            roof.position.set(0, 0.11, 0);
+            roof.castShadow = true;
+            g.add(b1, b2, roof);
+            return g;
+          }
+        },
+        shortcake: {
+          stageMin: 2,
+          noiseTier: 3,
+          weight: 1.35,
+          radius: 0.26,
+          halfH: 0.18,
+          buildMesh: function () {
+            const g = new THREE.Group();
+            const plateMat = new THREE.MeshPhysicalMaterial({ color: 0xf2f4f7, roughness: 0.18, clearcoat: 0.9 });
+            const spongeMat = new THREE.MeshStandardMaterial({ color: 0xf5b041, roughness: 0.78 });
+            const creamMat = new THREE.MeshStandardMaterial({ color: 0xfffaf0, roughness: 0.48 });
+            const berryMat = new THREE.MeshStandardMaterial({ color: 0xd90429, roughness: 0.32 });
+
+            const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.20, 0.035, 24), plateMat);
+            plate.position.y = -0.15;
+            plate.castShadow = true;
+            g.add(plate);
+
+            const sponge = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.175, 0.18, 22), spongeMat);
+            sponge.position.y = -0.04;
+            sponge.castShadow = true;
+            g.add(sponge);
+
+            const frosting = new THREE.Mesh(new THREE.CylinderGeometry(0.182, 0.182, 0.07, 22), creamMat);
+            frosting.position.y = 0.06;
+            frosting.castShadow = true;
+            g.add(frosting);
+
+            for (let k = 0; k < 6; k++) {
+              const a = (k / 6) * Math.PI * 2;
+              const puff = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 10), creamMat);
+              puff.position.set(Math.cos(a) * 0.11, 0.11, Math.sin(a) * 0.11);
+              g.add(puff);
+            }
+            const berry = new THREE.Mesh(new THREE.ConeGeometry(0.058, 0.11, 14), berryMat);
+            berry.position.set(0, 0.15, 0);
+            berry.castShadow = true;
+            g.add(berry);
+            return g;
+          }
+        },
+        alarm_clock: {
+          stageMin: 2,
+          noiseTier: 3,
+          weight: 1.45,
+          radius: 0.23,
+          halfH: 0.22,
+          buildMesh: function (variant) {
+            const g = new THREE.Group();
+            const bodyMat = new THREE.MeshStandardMaterial({
+              color: variant % 2 === 0 ? 0xd62828 : 0xf77f00,
+              roughness: 0.28,
+              metalness: 0.25
+            });
+            const bellMat = new THREE.MeshStandardMaterial({ color: 0xffc300, roughness: 0.18, metalness: 0.88 });
+            const faceMat = new THREE.MeshStandardMaterial({ color: 0xfffdf5, roughness: 0.4 });
+
+            const clockBody = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.175, 0.11, 24), bodyMat);
+            clockBody.rotation.x = Math.PI * 0.5;
+            clockBody.castShadow = true;
+            g.add(clockBody);
+
+            const dial = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.145, 0.116, 22), faceMat);
+            dial.rotation.x = Math.PI * 0.5;
+            g.add(dial);
+
+            const hand1 = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.09, 0.015), MATS.eyeDark);
+            hand1.position.set(0, 0.035, 0.062);
+            const hand2 = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.02, 0.015), MATS.eyeDark);
+            hand2.position.set(0.028, 0, 0.062);
+            g.add(hand1, hand2);
+
+            [-1, 1].forEach((s) => {
+              const bell = new THREE.Mesh(
+                new THREE.SphereGeometry(0.078, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55),
+                bellMat
+              );
+              bell.position.set(s * 0.13, 0.16, 0);
+              bell.rotation.z = -s * 0.52;
+              bell.castShadow = true;
+              g.add(bell);
+
+              const foot = new THREE.Mesh(new THREE.SphereGeometry(0.036, 10, 10), bellMat);
+              foot.position.set(s * 0.10, -0.175, 0);
+              g.add(foot);
+            });
+            return g;
+          }
+        },
+        flower_vase: {
+          stageMin: 3,
+          noiseTier: 3,
+          weight: 1.5,
+          radius: 0.23,
+          halfH: 0.25,
+          buildMesh: function () {
+            const g = new THREE.Group();
+            const pts = [
+              new THREE.Vector2(0.001, -0.22),
+              new THREE.Vector2(0.11, -0.22),
+              new THREE.Vector2(0.16, -0.08),
+              new THREE.Vector2(0.085, 0.07),
+              new THREE.Vector2(0.125, 0.16)
+            ];
+            const vaseMat = new THREE.MeshPhysicalMaterial({
+              color: 0x0096c7,
+              roughness: 0.14,
+              metalness: 0.05,
+              clearcoat: 1.0
+            });
+            const vase = new THREE.Mesh(new THREE.LatheGeometry(pts, 20), vaseMat);
+            vase.castShadow = true;
+            g.add(vase);
+
+            const stemMat = new THREE.MeshStandardMaterial({ color: 0x2d6a4f, roughness: 0.6 });
+            const flowerCols = [0xff4d6d, 0xffbe0b, 0x8338ec];
+            for (let f = 0; f < 3; f++) {
+              const ang = (f / 3) * Math.PI * 2;
+              const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.24, 8), stemMat);
+              stem.position.set(Math.cos(ang) * 0.04, 0.18, Math.sin(ang) * 0.04);
+              stem.rotation.z = Math.cos(ang) * 0.25;
+              g.add(stem);
+              const blossom = new THREE.Mesh(
+                new THREE.DodecahedronGeometry(0.058, 0),
+                new THREE.MeshStandardMaterial({ color: flowerCols[f], roughness: 0.45 })
+              );
+              blossom.position.set(Math.cos(ang) * 0.075, 0.29, Math.sin(ang) * 0.075);
+              blossom.castShadow = true;
+              g.add(blossom);
+            }
+            return g;
+          }
+        },
+        grand_cake: {
+          stageMin: 3,
+          noiseTier: 4,
+          weight: 1.75,
+          radius: 0.31,
+          halfH: 0.26,
+          buildMesh: function () {
+            const g = new THREE.Group();
+            const plate = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.30, 0.25, 0.04, 26),
+              new THREE.MeshPhysicalMaterial({ color: 0xf8f9fa, roughness: 0.18, clearcoat: 0.9 })
+            );
+            plate.position.y = -0.22;
+            plate.castShadow = true;
+            g.add(plate);
+
+            const tier1 = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.23, 0.23, 0.15, 24),
+              new THREE.MeshStandardMaterial({ color: 0xff758f, roughness: 0.55 })
+            );
+            tier1.position.y = -0.12;
+            tier1.castShadow = true;
+            g.add(tier1);
+
+            const tier2 = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.165, 0.165, 0.13, 22),
+              new THREE.MeshStandardMaterial({ color: 0xfff8eb, roughness: 0.48 })
+            );
+            tier2.position.y = 0.02;
+            tier2.castShadow = true;
+            g.add(tier2);
+
+            const tier3 = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.105, 0.105, 0.10, 18),
+              new THREE.MeshStandardMaterial({ color: 0xffca3a, roughness: 0.5 })
+            );
+            tier3.position.y = 0.135;
+            tier3.castShadow = true;
+            g.add(tier3);
+
+            const starTop = new THREE.Mesh(new THREE.OctahedronGeometry(0.065, 0), MATS.goldCrown);
+            starTop.position.y = 0.24;
+            g.add(starTop);
+            return g;
+          }
+        }
+      };
+
+      function buildCrossedTapeOverlay(radius, halfH) {
+        const tg = new THREE.Group();
+        const span = radius * 2.55;
+        const h = halfH * 2.05;
+        for (let i = 0; i < 2; i++) {
+          const stripTop = new THREE.Mesh(new THREE.BoxGeometry(span, 0.018, 0.085), MATS.tapeYellow);
+          stripTop.position.y = halfH + 0.012;
+          stripTop.rotation.y = i === 0 ? 0.65 : -0.65;
+          tg.add(stripTop);
+
+          [-1, 1].forEach((side) => {
+            const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, h, 0.085), MATS.tapeYellow);
+            const ang = i === 0 ? 0.65 : -0.65;
+            leg.position.set(Math.cos(ang) * side * (span * 0.46), 0, -Math.sin(ang) * side * (span * 0.46));
+            leg.rotation.y = ang;
+            leg.rotation.z = -side * 0.24;
+            tg.add(leg);
+          });
+        }
+        return tg;
+      }
+
+      /* =====================================================================
+       * 6. GAME STATE, STAGES (4段階), ACCUMULATIONS (2種+床), CHAINS & BRANCHES
+       * ===================================================================== */
+      const gameState = {
+        stage: 1,
+        crowns: 0,
+        sighClouds: 0,
+        totalDropped: 0,
+        chainDropsTotal: 0,
+        isTerminal: false,
+        terminalStateId: null,
+        lastTransitionId: 'STATE_INIT',
+        interactionMode: 'TABLE_PUSH',
+        hasUserInteracted: false,
+        idleTimer: 0,
+
+        tableTiltAngle: 0,
+        tableTiltTarget: 0,
+        tableShakePulse: 0,
+        bonusAvalancheSpawned: false,
+
+        catPose: 'READY_PAW',
+        catSmugTimer: 0,
+
+        ownerPhase: 'LOOKING_AWAY',
+        ownerPhaseTimer: 2.8,
+        ownerGazeLevel: 0.10,
+        ownerLookSide: 1,
+        ownerHeadYaw: 1.25,
+        ownerJumpY: 0,
+        ownerJumpVel: 0,
+        ownerRunPhase: 0,
+        alarmDistractionTimer: 0,
+
+        tableItems: [],
+        fallingItems: [],
+        floorItems: [],
+        particles: [],
+        soundRings: [],
+        crownMeshes: [],
+        sighCloudMeshes: [],
+        tapeMeshesCount: 0,
+        nextItemId: 1
+      };
+
+      function computeNearestOutwardDir(x, z) {
+        const dLeft = Math.max(0.01, TABLE_HALF_W - (-x));
+        const dRight = Math.max(0.01, TABLE_HALF_W - x);
+        const dFar = Math.max(0.01, TABLE_HALF_D - (-z));
+        if (dLeft <= dRight && dLeft <= dFar * 1.15) {
+          return new THREE.Vector2(-1, (z > 0.35 ? -0.22 : 0.08)).normalize();
+        }
+        if (dRight <= dLeft && dRight <= dFar * 1.15) {
+          return new THREE.Vector2(1, (z > 0.35 ? -0.22 : 0.08)).normalize();
+        }
+        return new THREE.Vector2(x >= 0 ? 0.55 : -0.55, -0.84).normalize();
+      }
+
+      function computeEdgeProgress(x, z, radius) {
+        const rx = Math.abs(x) / (TABLE_HALF_W + radius * 0.18);
+        const rz = Math.abs(z) / (TABLE_HALF_D + radius * 0.18);
+        return Math.max(rx, rz);
+      }
+
+      function pickSpawnKindForStage(stage, existingItems) {
+        const hasClock = existingItems.some((it) => it.kind === 'alarm_clock');
+        const hasCake = existingItems.some((it) => it.kind === 'shortcake' || it.kind === 'grand_cake');
+        if (stage === 1) {
+          const pool1 = ['plastic_cup', 'plastic_cup', 'paper_ball', 'toy_pen'];
+          return pool1[Math.floor(nextRand() * pool1.length)];
+        }
+        if (stage === 2) {
+          if (!hasCake) return 'shortcake';
+          if (!hasClock) return 'alarm_clock';
+          const pool2 = ['shortcake', 'alarm_clock', 'wood_blocks', 'plastic_cup'];
+          return pool2[Math.floor(nextRand() * pool2.length)];
+        }
+        if (!hasCake) return 'grand_cake';
+        if (!hasClock) return 'alarm_clock';
+        const pool3 = ['grand_cake', 'flower_vase', 'alarm_clock', 'shortcake', 'wood_blocks'];
+        return pool3[Math.floor(nextRand() * pool3.length)];
+      }
+
+      function spawnTableItem(forcedKind, forcedX, forcedZ) {
+        const kind = forcedKind || pickSpawnKindForStage(gameState.stage, gameState.tableItems);
+        const def = ITEM_DEFS[kind];
+        const variant = gameState.nextItemId++;
+        const mesh = def.buildMesh(variant);
+
+        let sx = typeof forcedX === 'number' ? forcedX : 0;
+        let sz = typeof forcedZ === 'number' ? forcedZ : 0;
+
+        if (typeof forcedX !== 'number' || typeof forcedZ !== 'number') {
+          for (let tries = 0; tries < 24; tries++) {
+            const tx = randRange(-TABLE_HALF_W * 0.72, TABLE_HALF_W * 0.74);
+            const tz = randRange(-TABLE_HALF_D * 0.56, TABLE_HALF_D * 0.48);
+            let overlap = false;
+            for (const other of gameState.tableItems) {
+              const dx = tx - other.x;
+              const dz = tz - other.z;
+              if (Math.hypot(dx, dz) < (def.radius + other.radius + 0.14)) {
+                overlap = true;
+                break;
+              }
+            }
+            sx = tx;
+            sz = tz;
+            if (!overlap) break;
+          }
+        }
+
+        const item = {
+          id: variant,
+          kind: kind,
+          noiseTier: def.noiseTier,
+          weight: def.weight,
+          radius: def.radius,
+          halfH: def.halfH,
+          x: sx,
+          y: tableTopY + def.halfH,
+          z: sz,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          rotX: 0,
+          rotY: randRange(0, Math.PI * 2),
+          rotZ: 0,
+          status: 'ON_TABLE',
+          lockedByTape: false,
+          tapeOverlay: null,
+          chainCount: 0,
+          lastGazeAtPush: 0.1,
+          ringTimer: 0,
+          spawnScale: 1.0,
+          wobblePhase: randRange(0, Math.PI * 2),
+          mesh: mesh
+        };
+
+        mesh.position.set(item.x, item.y, item.z);
+        mesh.rotation.y = item.rotY;
+        tableItemsGroup.add(mesh);
+        gameState.tableItems.push(item);
+        return item;
+      }
+
+      function populateInitialTable() {
+        spawnTableItem('plastic_cup', -1.12, 0.12);
+        spawnTableItem('plastic_cup', -0.60, 0.08);
+        spawnTableItem('paper_ball', 1.05, 0.25);
+        spawnTableItem('toy_pen', 0.36, -0.16);
+        spawnTableItem('plastic_cup', 0.88, -0.34);
+        spawnTableItem('paper_ball', 0.16, 0.36);
+      }
+
+      function maintainStageItems() {
+        if (gameState.isTerminal) return;
+        const targetCount = gameState.stage === 1
+          ? QUANTITIES.INITIAL_TABLE_ITEMS
+          : gameState.stage === 2
+            ? QUANTITIES.STAGE2_TARGET_ITEMS
+            : QUANTITIES.STAGE3_TARGET_ITEMS;
+
+        while (gameState.tableItems.length < targetCount) {
+          const spawned = spawnTableItem();
+          spawned.spawnScale = 0.08;
+          spawned.mesh.scale.setScalar(0.08);
+        }
+      }
+
+      /* =====================================================================
+       * 7. PARTICLES, 3D SOUND RINGS, CROWNS & SIGH CLOUDS ACCUMULATION
+       * ===================================================================== */
+      function spawn3DBurst(worldPos, kind, count) {
+        const paletteByKind = {
+          plastic_cup: [0x1e88e5, 0xe91e63, 0xffb300],
+          paper_ball: [0xf6efe0, 0xffd166],
+          toy_pen: [0xe53935, 0x1e88e5, 0xffb300],
+          wood_blocks: [0xf39c12, 0x16a085, 0xd35400],
+          shortcake: [0xfffaf0, 0xd90429, 0xf5b041],
+          grand_cake: [0xff758f, 0xfff8eb, 0xffc400, 0xd90429],
+          alarm_clock: [0xffc300, 0xd62828, 0xffffff],
+          flower_vase: [0x0096c7, 0x90e0ef, 0xff4d6d, 0xffbe0b],
+          chain_hit: [0xffd100, 0xffffff],
+          paw_tap: [0xf27994, 0xf7e5c8]
+        };
+        const cols = paletteByKind[kind] || [0xffc400, 0xffffff];
+        for (let i = 0; i < count; i++) {
+          const col = cols[i % cols.length];
+          const size = randRange(0.04, 0.088);
+          const geo = (kind === 'shortcake' || kind === 'grand_cake' || kind === 'flower_vase')
+            ? new THREE.SphereGeometry(size, 10, 8)
+            : new THREE.OctahedronGeometry(size, 0);
+          const mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.35 });
+          const pMesh = new THREE.Mesh(geo, mat);
+          pMesh.position.copy(worldPos);
+          effectsGroup.add(pMesh);
+
+          const ang = randRange(0, Math.PI * 2);
+          const spd = randRange(1.2, 4.2);
+          gameState.particles.push({
+            mesh: pMesh,
+            vx: Math.cos(ang) * spd,
+            vy: randRange(2.0, 5.2),
+            vz: Math.sin(ang) * spd,
+            life: randRange(0.55, 1.05),
+            maxLife: 1.05
+          });
+        }
+      }
+
+      function spawnSoundRing(worldPos, colorHex, maxRadius) {
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: colorHex || 0xffc400,
+          transparent: true,
+          opacity: 0.85,
+          side: THREE.DoubleSide
+        });
+        const ringMesh = new THREE.Mesh(new THREE.RingGeometry(0.14, 0.22, 32), ringMat);
+        ringMesh.rotation.x = -Math.PI * 0.5;
+        ringMesh.position.set(worldPos.x, Math.max(0.05, worldPos.y), worldPos.z);
+        effectsGroup.add(ringMesh);
+        gameState.soundRings.push({
+          mesh: ringMesh,
+          mat: ringMat,
+          age: 0,
+          duration: 0.65,
+          maxScale: maxRadius || 4.5
+        });
+      }
+
+      function addCatCrownOneByOne() {
+        if (gameState.crowns >= QUANTITIES.MAX_CROWNS_FOR_TILT) return;
+        gameState.crowns += QUANTITIES.CROWN_PER_DROPPED_ITEM;
+        const idx = gameState.crowns - 1;
+        const isFinalKing = gameState.crowns === QUANTITIES.MAX_CROWNS_FOR_TILT;
+        const crownMesh = createMiniCrownMesh(idx, isFinalKing);
+        crownMesh.position.set(0, idx * 0.125 + 0.04, 0);
+        crownMesh.rotation.y = idx * 0.45;
+        crownStackGroup.add(crownMesh);
+        gameState.crownMeshes.push(crownMesh);
+
+        gameState.catPose = 'SMUG_CROWN';
+        gameState.catSmugTimer = 1.45;
+        sound.playCrownEarned(gameState.crowns);
+
+        if (!gameState.isTerminal) {
+          if (gameState.crowns >= QUANTITIES.STAGE3_CROWN_THRESHOLD && gameState.stage < 3) {
+            gameState.stage = 3;
+            spawnTableItem('grand_cake', 0.12, 0.06);
+            spawnTableItem('flower_vase', -0.92, -0.22);
+          } else if (gameState.crowns >= QUANTITIES.STAGE2_CROWN_THRESHOLD && gameState.stage < 2) {
+            gameState.stage = 2;
+            spawnTableItem('shortcake', 0.72, 0.16);
+            spawnTableItem('alarm_clock', -0.76, 0.10);
+          }
+        }
+
+        if (gameState.crowns >= QUANTITIES.MAX_CROWNS_FOR_TILT && !gameState.isTerminal) {
+          triggerCrownVictoryFinale();
+        }
+      }
+
+      function addOwnerSighCloud() {
+        if (gameState.sighClouds >= QUANTITIES.MAX_SIGH_CLOUDS_FOR_TAPE) return;
+        gameState.sighClouds += QUANTITIES.CLOUD_PER_INCIDENT;
+        const idx = gameState.sighClouds - 1;
+        const cloudMesh = createSighCloudMesh(idx);
+        const arcAngle = -0.85 + (idx / Math.max(1, QUANTITIES.MAX_SIGH_CLOUDS_FOR_TAPE - 1)) * 1.7;
+        const bx = Math.sin(arcAngle) * 1.02;
+        const by = idx * 0.24 + Math.cos(arcAngle) * 0.22;
+        const bz = -0.15 - idx * 0.05;
+        cloudMesh.position.set(bx, by, bz);
+        cloudMesh.userData.basePos.set(bx, by, bz);
+        sighCloudStackGroup.add(cloudMesh);
+        gameState.sighCloudMeshes.push(cloudMesh);
+
+        warningTapeRoll.visible = gameState.sighClouds >= (QUANTITIES.MAX_SIGH_CLOUDS_FOR_TAPE - 1);
+        sound.playSighCloud(gameState.sighClouds);
+
+        if (gameState.sighClouds >= QUANTITIES.MAX_SIGH_CLOUDS_FOR_TAPE && !gameState.isTerminal) {
+          triggerTapeLockdownFailure();
+        }
+      }
+
+      /* =====================================================================
+       * 8. EXCLUSIVE TERMINAL STATES
+       * ===================================================================== */
+      function triggerCrownVictoryFinale() {
+        gameState.stage = 4;
+        gameState.isTerminal = true;
+        document.getElementById('btn-reset').classList.add('pulse-ready');
+
+        if (gameState.sighClouds <= 2) {
+          gameState.terminalStateId = 'TERMINAL_ROYAL_TABLE_TILT';
+          gameState.interactionMode = 'FEVER_TABLE_SHAKE';
+          gameState.ownerPhase = 'STARTLED_REACTION';
+        } else {
+          gameState.terminalStateId = 'TERMINAL_CHAOS_BELL_STAMPEDE';
+          gameState.interactionMode = 'CHAOS_BELL_CONCERT';
+          gameState.ownerPhase = 'PANIC_STAMPEDE';
+          dizzyRingGroup.visible = true;
+        }
+
+        gameState.lastTransitionId = gameState.terminalStateId;
+        gameState.catPose = 'HEAVE_TILT';
+        gameState.tableTiltTarget = 0.42;
+        warningTapeRoll.visible = false;
+        propBook.visible = false;
+        gazeConeMat.opacity = 0;
+
+        if (!gameState.bonusAvalancheSpawned) {
+          gameState.bonusAvalancheSpawned = true;
+          const bonusPool = ['shortcake', 'alarm_clock', 'plastic_cup', 'grand_cake', 'flower_vase', 'wood_blocks', 'alarm_clock', 'shortcake'];
+          for (let i = 0; i < QUANTITIES.AVALANCHE_BONUS_ITEMS; i++) {
+            const bx = randRange(-0.9, 1.1);
+            const bz = randRange(-0.7, 0.7);
+            spawnTableItem(bonusPool[i % bonusPool.length], bx, bz);
+          }
+        }
+        sound.playTableTiltFanfare();
+      }
+
+      function triggerTapeLockdownFailure() {
+        gameState.stage = 4;
+        gameState.isTerminal = true;
+        gameState.terminalStateId = 'TERMINAL_TAPE_LOCKDOWN_SULK';
+        gameState.lastTransitionId = 'TERMINAL_TAPE_LOCKDOWN_SULK';
+        gameState.interactionMode = 'LOCKED_TAPE_SULK';
+        gameState.ownerPhase = 'TAPING_LOCKDOWN';
+        gameState.catPose = 'SULKING_TURNED';
+        document.getElementById('btn-reset').classList.add('pulse-ready');
+
+        gazeConeMat.opacity = 0;
+        propBook.visible = false;
+        warningTapeRoll.visible = true;
+        dizzyRingGroup.visible = false;
+
+        if (gameState.tableItems.length === 0) {
+          spawnTableItem('shortcake', 0, 0.1);
+          spawnTableItem('alarm_clock', -0.7, 0.15);
+        }
+
+        gameState.tapeMeshesCount = 0;
+        gameState.tableItems.forEach((it) => {
+          it.lockedByTape = true;
+          it.vx = 0;
+          it.vz = 0;
+          it.status = 'ON_TABLE';
+          if (!it.tapeOverlay) {
+            const tape = buildCrossedTapeOverlay(it.radius, it.halfH);
+            it.mesh.add(tape);
+            it.tapeOverlay = tape;
+          }
+          gameState.tapeMeshesCount++;
+        });
+
+        sound.playTapeLockdown();
+      }
+
+      /* =====================================================================
+       * 9. MULTI-STAGE STATE PROPAGATION & INPUT EVALUATION ENGINE
+       * ===================================================================== */
+      function transitionItemToFalling(item, pushDirX, pushDirZ) {
+        const idx = gameState.tableItems.indexOf(item);
+        if (idx !== -1) {
+          gameState.tableItems.splice(idx, 1);
+        }
+        const worldPos = new THREE.Vector3();
+        item.mesh.getWorldPosition(worldPos);
+        worldGroup.attach(item.mesh);
+        item.mesh.position.copy(worldPos);
+
+        item.x = worldPos.x;
+        item.y = worldPos.y;
+        item.z = worldPos.z;
+        item.vx = (pushDirX || (item.x >= 0 ? 1 : -1)) * randRange(1.35, 2.25);
+        item.vy = 0.65;
+        item.vz = (pushDirZ || 0) * randRange(0.8, 1.5);
+        item.status = 'FALLING';
+        gameState.fallingItems.push(item);
+
+        camState.dropLeanX = THREE.MathUtils.clamp(item.x * 0.28, -0.55, 0.55);
+        camState.dropLeanZ = 0.26;
+      }
+
+      function resolveFloorLanding(item) {
+        item.y = item.halfH + 0.03;
+        item.vy = 0;
+        item.mesh.position.set(item.x, item.y, item.z);
+        gameState.totalDropped++;
+
+        const isHeavy = item.noiseTier >= 3;
+        const pCount = isHeavy ? QUANTITIES.PARTICLES_PER_DROP_HEAVY : QUANTITIES.PARTICLES_PER_DROP_LIGHT;
+        spawn3DBurst(new THREE.Vector3(item.x, item.y + 0.08, item.z), item.kind, pCount);
+        spawnSoundRing(
+          new THREE.Vector3(item.x, 0.05, item.z),
+          isHeavy ? 0xe63946 : 0xffc400,
+          1.8 + item.noiseTier * 1.05
+        );
+        sound.playItemDrop(item.kind, item.chainCount);
+
+        if (isHeavy) {
+          camState.shakeAmp = Math.min(0.18, 0.06 + item.noiseTier * 0.03);
+        }
+
+        floorItemsGroup.attach(item.mesh);
+        if (item.kind === 'alarm_clock') {
+          item.status = 'FLOOR_RINGING';
+          item.ringTimer = 3.2;
+          if (!gameState.isTerminal) {
+            gameState.alarmDistractionTimer = 3.0;
+            gameState.ownerPhase = 'ALARM_DISTRACTED';
+            gameState.ownerGazeLevel = 0.08;
+          }
+        } else {
+          item.status = 'FLOOR_REST';
+        }
+        gameState.floorItems.push(item);
+        while (gameState.floorItems.length > QUANTITIES.MAX_FLOOR_PILE_ITEMS) {
+          const oldest = gameState.floorItems.shift();
+          if (oldest && oldest.mesh && oldest.mesh.parent) {
+            oldest.mesh.parent.remove(oldest.mesh);
+          }
+        }
+
+        if (!gameState.isTerminal) {
+          const gaze = item.lastGazeAtPush;
+          if (gaze >= QUANTITIES.GAZE_STEALTH_MAX && gaze < QUANTITIES.GAZE_CAUTION_MAX) {
+            gameState.ownerJumpVel = 2.6 + item.noiseTier * 0.55;
+            dizzyRingGroup.visible = item.noiseTier >= 3;
+            addOwnerSighCloud();
+          } else {
+            if (item.noiseTier >= 3) {
+              gameState.ownerJumpVel = 2.1 + item.noiseTier * 0.4;
+            } else {
+              gameState.ownerJumpVel = 0.75;
+            }
+          }
+          if (!gameState.isTerminal) {
+            addCatCrownOneByOne();
+            maintainStageItems();
+          }
+        }
+      }
+
+      function evaluateInteractionInput(input) {
+        const gaze = typeof input.ownerGazeLevel === 'number' ? input.ownerGazeLevel : gameState.ownerGazeLevel;
+        const hitItem = input.targetItem || null;
+
+        if (gameState.isTerminal) {
+          if (gameState.interactionMode === 'FEVER_TABLE_SHAKE') {
+            gameState.tableShakePulse = 0.22;
+            sound.playPawPush(0.6);
+            spawn3DBurst(new THREE.Vector3(randRange(-1.1, 1.1), tableTopY + 0.4, randRange(-0.5, 0.5)), 'grand_cake', 10);
+            gameState.tableItems.forEach((it) => {
+              it.vx += (it.x >= 0 ? 1 : -1) * 0.55;
+            });
+            return {
+              transitionId: 'TERMINAL_ROYAL_TABLE_TILT',
+              movedDistance: 0.35,
+              locked: false
+            };
+          }
+          if (gameState.interactionMode === 'CHAOS_BELL_CONCERT') {
+            gameState.tableShakePulse = 0.26;
+            sound.playItemDrop('alarm_clock', 1);
+            gameState.floorItems.forEach((fi) => {
+              if (fi.kind === 'alarm_clock') {
+                fi.status = 'FLOOR_RINGING';
+                fi.ringTimer = 2.2;
+              }
+            });
+            spawnSoundRing(new THREE.Vector3(0, 0.08, 0.8), 0xe63946, 5.0);
+            return {
+              transitionId: 'TERMINAL_CHAOS_BELL_STAMPEDE',
+              movedDistance: 0.35,
+              locked: false
+            };
+          }
+          if (hitItem && hitItem.tapeOverlay) {
+            hitItem.tapeOverlay.scale.setScalar(1.12);
+          }
+          sound.playLockedTapeBounce();
+          return {
+            transitionId: 'TERMINAL_TAPE_LOCKDOWN_SULK',
+            movedDistance: 0,
+            locked: true
+          };
+        }
+
+        if (!hitItem) {
+          if (input.tablePoint) {
+            pawState.targetPos.set(
+              THREE.MathUtils.clamp(input.tablePoint.x, -1.65, 1.65),
+              tableTopY + 0.08,
+              THREE.MathUtils.clamp(input.tablePoint.z, -0.75, 1.15)
+            );
+            pawState.swipeTimer = 0.22;
+            spawn3DBurst(new THREE.Vector3(pawState.targetPos.x, tableTopY + 0.04, pawState.targetPos.z), 'paw_tap', 5);
+            sound.playWhiffTap();
+          }
+          gameState.lastTransitionId = 'REACHED_EMPTY_PAW_WHIFF';
+          return {
+            transitionId: 'REACHED_EMPTY_PAW_WHIFF',
+            movedDistance: 0,
+            locked: false
+          };
+        }
+
+        if (hitItem.lockedByTape) {
+          sound.playLockedTapeBounce();
+          gameState.lastTransitionId = 'TERMINAL_TAPE_LOCKDOWN_SULK';
+          return {
+            transitionId: 'TERMINAL_TAPE_LOCKDOWN_SULK',
+            movedDistance: 0,
+            locked: true
+          };
+        }
+
+        const nearestOut = computeNearestOutwardDir(hitItem.x, hitItem.z);
+        let dirX = nearestOut.x;
+        let dirZ = nearestOut.y;
+        if (input.pushDirXZ && input.pushDirXZ.lengthSq() > 0.0001) {
+          const cand = input.pushDirXZ.clone().normalize();
+          const radialFromCenter = new THREE.Vector2(hitItem.x, hitItem.z - 0.15);
+          if (radialFromCenter.lengthSq() < 0.04 || cand.dot(radialFromCenter.clone().normalize()) >= -0.15) {
+            dirX = cand.x;
+            dirZ = Math.min(0.45, cand.y);
+            const len = Math.hypot(dirX, dirZ) || 1;
+            dirX /= len;
+            dirZ /= len;
+          }
+        }
+
+        pawState.targetPos.set(
+          THREE.MathUtils.clamp(hitItem.x - dirX * (hitItem.radius + 0.12), -1.8, 1.8),
+          tableTopY + 0.09,
+          THREE.MathUtils.clamp(hitItem.z - dirZ * (hitItem.radius + 0.12), -0.85, 1.28)
+        );
+        pawState.swipeTimer = 0.28;
+
+        if (gaze >= QUANTITIES.GAZE_CAUTION_MAX) {
+          const nudge = QUANTITIES.CAUGHT_NUDGE_STEP;
+          hitItem.x = THREE.MathUtils.clamp(hitItem.x + dirX * nudge, -TABLE_HALF_W + 0.12, TABLE_HALF_W - 0.12);
+          hitItem.z = THREE.MathUtils.clamp(hitItem.z + dirZ * nudge, -TABLE_HALF_D + 0.12, TABLE_HALF_D - 0.12);
+          hitItem.mesh.position.set(hitItem.x, hitItem.y, hitItem.z);
+
+          pawState.recoilTimer = 0.45;
+          gameState.catPose = 'CAUGHT_FLINCH';
+          gameState.ownerJumpVel = 1.9;
+          sound.playCaughtAlert();
+          addOwnerSighCloud();
+
+          const reached = gameState.isTerminal ? gameState.terminalStateId : 'REACHED_CAUGHT_CLOUD_PENALTY';
+          gameState.lastTransitionId = reached;
+          return {
+            transitionId: reached,
+            movedDistance: nudge,
+            locked: gameState.isTerminal
+          };
+        }
+
+        const rawStep = typeof input.pushStep === 'number' ? input.pushStep : QUANTITIES.TAP_PUSH_STEP;
+        const step = Math.max(0.03, rawStep / Math.pow(hitItem.weight, 0.28));
+        const prevX = hitItem.x;
+        const prevZ = hitItem.z;
+        hitItem.x += dirX * step;
+        hitItem.z += dirZ * step;
+        hitItem.lastGazeAtPush = gaze;
+        hitItem.mesh.position.set(hitItem.x, hitItem.y, hitItem.z);
+        sound.playPawPush(hitItem.weight);
+
+        propagateTableDominoCollisions(hitItem, dirX, dirZ, gaze, prevX, prevZ);
+
+        const edgeRatio = computeEdgeProgress(hitItem.x, hitItem.z, hitItem.radius);
+        if (edgeRatio >= 1.0 && hitItem.status !== 'FALLING') {
+          transitionItemToFalling(hitItem, dirX, dirZ);
+          if (input.instantResolveDropForTest) {
+            resolveFloorLanding(hitItem);
+          }
+          const dropBranch = gameState.isTerminal
+            ? gameState.terminalStateId
+            : (gaze < QUANTITIES.GAZE_STEALTH_MAX ? 'REACHED_STEALTH_DROP' : 'REACHED_NOISY_PANIC_DROP');
+          gameState.lastTransitionId = dropBranch;
+          return {
+            transitionId: dropBranch,
+            movedDistance: step,
+            edgeRatio: edgeRatio,
+            dropped: true
+          };
+        }
+
+        const pushBranch = gaze < QUANTITIES.GAZE_STEALTH_MAX
+          ? 'REACHED_STEALTH_ADVANCE'
+          : 'REACHED_CAUTION_ADVANCE';
+        gameState.lastTransitionId = pushBranch;
+        return {
+          transitionId: pushBranch,
+          movedDistance: step,
+          edgeRatio: edgeRatio,
+          dropped: false
+        };
+      }
+
+      function propagateTableDominoCollisions(sourceItem, dirX, dirZ, gaze, prevX, prevZ) {
+        const refX = typeof prevX === 'number' ? prevX : sourceItem.x;
+        const refZ = typeof prevZ === 'number' ? prevZ : sourceItem.z;
+        for (let i = gameState.tableItems.length - 1; i >= 0; i--) {
+          const other = gameState.tableItems[i];
+          if (!other || other === sourceItem || other.lockedByTape || other.status === 'FALLING') continue;
+          const dx = other.x - sourceItem.x;
+          const dz = other.z - sourceItem.z;
+          const dist = Math.hypot(dx, dz);
+          const minDist = sourceItem.radius + other.radius + 0.04;
+          if (dist < minDist) {
+            const preDx = other.x - refX;
+            const preDz = other.z - refZ;
+            const preDist = Math.hypot(preDx, preDz);
+            let nx = preDist > 0.001 ? preDx / preDist : (dist > 0.001 ? dx / dist : dirX);
+            let nz = preDist > 0.001 ? preDz / preDist : (dist > 0.001 ? dz / dist : dirZ);
+            if (nx * dirX + nz * dirZ < 0) {
+              nx = dirX;
+              nz = dirZ;
+            }
+            other.x = sourceItem.x + nx * (minDist + 0.14);
+            other.z = sourceItem.z + nz * (minDist + 0.14);
+            other.vx += nx * 2.35;
+            other.vz += nz * 2.35;
+            other.status = 'CHAIN_SLIDING';
+            other.chainCount = Math.max(other.chainCount, sourceItem.chainCount + 1);
+            other.lastGazeAtPush = gaze;
+            other.mesh.position.set(other.x, other.y, other.z);
+
+            gameState.chainDropsTotal++;
+            spawn3DBurst(
+              new THREE.Vector3((sourceItem.x + other.x) * 0.5, tableTopY + 0.18, (sourceItem.z + other.z) * 0.5),
+              'chain_hit',
+              7
+            );
+            sound.playChainHit();
+
+            if (computeEdgeProgress(other.x, other.z, other.radius) >= 1.0) {
+              transitionItemToFalling(other, nx, nz);
+            }
+          }
+        }
+      }
+
+      /* =====================================================================
+       * 10. POINTER (TAP & DRAG ONLY) RAYCAST & PERSPECTIVE CAMERA CONTROL
+       * ===================================================================== */
+      const raycaster = new THREE.Raycaster();
+      const pointerNDC = new THREE.Vector2();
+      const dragSession = {
+        active: false,
+        pointerId: null,
+        mode: 'NONE',
+        targetItem: null,
+        startClientX: 0,
+        startClientY: 0,
+        lastTablePt: new THREE.Vector3(),
+        movedAccum: 0
+      };
+
+      function updateNDC(clientX, clientY) {
+        const rect = canvas.getBoundingClientRect();
+        pointerNDC.x = ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+        pointerNDC.y = -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+      }
+
+      function findNearestTableItemByRay() {
+        raycaster.setFromCamera(pointerNDC, camera);
+        const itemMeshes = gameState.tableItems.map((it) => it.mesh);
+        const hits = raycaster.intersectObjects(itemMeshes, true);
+        if (hits.length > 0) {
+          let obj = hits[0].object;
+          while (obj && obj.parent && obj.parent !== tableItemsGroup) {
+            obj = obj.parent;
+          }
+          const matched = gameState.tableItems.find((it) => it.mesh === obj);
+          if (matched) {
+            return { item: matched, tablePoint: hits[0].point.clone() };
+          }
+        }
+
+        const planeHits = raycaster.intersectObject(tableRayPlane, false);
+        if (planeHits.length > 0) {
+          const pt = planeHits[0].point;
+          let bestItem = null;
+          let bestDist = Infinity;
+          for (const it of gameState.tableItems) {
+            const d = Math.hypot(pt.x - it.x, pt.z - it.z);
+            const forgivingR = it.radius * 1.75 + 0.20;
+            if (d <= forgivingR && d < bestDist) {
+              bestDist = d;
+              bestItem = it;
+            }
+          }
+          const onTableWood = Math.abs(pt.x) <= TABLE_HALF_W + 0.25 && Math.abs(pt.z) <= TABLE_HALF_D + 0.25;
+          return { item: bestItem, tablePoint: onTableWood ? pt.clone() : null };
+        }
+        return { item: null, tablePoint: null };
+      }
+
+      canvas.addEventListener('pointerdown', (ev) => {
+        ev.preventDefault();
+        sound.ensureStarted();
+        gameState.hasUserInteracted = true;
+        gameState.idleTimer = 0;
+
+        try {
+          canvas.setPointerCapture(ev.pointerId);
+        } catch (_) {}
+
+        updateNDC(ev.clientX, ev.clientY);
+        const pick = findNearestTableItemByRay();
+
+        dragSession.active = true;
+        dragSession.pointerId = ev.pointerId;
+        dragSession.startClientX = ev.clientX;
+        dragSession.startClientY = ev.clientY;
+        dragSession.movedAccum = 0;
+
+        if (gameState.isTerminal && gameState.interactionMode !== 'LOCKED_TAPE_SULK') {
+          evaluateInteractionInput({
+            ndcX: pointerNDC.x,
+            ndcY: pointerNDC.y,
+            targetItem: pick.item,
+            ownerGazeLevel: gameState.ownerGazeLevel
+          });
+          dragSession.mode = 'ROOM_ORBIT';
+          return;
+        }
+
+        if (pick.item) {
+          dragSession.mode = 'ITEM_PUSH';
+          dragSession.targetItem = pick.item;
+          if (pick.tablePoint) {
+            dragSession.lastTablePt.copy(pick.tablePoint);
+          } else {
+            dragSession.lastTablePt.set(pick.item.x, tableTopY, pick.item.z);
+          }
+          camState.actionOffset.set(pick.item.x * 0.36, -0.16, pick.item.z * 0.20 - 0.28);
+          camState.lookOffset.set(pick.item.x * 0.45, 0, pick.item.z * 0.35);
+        } else if (pick.tablePoint) {
+          dragSession.mode = 'NONE';
+          evaluateInteractionInput({
+            ndcX: pointerNDC.x,
+            ndcY: pointerNDC.y,
+            targetItem: null,
+            tablePoint: pick.tablePoint,
+            ownerGazeLevel: gameState.ownerGazeLevel
+          });
+        } else {
+          dragSession.mode = 'ROOM_ORBIT';
+        }
+      });
+
+      canvas.addEventListener('pointermove', (ev) => {
+        if (!dragSession.active || ev.pointerId !== dragSession.pointerId) return;
+        ev.preventDefault();
+        gameState.idleTimer = 0;
+        updateNDC(ev.clientX, ev.clientY);
+
+        if (dragSession.mode === 'ROOM_ORBIT') {
+          const dx = (ev.clientX - dragSession.startClientX) / Math.max(300, window.innerWidth);
+          const dy = (ev.clientY - dragSession.startClientY) / Math.max(300, window.innerHeight);
+          camState.orbitYaw = THREE.MathUtils.clamp(0.16 + dx * 1.15, -0.58, 0.72);
+          camState.orbitPitch = THREE.MathUtils.clamp(dy * 0.65, -0.20, 0.32);
+          dragSession.startClientX = ev.clientX * 0.25 + dragSession.startClientX * 0.75;
+          dragSession.startClientY = ev.clientY * 0.25 + dragSession.startClientY * 0.75;
+          return;
+        }
+
+        if (dragSession.mode === 'ITEM_PUSH' && dragSession.targetItem) {
+          const item = dragSession.targetItem;
+          if (item.status === 'FALLING' || !gameState.tableItems.includes(item)) {
+            dragSession.targetItem = null;
+            return;
+          }
+          raycaster.setFromCamera(pointerNDC, camera);
+          const planeHits = raycaster.intersectObject(tableRayPlane, false);
+          if (planeHits.length > 0) {
+            const curPt = planeHits[0].point;
+            const dVec = new THREE.Vector2(curPt.x - dragSession.lastTablePt.x, curPt.z - dragSession.lastTablePt.z);
+            const segLen = dVec.length();
+            if (segLen > 0.032) {
+              dragSession.lastTablePt.copy(curPt);
+              dragSession.movedAccum += segLen;
+
+              camState.actionOffset.set(item.x * 0.38, -0.18, item.z * 0.22 - 0.32);
+              camState.lookOffset.set(item.x * 0.48, 0, item.z * 0.36);
+
+              evaluateInteractionInput({
+                ndcX: pointerNDC.x,
+                ndcY: pointerNDC.y,
+                targetItem: item,
+                pushDirXZ: dVec,
+                pushStep: Math.min(0.32, Math.max(0.06, segLen * 0.92)),
+                ownerGazeLevel: gameState.ownerGazeLevel
+              });
+
+              if (gameState.ownerGazeLevel >= QUANTITIES.GAZE_CAUTION_MAX || gameState.isTerminal) {
+                dragSession.targetItem = null;
+              }
+            }
+          }
+        }
+      });
+
+      function endPointerGesture(ev) {
+        if (!dragSession.active || (ev && ev.pointerId !== dragSession.pointerId)) return;
+        if (dragSession.mode === 'ITEM_PUSH' && dragSession.targetItem && dragSession.movedAccum < 0.05) {
+          const item = dragSession.targetItem;
+          if (gameState.tableItems.includes(item)) {
+            evaluateInteractionInput({
+              ndcX: pointerNDC.x,
+              ndcY: pointerNDC.y,
+              targetItem: item,
+              pushStep: QUANTITIES.TAP_PUSH_STEP,
+              ownerGazeLevel: gameState.ownerGazeLevel
+            });
+          }
+        }
+        dragSession.active = false;
+        dragSession.pointerId = null;
+        dragSession.targetItem = null;
+        dragSession.mode = 'NONE';
+      }
+
+      canvas.addEventListener('pointerup', endPointerGesture);
+      canvas.addEventListener('pointercancel', endPointerGesture);
+
+      /* =====================================================================
+       * 11. RESET & ICON BUTTON CONTROLS
+       * ===================================================================== */
+      function resetGame() {
+        [...gameState.tableItems, ...gameState.fallingItems, ...gameState.floorItems].forEach((it) => {
+          if (it.mesh && it.mesh.parent) it.mesh.parent.remove(it.mesh);
+        });
+        gameState.particles.forEach((p) => {
+          if (p.mesh && p.mesh.parent) p.mesh.parent.remove(p.mesh);
+        });
+        gameState.soundRings.forEach((r) => {
+          if (r.mesh && r.mesh.parent) r.mesh.parent.remove(r.mesh);
+        });
+        gameState.crownMeshes.forEach((c) => {
+          if (c.parent) c.parent.remove(c);
+        });
+        gameState.sighCloudMeshes.forEach((c) => {
+          if (c.parent) c.parent.remove(c);
+        });
+
+        gameState.tableItems = [];
+        gameState.fallingItems = [];
+        gameState.floorItems = [];
+        gameState.particles = [];
+        gameState.soundRings = [];
+        gameState.crownMeshes = [];
+        gameState.sighCloudMeshes = [];
+
+        gameState.stage = 1;
+        gameState.crowns = 0;
+        gameState.sighClouds = 0;
+        gameState.totalDropped = 0;
+        gameState.chainDropsTotal = 0;
+        gameState.isTerminal = false;
+        gameState.terminalStateId = null;
+        gameState.lastTransitionId = 'STATE_INIT';
+        gameState.interactionMode = 'TABLE_PUSH';
+        gameState.idleTimer = 0;
+
+        gameState.tableTiltAngle = 0;
+        gameState.tableTiltTarget = 0;
+        gameState.tableShakePulse = 0;
+        gameState.bonusAvalancheSpawned = false;
+        tablePivotGroup.rotation.set(0, 0, 0);
+
+        gameState.catPose = 'READY_PAW';
+        gameState.catSmugTimer = 0;
+        // Start with cute 3/4 inward mischievous angle toward camera & table!
+        catBodyGroup.rotation.set(0, -0.45, 0);
+        catHeadGroup.rotation.set(0.08, -0.62, 0);
+
+        gameState.ownerPhase = 'LOOKING_AWAY';
+        gameState.ownerPhaseTimer = 3.6;
+        gameState.ownerGazeLevel = 0.10;
+        gameState.ownerLookSide = 1;
+        gameState.ownerHeadYaw = 1.25;
+        gameState.ownerJumpY = 0;
+        gameState.ownerJumpVel = 0;
+        gameState.alarmDistractionTimer = 0;
+        gameState.tapeMeshesCount = 0;
+
+        propBook.visible = true;
+        warningTapeRoll.visible = false;
+        dizzyRingGroup.visible = false;
+        gazeConeMat.opacity = 0;
+        ownerRoot.position.set(0, 0, -2.08);
+        ownerBodyPivot.rotation.set(0, 0.65, 0);
+        ownerHeadPivot.rotation.set(0, 0.78, 0);
+
+        camState.orbitYaw = 0.16;
+        camState.orbitPitch = 0;
+        camState.actionOffset.set(0, 0, 0);
+        camState.lookOffset.set(0, 0, 0);
+        camState.dropLeanX = 0;
+        camState.dropLeanZ = 0;
+        pawState.targetPos.copy(pawState.restPos);
+        pawState.curPos.copy(pawState.restPos);
+
+        document.getElementById('btn-reset').classList.remove('pulse-ready');
+
+        rngSeed = 20261228;
+        populateInitialTable();
+      }
+
+      document.getElementById('btn-sound').addEventListener('click', (e) => {
+        e.stopPropagation();
+        const muted = sound.toggleMute();
+        document.getElementById('svg-sound-on').classList.toggle('hidden-icon', muted);
+        document.getElementById('svg-sound-off').classList.toggle('hidden-icon', !muted);
+      });
+
+      document.getElementById('btn-reset').addEventListener('click', (e) => {
+        e.stopPropagation();
+        sound.ensureStarted();
+        sound.playTone(523.25, 783.99, 0.16, 'triangle', 0.2, 0);
+        resetGame();
+      });
+
+      /* =====================================================================
+       * 12. REAL-TIME SIMULATION LOOP (60fps 3D Physics, AI, Animation & Camera)
+       * ===================================================================== */
+      function updateOwnerAI(dt, elapsed) {
+        if (gameState.ownerJumpY > 0 || gameState.ownerJumpVel !== 0) {
+          gameState.ownerJumpY += gameState.ownerJumpVel * dt;
+          gameState.ownerJumpVel -= 11.5 * dt;
+          if (gameState.ownerJumpY <= 0) {
+            gameState.ownerJumpY = 0;
+            gameState.ownerJumpVel = 0;
+          }
+        }
+        ownerBodyPivot.position.y = gameState.ownerJumpY;
+
+        if (gameState.isTerminal) {
+          if (gameState.terminalStateId === 'TERMINAL_CHAOS_BELL_STAMPEDE') {
+            gameState.ownerRunPhase += dt * 5.2;
+            ownerRoot.position.x = Math.sin(gameState.ownerRunPhase) * 1.45;
+            ownerBodyPivot.rotation.y = Math.cos(gameState.ownerRunPhase) * 0.65;
+            ownerArmL.rotation.z = 2.1 + Math.sin(elapsed * 14) * 0.35;
+            ownerArmR.rotation.z = -2.1 - Math.sin(elapsed * 14) * 0.35;
+            dizzyRingGroup.rotation.y += dt * 5.5;
+          } else if (gameState.terminalStateId === 'TERMINAL_ROYAL_TABLE_TILT') {
+            ownerRoot.position.x = THREE.MathUtils.lerp(ownerRoot.position.x, 0, dt * 4);
+            ownerBodyPivot.rotation.y = Math.sin(elapsed * 6) * 0.25;
+            ownerHeadPivot.rotation.y = 0;
+            ownerArmL.rotation.z = 1.85;
+            ownerArmR.rotation.z = -1.85;
+            ownerMouth.scale.set(1.3, 1.3, 1.0);
+            dizzyRingGroup.visible = true;
+            dizzyRingGroup.rotation.y += dt * 4.2;
+          } else if (gameState.terminalStateId === 'TERMINAL_TAPE_LOCKDOWN_SULK') {
+            ownerRoot.position.x = THREE.MathUtils.lerp(ownerRoot.position.x, 0, dt * 4);
+            ownerBodyPivot.rotation.y = THREE.MathUtils.lerp(ownerBodyPivot.rotation.y, 0, dt * 5);
+            ownerHeadPivot.rotation.y = THREE.MathUtils.lerp(ownerHeadPivot.rotation.y, 0, dt * 5);
+            ownerArmL.rotation.z = -0.45;
+            ownerArmR.rotation.z = 0.45;
+            ownerMouth.scale.set(1.1, 0.25, 1.0);
+          }
+          return;
+        }
+
+        if (gameState.alarmDistractionTimer > 0) {
+          gameState.alarmDistractionTimer -= dt;
+          gameState.ownerPhase = 'ALARM_DISTRACTED';
+          gameState.ownerGazeLevel = 0.08;
+          const lookSide = gameState.ownerLookSide;
+          ownerHeadPivot.rotation.y = THREE.MathUtils.lerp(ownerHeadPivot.rotation.y, lookSide * 1.15, dt * 6);
+          ownerHeadPivot.rotation.x = THREE.MathUtils.lerp(ownerHeadPivot.rotation.x, 0.35, dt * 6);
+          gazeConeMat.opacity = THREE.MathUtils.lerp(gazeConeMat.opacity, 0.0, dt * 8);
+          if (gameState.alarmDistractionTimer <= 0) {
+            gameState.ownerPhase = 'LOOKING_AWAY';
+            gameState.ownerPhaseTimer = 1.8;
+          }
+          return;
+        }
+
+        ownerHeadPivot.rotation.x = THREE.MathUtils.lerp(ownerHeadPivot.rotation.x, 0, dt * 6);
+        gameState.ownerPhaseTimer -= dt;
+
+        const awayDur = gameState.stage === 1 ? 3.8 : gameState.stage === 2 ? 2.8 : 2.15;
+        const turnDur = gameState.stage === 1 ? 0.90 : gameState.stage === 2 ? 0.80 : 0.72;
+        const watchDur = gameState.stage === 1 ? 1.45 : gameState.stage === 2 ? 1.75 : 2.05;
+
+        if (gameState.ownerPhaseTimer <= 0) {
+          if (gameState.ownerPhase === 'LOOKING_AWAY') {
+            gameState.ownerPhase = 'TURNING_CHECK';
+            gameState.ownerPhaseTimer = turnDur;
+          } else if (gameState.ownerPhase === 'TURNING_CHECK') {
+            if (gameState.stage >= 3 && nextRand() < 0.24) {
+              gameState.ownerPhase = 'LOOKING_AWAY';
+              gameState.ownerLookSide *= -1;
+              gameState.ownerPhaseTimer = 1.3;
+            } else {
+              gameState.ownerPhase = 'WATCHING_TABLE';
+              gameState.ownerPhaseTimer = watchDur;
+            }
+          } else {
+            gameState.ownerPhase = 'LOOKING_AWAY';
+            gameState.ownerLookSide = nextRand() < 0.5 ? -1 : 1;
+            gameState.ownerPhaseTimer = awayDur + randRange(-0.3, 0.45);
+          }
+        }
+
+        if (gameState.ownerPhase === 'LOOKING_AWAY') {
+          propBook.visible = true;
+          gameState.ownerGazeLevel = THREE.MathUtils.lerp(gameState.ownerGazeLevel, 0.12, dt * 6);
+          const targetYaw = gameState.ownerLookSide * 1.22;
+          ownerBodyPivot.rotation.y = THREE.MathUtils.lerp(ownerBodyPivot.rotation.y, targetYaw * 0.55, dt * 4.5);
+          ownerHeadPivot.rotation.y = THREE.MathUtils.lerp(ownerHeadPivot.rotation.y, targetYaw * 0.65, dt * 5.5);
+          ownerArmL.rotation.z = THREE.MathUtils.lerp(ownerArmL.rotation.z, 0.1, dt * 5);
+          ownerArmR.rotation.z = THREE.MathUtils.lerp(ownerArmR.rotation.z, -0.1, dt * 5);
+          ownerMouth.scale.set(1.0, 0.45, 1.0);
+          gazeConeMat.opacity = THREE.MathUtils.lerp(gazeConeMat.opacity, 0.0, dt * 8);
+
+          if (Math.floor((elapsed + dt) * 1.3) > Math.floor(elapsed * 1.3)) {
+            const noteSphere = new THREE.Mesh(
+              new THREE.SphereGeometry(0.055, 10, 10),
+              new THREE.MeshBasicMaterial({ color: 0x38b000 })
+            );
+            noteSphere.position.set(ownerRoot.position.x + gameState.ownerLookSide * 0.45, 2.75, -1.9);
+            effectsGroup.add(noteSphere);
+            gameState.particles.push({
+              mesh: noteSphere,
+              vx: gameState.ownerLookSide * 0.35,
+              vy: 0.95,
+              vz: 0,
+              life: 0.9,
+              maxLife: 0.9
+            });
+          }
+        } else if (gameState.ownerPhase === 'TURNING_CHECK') {
+          propBook.visible = false;
+          gameState.ownerGazeLevel = THREE.MathUtils.lerp(gameState.ownerGazeLevel, 0.56, dt * 5.5);
+          ownerBodyPivot.rotation.y = THREE.MathUtils.lerp(ownerBodyPivot.rotation.y, gameState.ownerLookSide * 0.25, dt * 5);
+          ownerHeadPivot.rotation.y = THREE.MathUtils.lerp(ownerHeadPivot.rotation.y, gameState.ownerLookSide * 0.32, dt * 6);
+          gazeConeMat.color.setHex(0xffb703);
+          gazeConeMat.opacity = THREE.MathUtils.lerp(gazeConeMat.opacity, 0.16, dt * 6);
+        } else if (gameState.ownerPhase === 'WATCHING_TABLE') {
+          propBook.visible = false;
+          gameState.ownerGazeLevel = THREE.MathUtils.lerp(gameState.ownerGazeLevel, 0.92, dt * 8);
+          const scanYaw = Math.sin(elapsed * 3.4) * 0.22;
+          ownerBodyPivot.rotation.y = THREE.MathUtils.lerp(ownerBodyPivot.rotation.y, 0, dt * 7);
+          ownerHeadPivot.rotation.y = THREE.MathUtils.lerp(ownerHeadPivot.rotation.y, scanYaw, dt * 7);
+          ownerArmL.rotation.z = THREE.MathUtils.lerp(ownerArmL.rotation.z, 0.35, dt * 6);
+          ownerArmR.rotation.z = THREE.MathUtils.lerp(ownerArmR.rotation.z, -0.35, dt * 6);
+          ownerMouth.scale.set(1.15, 0.95, 1.0);
+          gazeConeMat.color.setHex(0xe63946);
+          gazeConeMat.opacity = THREE.MathUtils.lerp(gazeConeMat.opacity, 0.28, dt * 8);
+        }
+      }
+
+      function updateCatAndPaws(dt, elapsed) {
+        const tailSpeed = gameState.catPose === 'SULKING_TURNED' ? 7.5 : 2.8;
+        catTailPivot.rotation.z = Math.sin(elapsed * tailSpeed) * 0.38;
+
+        if (gameState.catSmugTimer > 0) {
+          gameState.catSmugTimer -= dt;
+          if (gameState.catSmugTimer <= 0 && !gameState.isTerminal) {
+            gameState.catPose = 'READY_PAW';
+          }
+        }
+
+        if (gameState.catPose === 'SULKING_TURNED') {
+          catBodyGroup.rotation.y = THREE.MathUtils.lerp(catBodyGroup.rotation.y, 2.35, dt * 4.5);
+          catHeadGroup.rotation.y = THREE.MathUtils.lerp(catHeadGroup.rotation.y, 0.35, dt * 4.5);
+          catHeadGroup.rotation.x = THREE.MathUtils.lerp(catHeadGroup.rotation.x, -0.22, dt * 5);
+          catEarL.rotation.z = THREE.MathUtils.lerp(catEarL.rotation.z, 1.08, dt * 6);
+          catEarR.rotation.z = THREE.MathUtils.lerp(catEarR.rotation.z, -1.08, dt * 6);
+          restingLeftPaw.visible = false;
+          activePawGroup.visible = false;
+          pawArmMesh.visible = false;
+          return;
+        }
+
+        restingLeftPaw.visible = true;
+        activePawGroup.visible = true;
+        pawArmMesh.visible = true;
+
+        if (gameState.catPose === 'HEAVE_TILT') {
+          catBodyGroup.rotation.y = THREE.MathUtils.lerp(catBodyGroup.rotation.y, -0.65, dt * 5);
+          catHeadGroup.rotation.y = THREE.MathUtils.lerp(catHeadGroup.rotation.y, -0.85, dt * 5);
+          catEarL.rotation.z = THREE.MathUtils.lerp(catEarL.rotation.z, 0.20, dt * 6);
+          catEarR.rotation.z = THREE.MathUtils.lerp(catEarR.rotation.z, -0.20, dt * 6);
+          pawState.targetPos.set(-0.65, tableTopY + 0.28, 0.95);
+          restingLeftPaw.position.set(-1.15, tableTopY + 0.34, 0.95);
+        } else {
+          restingLeftPaw.position.set(-0.88, tableTopY + 0.07 + Math.sin(elapsed * 3.2) * 0.01, 1.08);
+          const smugTurn = gameState.catPose === 'SMUG_CROWN' ? -1.12 : (-0.52 - Math.min(0.35, gameState.crowns * 0.03));
+          catBodyGroup.rotation.y = THREE.MathUtils.lerp(catBodyGroup.rotation.y, smugTurn * 0.55, dt * 5);
+          catHeadGroup.rotation.y = THREE.MathUtils.lerp(catHeadGroup.rotation.y, smugTurn, dt * 6);
+          catHeadGroup.rotation.x = THREE.MathUtils.lerp(catHeadGroup.rotation.x, 0.09, dt * 5);
+
+          const earFlinch = pawState.recoilTimer > 0 ? 0.88 : 0.28;
+          catEarL.rotation.z = THREE.MathUtils.lerp(catEarL.rotation.z, earFlinch, dt * 8);
+          catEarR.rotation.z = THREE.MathUtils.lerp(catEarR.rotation.z, -earFlinch, dt * 8);
+
+          const smugLidY = 0.080 - Math.min(0.034, gameState.crowns * 0.0035);
+          catEyeL.lid.position.y = smugLidY;
+          catEyeR.lid.position.y = smugLidY;
+        }
+
+        if (pawState.recoilTimer > 0) {
+          pawState.recoilTimer -= dt;
+          pawState.targetPos.set(-0.08, tableTopY + 0.22, 1.28);
+        } else if (pawState.swipeTimer > 0) {
+          pawState.swipeTimer -= dt;
+        } else if (!dragSession.active && gameState.catPose !== 'HEAVE_TILT') {
+          pawState.targetPos.set(
+            pawState.restPos.x + Math.sin(elapsed * 2.4) * 0.04,
+            pawState.restPos.y,
+            pawState.restPos.z + Math.cos(elapsed * 2.4) * 0.025
+          );
+        }
+
+        pawState.curPos.lerp(pawState.targetPos, Math.min(1, dt * 18));
+        activePawGroup.position.copy(pawState.curPos);
+
+        const armVec = new THREE.Vector3().subVectors(pawState.curPos, pawState.shoulderPos);
+        const armLen = Math.max(0.15, armVec.length());
+        pawArmMesh.position.copy(pawState.shoulderPos).addScaledVector(armVec, 0.5);
+        pawArmMesh.scale.set(1, armLen, 1);
+        pawArmMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), armVec.clone().normalize());
+
+        gameState.crownMeshes.forEach((cm, idx) => {
+          if (cm.userData.popAnim > 0) {
+            cm.userData.popAnim = Math.max(0, cm.userData.popAnim - dt * 3.5);
+            const s = 1 + Math.sin(cm.userData.popAnim * Math.PI) * 0.35;
+            cm.scale.setScalar(s);
+          }
+          cm.rotation.z = Math.sin(elapsed * 3.8 + idx * 0.5) * (0.025 + idx * 0.008);
+        });
+
+        gameState.sighCloudMeshes.forEach((cl, idx) => {
+          const bp = cl.userData.basePos;
+          cl.position.y = bp.y + Math.sin(elapsed * 2.3 + idx * 1.1) * 0.055;
+          const rumble = idx >= 3 ? Math.sin(elapsed * 18 + idx) * 0.018 : 0;
+          cl.position.x = bp.x + rumble;
+        });
+      }
+
+      function updateItemsAndPhysics(dt, elapsed) {
+        if (gameState.tableShakePulse > 0) {
+          gameState.tableShakePulse = Math.max(0, gameState.tableShakePulse - dt * 1.4);
+        }
+        const tiltJitter = gameState.tableShakePulse > 0 ? Math.sin(elapsed * 34) * gameState.tableShakePulse * 0.25 : 0;
+        gameState.tableTiltAngle = THREE.MathUtils.lerp(gameState.tableTiltAngle, gameState.tableTiltTarget, dt * 3.2);
+        tablePivotGroup.rotation.z = -gameState.tableTiltAngle + tiltJitter;
+        tablePivotGroup.rotation.x = gameState.tableTiltAngle * 0.25;
+
+        for (let i = gameState.tableItems.length - 1; i >= 0; i--) {
+          const it = gameState.tableItems[i];
+          if (it.spawnScale < 1) {
+            it.spawnScale = Math.min(1, it.spawnScale + dt * 4.5);
+            it.mesh.scale.setScalar(it.spawnScale);
+          }
+          if (it.tapeOverlay && it.tapeOverlay.scale.x > 1.001) {
+            const ns = THREE.MathUtils.lerp(it.tapeOverlay.scale.x, 1.0, dt * 12);
+            it.tapeOverlay.scale.setScalar(ns);
+          }
+
+          if (!it.lockedByTape) {
+            if (Math.abs(gameState.tableTiltAngle) > 0.05) {
+              it.vx += Math.sin(gameState.tableTiltAngle) * 5.8 * dt;
+              it.vz += 0.85 * dt;
+            }
+
+            if (Math.abs(it.vx) > 0.005 || Math.abs(it.vz) > 0.005) {
+              it.x += it.vx * dt;
+              it.z += it.vz * dt;
+              it.vx *= Math.pow(0.08, dt);
+              it.vz *= Math.pow(0.08, dt);
+              propagateTableDominoCollisions(it, Math.sign(it.vx) || 1, Math.sign(it.vz), it.lastGazeAtPush);
+            }
+
+            if (gameState.alarmDistractionTimer > 0 && it.weight < 1.0) {
+              const out = computeNearestOutwardDir(it.x, it.z);
+              it.x += out.x * 0.04 * dt;
+              it.z += out.y * 0.04 * dt;
+            }
+
+            const edgeProg = computeEdgeProgress(it.x, it.z, it.radius);
+            if (edgeProg >= 1.0) {
+              transitionItemToFalling(it, Math.sign(it.x) || 1, Math.sign(it.z));
+              continue;
+            }
+
+            if (edgeProg > 0.76) {
+              const amp = (edgeProg - 0.76) * 0.55;
+              it.mesh.rotation.z = Math.sin(elapsed * 14 + it.wobblePhase) * amp;
+            } else {
+              it.mesh.rotation.z = THREE.MathUtils.lerp(it.mesh.rotation.z, 0, dt * 8);
+            }
+          }
+          it.mesh.position.set(it.x, it.y, it.z);
+        }
+
+        for (let i = gameState.fallingItems.length - 1; i >= 0; i--) {
+          const fi = gameState.fallingItems[i];
+          fi.vy -= 13.5 * dt;
+          fi.x += fi.vx * dt;
+          fi.y += fi.vy * dt;
+          fi.z += fi.vz * dt;
+          fi.mesh.position.set(fi.x, fi.y, fi.z);
+          fi.mesh.rotation.x += dt * 5.2;
+          fi.mesh.rotation.z -= Math.sign(fi.vx || 1) * dt * 6.4;
+
+          if (fi.y <= fi.halfH + 0.03) {
+            gameState.fallingItems.splice(i, 1);
+            resolveFloorLanding(fi);
+          }
+        }
+
+        for (const fl of gameState.floorItems) {
+          if (fl.status === 'FLOOR_RINGING' && fl.ringTimer > 0) {
+            fl.ringTimer -= dt;
+            fl.mesh.position.y = fl.halfH + 0.03 + Math.abs(Math.sin(elapsed * 22)) * 0.14;
+            fl.mesh.rotation.z = Math.sin(elapsed * 36) * 0.28;
+            if (Math.floor((elapsed + dt) * 2.5) > Math.floor(elapsed * 2.5)) {
+              spawnSoundRing(new THREE.Vector3(fl.x, 0.05, fl.z), 0xffc300, 3.2);
+            }
+            if (fl.ringTimer <= 0) {
+              fl.status = 'FLOOR_REST';
+              fl.mesh.position.y = fl.halfH + 0.03;
+            }
+          }
+        }
+
+        gameState.idleTimer += dt;
+        const showGuide = !gameState.isTerminal && (!gameState.hasUserInteracted || gameState.idleTimer > 3.5) && gameState.tableItems.length > 0;
+        guideGroup.visible = showGuide;
+        if (showGuide) {
+          const guideTarget = gameState.tableItems[0];
+          const outDir = computeNearestOutwardDir(guideTarget.x, guideTarget.z);
+          guideRing.position.set(guideTarget.x, 0, guideTarget.z);
+          const pulse = 1 + Math.sin(elapsed * 5) * 0.16;
+          guideRing.scale.setScalar(pulse);
+          const slide = ((elapsed * 0.9) % 1.0) * 0.45 + 0.24;
+          guideArrow.position.set(guideTarget.x + outDir.x * slide, 0.03, guideTarget.z + outDir.y * slide);
+          guideArrow.rotation.set(0, -Math.atan2(outDir.y, outDir.x), -Math.PI * 0.5);
+        }
+
+        for (let i = gameState.particles.length - 1; i >= 0; i--) {
+          const p = gameState.particles[i];
+          p.life -= dt;
+          if (p.life <= 0) {
+            if (p.mesh.parent) p.mesh.parent.remove(p.mesh);
+            gameState.particles.splice(i, 1);
+            continue;
+          }
+          p.vy -= 9.5 * dt;
+          p.mesh.position.x += p.vx * dt;
+          p.mesh.position.y = Math.max(0.03, p.mesh.position.y + p.vy * dt);
+          p.mesh.position.z += p.vz * dt;
+          p.mesh.rotation.x += dt * 4;
+          p.mesh.scale.setScalar(Math.max(0.01, p.life / p.maxLife));
+        }
+
+        for (let i = gameState.soundRings.length - 1; i >= 0; i--) {
+          const r = gameState.soundRings[i];
+          r.age += dt;
+          const t = r.age / r.duration;
+          if (t >= 1) {
+            if (r.mesh.parent) r.mesh.parent.remove(r.mesh);
+            gameState.soundRings.splice(i, 1);
+            continue;
+          }
+          r.mesh.scale.setScalar(1 + t * r.maxScale);
+          r.mat.opacity = (1 - t) * 0.78;
+        }
+      }
+
+      function updateDynamicPerspectiveCamera(dt, elapsed) {
+        if (!dragSession.active) {
+          camState.actionOffset.lerp(new THREE.Vector3(0, 0, 0), dt * 3.0);
+          camState.lookOffset.lerp(new THREE.Vector3(0, 0, 0), dt * 3.0);
+        }
+        camState.dropLeanX = THREE.MathUtils.lerp(camState.dropLeanX, 0, dt * 2.8);
+        camState.dropLeanZ = THREE.MathUtils.lerp(camState.dropLeanZ, 0, dt * 2.8);
+        if (camState.shakeAmp > 0) {
+          camState.shakeAmp = Math.max(0, camState.shakeAmp - dt * 0.65);
+        }
+
+        const goalPos = camState.basePos.clone();
+        const goalLook = camState.baseLook.clone();
+
+        if (gameState.isTerminal) {
+          if (gameState.terminalStateId === 'TERMINAL_TAPE_LOCKDOWN_SULK') {
+            goalPos.set(0.35 + Math.sin(elapsed * 0.4) * 0.4, 3.22, 4.08);
+            goalLook.set(-0.15, 1.75, 0.25);
+          } else {
+            goalPos.set(Math.sin(elapsed * 0.7) * 0.95, 4.05, 5.15);
+            goalLook.set(0, 1.55, -0.15);
+          }
+        } else {
+          const radiusXZ = 4.44;
+          const yaw = camState.orbitYaw + Math.sin(elapsed * 0.35) * 0.03;
+          goalPos.x = Math.sin(yaw) * radiusXZ + camState.actionOffset.x + camState.dropLeanX;
+          goalPos.z = Math.cos(yaw) * radiusXZ + camState.actionOffset.z - camState.dropLeanZ;
+          goalPos.y = camState.basePos.y + camState.orbitPitch * 1.6 + camState.actionOffset.y;
+
+          goalLook.add(camState.lookOffset);
+          goalLook.x += camState.dropLeanX * 0.65;
+        }
+
+        camState.curPos.lerp(goalPos, Math.min(1, dt * 5.5));
+        camState.curLook.lerp(goalLook, Math.min(1, dt * 6.5));
+
+        const sx = camState.shakeAmp > 0 ? (Math.random() * 2 - 1) * camState.shakeAmp : 0;
+        const sy = camState.shakeAmp > 0 ? (Math.random() * 2 - 1) * camState.shakeAmp : 0;
+        camera.position.set(camState.curPos.x + sx, camState.curPos.y + sy, camState.curPos.z);
+        camera.lookAt(camState.curLook);
+      }
+
+      /* =====================================================================
+       * 13. RESIZE & ANIMATION BOOTSTRAP
+       * ===================================================================== */
+      function onWindowResize() {
+        const w = Math.max(1, window.innerWidth);
+        const h = Math.max(1, window.innerHeight);
+        camera.aspect = w / h;
+        camera.fov = (w / h) < 0.85 ? 58 : (w / h) < 1.15 ? 50 : 45;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h);
+      }
+      window.addEventListener('resize', onWindowResize);
+
+      let animFrameId = null;
+      const clock = new THREE.Clock();
+
+      function tick() {
+        animFrameId = requestAnimationFrame(tick);
+        const dt = Math.min(0.05, clock.getDelta());
+        const elapsed = clock.elapsedTime;
+
+        updateOwnerAI(dt, elapsed);
+        updateCatAndPaws(dt, elapsed);
+        updateItemsAndPhysics(dt, elapsed);
+        updateDynamicPerspectiveCamera(dt, elapsed);
+        sound.updateBgm(dt, gameState.stage, gameState.isTerminal, gameState.terminalStateId);
+
+        renderer.render(scene, camera);
+      }
+
+      /* =====================================================================
+       * 14. DETERMINISTIC VERIFICATION ASSERTION FUNCTION (完了条件4の検証・証明)
+       * ===================================================================== */
+      function verifyInteractiveSpecs() {
+        const results = [];
+
+        // Case 1: Low ownerGazeLevel = 0.12 (Stealth timing window) -> TERMINAL_ROYAL_TABLE_TILT
+        resetGame();
+        for (let k = 0; k < 9; k++) addCatCrownOneByOne();
+        addOwnerSighCloud();
+        const targetA = spawnTableItem('plastic_cup', 1.62, 0.10);
+        const outA = evaluateInteractionInput({
+          ndcX: 0.42,
+          ndcY: -0.06,
+          targetItem: targetA,
+          pushDirXZ: new THREE.Vector2(1, 0),
+          pushStep: 0.45,
+          ownerGazeLevel: 0.12,
+          instantResolveDropForTest: true
+        });
+        const pass1 = outA.transitionId === 'TERMINAL_ROYAL_TABLE_TILT'
+          && gameState.terminalStateId === 'TERMINAL_ROYAL_TABLE_TILT'
+          && gameState.crownMeshes.length === 10
+          && gameState.sighCloudMeshes.length === 1
+          && gameState.tableTiltTarget > 0
+          && gameState.interactionMode === 'FEVER_TABLE_SHAKE';
+        results.push({
+          caseId: 1,
+          concreteInput: { ndcX: 0.42, ndcY: -0.06, pushStep: 0.45, ownerGazeLevel: 0.12 },
+          conditionExpr: '!isTerminal && hitItem && !hitItem.lockedByTape && ownerGazeLevel < 0.40 && edgeRatio >= 1.0 && nextCrowns >= 10 && sighClouds <= 2',
+          reachedStateId: gameState.terminalStateId,
+          structuralChange: '3D黄金王冠10個到達・テーブル家具全体が傾斜物理(tableTiltTarget=0.42rad)へ遷移しボーナス雪崩8個が生成・次操作がFEVER_TABLE_SHAKEへ変更',
+          passed: pass1
+        });
+
+        // Case 2: Mid-range ownerGazeLevel = 0.56 (Half-glance noisy risk window) -> TERMINAL_CHAOS_BELL_STAMPEDE
+        resetGame();
+        for (let k = 0; k < 9; k++) addCatCrownOneByOne();
+        for (let c = 0; c < 3; c++) addOwnerSighCloud();
+        const targetB = spawnTableItem('alarm_clock', -1.62, 0.12);
+        const outB = evaluateInteractionInput({
+          ndcX: -0.44,
+          ndcY: 0.02,
+          targetItem: targetB,
+          pushDirXZ: new THREE.Vector2(-1, 0),
+          pushStep: 0.48,
+          ownerGazeLevel: 0.56,
+          instantResolveDropForTest: true
+        });
+        const pass2 = outB.transitionId === 'TERMINAL_CHAOS_BELL_STAMPEDE'
+          && gameState.terminalStateId === 'TERMINAL_CHAOS_BELL_STAMPEDE'
+          && gameState.crownMeshes.length === 10
+          && gameState.sighCloudMeshes.length === 4
+          && gameState.ownerPhase === 'PANIC_STAMPEDE'
+          && gameState.interactionMode === 'CHAOS_BELL_CONCERT';
+        results.push({
+          caseId: 2,
+          concreteInput: { ndcX: -0.44, ndcY: 0.02, pushStep: 0.48, ownerGazeLevel: 0.56 },
+          conditionExpr: '!isTerminal && hitItem && !hitItem.lockedByTape && 0.40 <= ownerGazeLevel < 0.75 && edgeRatio >= 1.0 && nextCrowns >= 10 && 3 <= nextSighClouds < 5',
+          reachedStateId: gameState.terminalStateId,
+          structuralChange: '王冠(+1=10個)と灰色ためいき雲(+1=4個)が同時積層・床で目覚まし時計がFLOOR_RINGING共鳴・飼い主がPANIC_STAMPEDE走行へ遷移・次操作がCHAOS_BELL_CONCERTへ変更',
+          passed: pass2
+        });
+
+        // Case 3: High ownerGazeLevel = 0.90 (Direct-watch constraint violation) -> TERMINAL_TAPE_LOCKDOWN_SULK
+        resetGame();
+        for (let k = 0; k < 4; k++) addCatCrownOneByOne();
+        for (let c = 0; c < 4; c++) addOwnerSighCloud();
+        const targetC = gameState.tableItems[0];
+        const outC = evaluateInteractionInput({
+          ndcX: 0.05,
+          ndcY: -0.08,
+          targetItem: targetC,
+          pushDirXZ: new THREE.Vector2(1, 0),
+          pushStep: 0.34,
+          ownerGazeLevel: 0.90
+        });
+        const afterLockAttempt = evaluateInteractionInput({
+          ndcX: 0.05,
+          ndcY: -0.08,
+          targetItem: targetC,
+          pushStep: 0.34,
+          ownerGazeLevel: 0.10
+        });
+        const allTaped = gameState.tableItems.length > 0 && gameState.tableItems.every((it) => it.lockedByTape && it.tapeOverlay !== null);
+        const pass3 = outC.transitionId === 'TERMINAL_TAPE_LOCKDOWN_SULK'
+          && gameState.terminalStateId === 'TERMINAL_TAPE_LOCKDOWN_SULK'
+          && gameState.sighCloudMeshes.length === 5
+          && allTaped
+          && gameState.catPose === 'SULKING_TURNED'
+          && afterLockAttempt.movedDistance === 0;
+        results.push({
+          caseId: 3,
+          concreteInput: { ndcX: 0.05, ndcY: -0.08, pushStep: 0.34, ownerGazeLevel: 0.90 },
+          conditionExpr: '!isTerminal && hitItem && !hitItem.lockedByTape && ownerGazeLevel >= 0.75 && nextSighClouds >= 5',
+          reachedStateId: gameState.terminalStateId,
+          structuralChange: '灰色ためいき雲5個到達・全卓上物に立体クロステープメッシュ装着(lockedByTape=true)・猫がSULKING_TURNED姿勢でそっぽを向き以降の押し出し移動量が0に固定(自動補正なし破綻)',
+          passed: pass3
+        });
+
+        // Multi-stage Propagation Chain Verification (Item A -> Item B CHAIN_SLIDING -> Edge Fall -> Clock FLOOR_RINGING -> Owner ALARM_DISTRACTED)
+        resetGame();
+        const chainB = spawnTableItem('alarm_clock', -1.64, 0.0);
+        const chainA = spawnTableItem('plastic_cup', -1.32, 0.0);
+        evaluateInteractionInput({
+          ndcX: -0.30,
+          ndcY: 0.0,
+          targetItem: chainA,
+          pushDirXZ: new THREE.Vector2(-1, 0),
+          pushStep: 0.30,
+          ownerGazeLevel: 0.12
+        });
+        const fellFromDomino = gameState.fallingItems.includes(chainB);
+        if (fellFromDomino) {
+          gameState.fallingItems.splice(gameState.fallingItems.indexOf(chainB), 1);
+          resolveFloorLanding(chainB);
+        }
+        const chainPassed = fellFromDomino
+          && chainB.status === 'FLOOR_RINGING'
+          && gameState.ownerPhase === 'ALARM_DISTRACTED'
+          && gameState.ownerGazeLevel < 0.15;
+
+        resetGame();
+
+        return {
+          allPassed: pass1 && pass2 && pass3 && chainPassed,
+          chainPropagationPassed: chainPassed,
+          correspondences: results
+        };
+      }
+
+      window.verifyInteractiveSpecs = verifyInteractiveSpecs;
+      window.__GAME_STATE__ = gameState;
+
+      window.addEventListener('load', () => {
+        onWindowResize();
+        resetGame();
+        if (animFrameId) cancelAnimationFrame(animFrameId);
+        clock.start();
+        tick();
+      });
+
+      /* =====================================================================
+       * 【完了条件4：有効入力範囲内の3件の具体的入力値・発火条件式・到達状態ID・構造変化】
+       *
+       * 1. 入力ケース①（最小域タイミング：完全よそ見中の押し出し落下）
+       *    - 具体的入力値: { ndcX: 0.42, ndcY: -0.06, pushStep: 0.45, ownerGazeLevel: 0.12 }
+       *    - 発火条件式: !isTerminal && hitItem !== null && !hitItem.lockedByTape && ownerGazeLevel < 0.40 && edgeRatio >= 1.0 (累積王冠10個かつためいき雲<=2個で終端発火)
+       *    - 到達状態ID: 'REACHED_STEALTH_DROP' -> 終端 'TERMINAL_ROYAL_TABLE_TILT'（目標成立状態①）
+       *    - 発生する構造変化: 猫の頭上に3D黄金王冠メッシュが1つずつ10個まで積層され、ためいき雲は増えず、10個到達でテーブル(家具)自体が傾斜物理状態(tableTiltTarget=0.42rad)へ遷移しボーナス小物8個を含む全卓上物が雪崩落下。次操作はテーブルを直接揺らす 'FEVER_TABLE_SHAKE' に変化。
+       *
+       * 2. 入力ケース②（範囲中央タイミング：半警戒中の大物押し出し落下）
+       *    - 具体的入力値: { ndcX: -0.44, ndcY: 0.02, pushStep: 0.48, ownerGazeLevel: 0.56 }
+       *    - 発火条件式: !isTerminal && hitItem !== null && !hitItem.lockedByTape && 0.40 <= ownerGazeLevel < 0.75 && edgeRatio >= 1.0 (累積王冠10個かつためいき雲3〜4個で終端発火)
+       *    - 到達状態ID: 'REACHED_NOISY_PANIC_DROP' -> 終端 'TERMINAL_CHAOS_BELL_STAMPEDE'（目標成立状態②）
+       *    - 発生する構造変化: 猫の頭上の3D王冠(+1)と飼い主背後の3D灰色ためいき雲(+1)が同時積層され、床の目覚まし時計群が 'FLOOR_RINGING' 音波共鳴状態へ遷移、飼い主が部屋を走り回る 'PANIC_STAMPEDE' へ遷移。次操作は床の時計群と傾いたテーブルを大合奏させる 'CHAOS_BELL_CONCERT' に変化。
+       *
+       * 3. 入力ケース③（最大域タイミング：直視監視中の制約違反押し出し）
+       *    - 具体的入力値: { ndcX: 0.05, ndcY: -0.08, pushStep: 0.34, ownerGazeLevel: 0.90 }
+       *    - 発火条件式: !isTerminal && hitItem !== null && !hitItem.lockedByTape && ownerGazeLevel >= 0.75 (累積ためいき雲>=5個で自動補正なしの終端破綻発火)
+       *    - 到達状態ID: 'REACHED_CAUGHT_CLOUD_PENALTY' -> 終端 'TERMINAL_TAPE_LOCKDOWN_SULK'（目標不成立状態：過負荷・制約違反によるテープ封印破綻）
+       *    - 発生する構造変化: 王冠は加算されず灰色ためいき雲のみ積層。5個到達時に卓上の全アイテムに立体クロステープメッシュ(tapeOverlay)が装着され lockedByTape=true となり物理移動不可(movedDistance=0)に固定、猫が耳を伏せそっぽを向く 'SULKING_TURNED' へ遷移（自動復帰なし、右上のリトライアイコンのみ初期化可能）。
+       * ===================================================================== */
+    })();
+  </script>
+</body>
+</html>
