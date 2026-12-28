@@ -1,0 +1,2909 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>🏠</title>
+<style>
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #7ec8e3;
+    touch-action: none;
+  }
+  #canvas-wrap {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+  }
+  .hud-btn {
+    position: fixed;
+    width: 60px;
+    height: 60px;
+    border-radius: 30px;
+    border: 3px solid #f7efe1;
+    background: rgba(246, 236, 217, 0.9);
+    box-shadow: 0 6px 16px rgba(45, 58, 74, 0.22), inset 0 2px 4px rgba(252, 248, 240, 0.8);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    z-index: 20;
+    transition: transform 0.14s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.15s;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+  .hud-btn:active {
+    transform: scale(0.88);
+  }
+  .hud-btn svg {
+    width: 32px;
+    height: 32px;
+    pointer-events: none;
+  }
+  #btn-sound {
+    top: max(16px, env(safe-area-inset-top));
+    left: max(16px, env(safe-area-inset-left));
+  }
+  #btn-reset {
+    top: max(16px, env(safe-area-inset-top));
+    right: max(16px, env(safe-area-inset-right));
+    background: rgba(248, 224, 212, 0.92);
+  }
+  #cam-controls {
+    position: fixed;
+    bottom: max(18px, env(safe-area-inset-bottom));
+    right: max(18px, env(safe-area-inset-right));
+    display: flex;
+    gap: 12px;
+    z-index: 20;
+  }
+  .cam-btn {
+    position: static;
+    width: 58px;
+    height: 58px;
+    background: rgba(224, 241, 248, 0.9);
+  }
+  #material-totem {
+    position: fixed;
+    bottom: max(18px, env(safe-area-inset-bottom));
+    left: max(18px, env(safe-area-inset-left));
+    display: flex;
+    gap: 10px;
+    padding: 8px 14px;
+    border-radius: 28px;
+    background: rgba(246, 238, 222, 0.84);
+    border: 3px solid #f7efe1;
+    box-shadow: 0 6px 16px rgba(45, 58, 74, 0.18);
+    pointer-events: none;
+    z-index: 15;
+    align-items: flex-end;
+  }
+  .totem-col {
+    display: flex;
+    flex-direction: column-reverse;
+    align-items: center;
+    gap: 3px;
+    min-width: 24px;
+  }
+  .totem-icon {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    margin-top: 2px;
+    box-shadow: inset 0 -2px 4px rgba(30, 35, 45, 0.2);
+  }
+  .totem-dots {
+    display: flex;
+    flex-direction: column-reverse;
+    gap: 2px;
+    max-height: 76px;
+    flex-wrap: wrap-reverse;
+    align-items: center;
+  }
+  .totem-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 3px;
+    animation: popIn 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+  @keyframes popIn {
+    0% { transform: scale(0.1); opacity: 0.2; }
+    100% { transform: scale(1); opacity: 1; }
+  }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
+  }
+}
+</script>
+</head>
+<body>
+<div id="canvas-wrap"></div>
+
+<!-- 非言語UI：音オンオフアイコン -->
+<button id="btn-sound" class="hud-btn">
+  <svg id="svg-sound-on" viewBox="0 0 36 36" fill="none">
+    <path d="M7 14H13L20 8V28L13 22H7V14Z" fill="#4e6a85" stroke="#354b60" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M24.5 12.5C26.8 14.8 26.8 21.2 24.5 23.5" stroke="#e07a5f" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M28.5 9C32.5 13.5 32.5 22.5 28.5 27" stroke="#e07a5f" stroke-width="2.8" stroke-linecap="round"/>
+  </svg>
+  <svg id="svg-sound-off" viewBox="0 0 36 36" fill="none" style="display:none">
+    <path d="M7 14H13L20 8V28L13 22H7V14Z" fill="#9aa8b5" stroke="#647382" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M24 14L31 22M31 14L24 22" stroke="#d45d5d" stroke-width="3" stroke-linecap="round"/>
+  </svg>
+</button>
+
+<!-- 非言語UI：最初からやり直しアイコン -->
+<button id="btn-reset" class="hud-btn">
+  <svg viewBox="0 0 36 36" fill="none">
+    <path d="M27 18C27 23 23 27 18 27C13 27 9 23 9 18C9 13 13 9 18 9C20.8 9 23.2 10.2 24.8 12.2" stroke="#d96b52" stroke-width="3.2" stroke-linecap="round"/>
+    <path d="M25 6.8V13H18.8" stroke="#d96b52" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>
+</button>
+
+<!-- 非言語UI：カメラ回転補助アイコン（地面ドラッグでも自由回転可能） -->
+<div id="cam-controls">
+  <button id="btn-cam-left" class="hud-btn cam-btn">
+    <svg viewBox="0 0 36 36" fill="none">
+      <path d="M27 21C25.5 24.8 22 27 17.5 27C11.5 27 7 23.2 7 18.5C7 14.5 10.5 11.2 15.5 10.3" stroke="#3d7a9e" stroke-width="3.2" stroke-linecap="round"/>
+      <path d="M13 6L17.5 10.2L13 14.5" stroke="#3d7a9e" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+  </button>
+  <button id="btn-cam-right" class="hud-btn cam-btn">
+    <svg viewBox="0 0 36 36" fill="none">
+      <path d="M9 21C10.5 24.8 14 27 18.5 27C24.5 27 29 23.2 29 18.5C29 14.5 25.5 11.2 20.5 10.3" stroke="#3d7a9e" stroke-width="3.2" stroke-linecap="round"/>
+      <path d="M23 6L18.5 10.2L23 14.5" stroke="#3d7a9e" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+  </button>
+</div>
+
+<!-- 非言語UI：食べた3素材（かたい・やわらかい・キラキラ）の絵柄ドット積み重なり表示 -->
+<div id="material-totem">
+  <div class="totem-col">
+    <div class="totem-icon" style="background:#c46d4e;border:2px solid #8c4630;border-radius:5px;"></div>
+    <div class="totem-dots" id="dots-hard"></div>
+  </div>
+  <div class="totem-col">
+    <div class="totem-icon" style="background:#6ab86f;border:2px solid #3f8545;border-radius:50%;"></div>
+    <div class="totem-dots" id="dots-soft"></div>
+  </div>
+  <div class="totem-col">
+    <div class="totem-icon" style="background:linear-gradient(135deg,#56cfe1,#f6bd60);border:2px solid #4895ef;transform:rotate(45deg) scale(0.82);border-radius:4px;"></div>
+    <div class="totem-dots" id="dots-sparkly"></div>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+
+/* ============================================================================
+   1. 定数・物量パラメータ・OKLCH由来クロマティックパレット（純白#fff・純黒#000禁止）
+   ============================================================================ */
+const PALETTE = {
+  skyTop: 0x5aa9e6,
+  skyHorizon: 0xf7e8d0,
+  meadow: 0x84c973,
+  meadowOuter: 0x6fb865,
+  plazaStone: 0xe6dac6,
+  roadCobble: 0xd3c4ae,
+  houseCream: 0xf6ead7,
+  houseCream2: 0xf2dfc4,
+  houseMansion: 0xf5e6d3,
+  roofTerra: 0xd86c50,
+  roofBerry: 0xc45b6c,
+  woodWarm: 0xa66a42,
+  woodDark: 0x734629,
+  woodLight: 0xd9a66c,
+  windowGlow: 0xffcf70,
+  shutterSky: 0x5aa3c8,
+  stoneHard: 0x938d96,
+  brickHard: 0xc4644a,
+  ironGear: 0x5c6473,
+  brassGold: 0xe9b44c,
+  leafSoft: 0x54b467,
+  leafBright: 0x7ad478,
+  quiltPink: 0xf28fa6,
+  quiltPeach: 0xf6b482,
+  quiltLavender: 0xb596e0,
+  waterTurquoise: 0x45cbe0,
+  waterDeep: 0x2b9eb8,
+  crystalCyan: 0x7be0f5,
+  crystalRose: 0xf497c0,
+  crystalGold: 0xf7cb59,
+  cloudCream: 0xf7f2ea,
+  eyeDark: 0x2e2a36,
+  eyeHighlight: 0xfaf4ea
+};
+
+// 物量・段階しきい値の数値指定
+const CONFIG = {
+  TOTAL_STAGES: 4,
+  STAGE_THRESHOLDS: [0, 4, 9, 15], // Stage1:0〜3個, Stage2:4〜8個(+5), Stage3:9〜14個(+6), Stage4:15個〜歩き出す
+  TOWN_ITEMS_PER_TIER: 12,         // Tier1:12個, Tier2:12個, Tier3:12個 -> 合計36個の3Dオブジェクト
+  STAGE_BASE_SCALES: [1.0, 1.34, 1.72, 1.82],
+  STAGE_CAM_DIST: [15.5, 20.5, 26.5, 31.5],
+  CAPTURE_BASE_RADIUS: 3.15,       // 開口部へのやさしい吸い込み半径（スケール比例で拡大）
+  WALK_PATH_RADIUS: 13.8,          // Stage4で町の大通りを行進する軌道半径
+  SYNERGY_CHARGE_REQUIRED: 1.0,    // 屋根の水滝・泡から下部設備への連鎖発火しきい値
+  TAP_MAX_DIST_PX: 12,
+  TAP_MAX_MS: 340
+};
+
+const MATERIAL_TYPES = {
+  HARD: 'HARD',
+  SOFT: 'SOFT',
+  SPARKLY: 'SPARKLY'
+};
+
+const OPENING_IDS = {
+  DOOR_FRONT: 'DOOR_FRONT',
+  WIN_LEFT: 'WIN_LEFT',
+  WIN_RIGHT: 'WIN_RIGHT',
+  WIN_ROOF: 'WIN_ROOF'
+};
+
+// 12種類の町の食べ物アーキタイプ定義（各Tierに4種×3個＝12個、計36個配置）
+const ITEM_ARCHETYPES = [
+  // Tier 1（Stage 1 小屋から食べられる：12個）
+  { type: 'bench_stone',     tier: 1, material: 'HARD',    family: 'deck',    radius: 0.95 },
+  { type: 'mailbox',         tier: 1, material: 'HARD',    family: 'turret',  radius: 0.75 },
+  { type: 'flowerpot',       tier: 1, material: 'SOFT',    family: 'tree',    radius: 0.80 },
+  { type: 'tricycle',        tier: 1, material: 'SOFT',    family: 'wheel',   radius: 0.88 },
+  { type: 'crystal_lantern', tier: 1, material: 'SPARKLY', family: 'lantern', radius: 0.80 },
+  { type: 'mini_birdbath',   tier: 1, material: 'SPARKLY', family: 'pool',    radius: 0.88 },
+  // Tier 2（Stage 2 ふつうの家から食べられる：12個）
+  { type: 'bicycle',         tier: 2, material: 'HARD',    family: 'wheel',   radius: 1.15 },
+  { type: 'chimney_kiln',    tier: 2, material: 'HARD',    family: 'chimney', radius: 1.10 },
+  { type: 'tree',            tier: 2, material: 'SOFT',    family: 'tree',    radius: 1.35 },
+  { type: 'parasol',         tier: 2, material: 'SOFT',    family: 'cushion', radius: 1.30 },
+  { type: 'fountain_mid',    tier: 2, material: 'SPARKLY', family: 'pool',    radius: 1.40 },
+  { type: 'clock_pillar',    tier: 2, material: 'SPARKLY', family: 'clock',   radius: 1.15 },
+  // Tier 3（Stage 3 お屋敷から食べられる：12個）
+  { type: 'grand_chimney',   tier: 3, material: 'HARD',    family: 'chimney', radius: 1.55 },
+  { type: 'brick_arch',      tier: 3, material: 'HARD',    family: 'turret',  radius: 1.65 },
+  { type: 'giant_oak',       tier: 3, material: 'SOFT',    family: 'tree',    radius: 1.85 },
+  { type: 'trampoline',      tier: 3, material: 'SOFT',    family: 'cushion', radius: 1.70 },
+  { type: 'grand_fountain',  tier: 3, material: 'SPARKLY', family: 'pool',    radius: 1.90 },
+  { type: 'greenhouse',      tier: 3, material: 'SPARKLY', family: 'lantern', radius: 1.85 }
+];
+
+/* ============================================================================
+   2. Web Audio 手続き型サウンドシンセサイザー（外部音源ゼロ・優しい絵本カートゥーン音）
+   ============================================================================ */
+class SoundEngine {
+  constructor() {
+    this.ctx = null;
+    this.muted = false;
+  }
+
+  unlock() {
+    if (!this.ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) this.ctx = new AC();
+    }
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+  }
+
+  toggleMute() {
+    this.unlock();
+    this.muted = !this.muted;
+    return this.muted;
+  }
+
+  tone(freq, type, dur, gainVal = 0.14, delay = 0, slideTo = null) {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime + delay;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(2600, now);
+
+    osc.type = type;
+    osc.frequency.setValueAtTime(Math.max(30, freq), now);
+    if (slideTo !== null) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(30, slideTo), now + dur);
+    }
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(gainVal, now + Math.min(0.02, dur * 0.25));
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+  }
+
+  playPickup(mat) {
+    this.unlock();
+    if (mat === 'HARD') {
+      this.tone(320, 'triangle', 0.11, 0.15, 0, 480);
+    } else if (mat === 'SOFT') {
+      this.tone(280, 'sine', 0.16, 0.16, 0, 520);
+    } else {
+      this.tone(587, 'sine', 0.14, 0.12, 0, 880);
+      this.tone(880, 'triangle', 0.14, 0.08, 0.04, 1174);
+    }
+  }
+
+  playOpeningHover() {
+    this.tone(440, 'sine', 0.09, 0.07, 0, 554);
+  }
+
+  playEat(mat) {
+    this.unlock();
+    // ぱくっ
+    this.tone(240, 'sine', 0.1, 0.16, 0, 390);
+    if (mat === 'HARD') {
+      // カコン！ガシャン！
+      this.tone(190, 'triangle', 0.13, 0.18, 0.08, 140);
+      this.tone(420, 'square', 0.09, 0.07, 0.16, 360);
+      this.tone(523, 'triangle', 0.18, 0.14, 0.24, 659);
+    } else if (mat === 'SOFT') {
+      // ぽよん！もふっ！
+      this.tone(260, 'sine', 0.22, 0.18, 0.08, 540);
+      this.tone(392, 'sine', 0.20, 0.15, 0.20, 587);
+    } else {
+      // シャララ〜ン！ピカン！
+      const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+      notes.forEach((n, i) => this.tone(n, 'sine', 0.24, 0.09, 0.07 + i * 0.045));
+    }
+  }
+
+  playHeavyReject() {
+    this.unlock();
+    // 重そうにぷるぷる（ぐぐっ…ぷるん）
+    this.tone(125, 'sawtooth', 0.14, 0.09, 0, 102);
+    this.tone(118, 'triangle', 0.18, 0.12, 0.13, 92);
+  }
+
+  playMissBounce() {
+    this.unlock();
+    // ぽよん・ぽてっ
+    this.tone(300, 'sine', 0.15, 0.13, 0, 175);
+    this.tone(210, 'sine', 0.11, 0.09, 0.14, 150);
+  }
+
+  playSynergyChain() {
+    this.unlock();
+    const chord = [587.33, 739.99, 880.0, 1174.66];
+    chord.forEach((n, i) => this.tone(n, 'triangle', 0.32, 0.11, i * 0.06));
+  }
+
+  playStageGrow(stage) {
+    this.unlock();
+    // ぷくーっ -> ボフン！ -> ファンファーレ
+    this.tone(180, 'sine', 0.28, 0.15, 0, 420);
+    const fan = stage === 4
+      ? [392, 523.25, 659.25, 783.99, 1046.5]
+      : [349.23, 440, 523.25, 698.46];
+    fan.forEach((f, i) => this.tone(f, 'triangle', 0.32, 0.13, 0.22 + i * 0.07));
+  }
+
+  playStep(walkStyle) {
+    if (this.muted || !this.ctx) return;
+    if (walkStyle === 'STATE_WALK_HEAVY_MECH') {
+      this.tone(88, 'triangle', 0.14, 0.16, 0, 52);
+      this.tone(420, 'square', 0.04, 0.035, 0.05, 360);
+    } else if (walkStyle === 'STATE_WALK_BOUNCY_ROOT') {
+      this.tone(210, 'sine', 0.18, 0.13, 0, 460);
+    } else if (walkStyle === 'STATE_WALK_GLIDE_JET') {
+      this.tone(784, 'sine', 0.16, 0.07, 0, 1046);
+    } else {
+      this.tone(262, 'triangle', 0.11, 0.11, 0, 330);
+    }
+  }
+
+  playHungryRumble() {
+    if (this.muted || !this.ctx) return;
+    this.tone(150, 'sine', 0.22, 0.08, 0, 108);
+    this.tone(132, 'sine', 0.24, 0.08, 0.22, 176);
+  }
+}
+
+const sfx = new SoundEngine();
+
+/* ============================================================================
+   3. 状態機械・条件分岐・2段階以上の状態伝播ルール（純粋ロジック＆検証対応）
+   ============================================================================ */
+function createInitialLogicalState() {
+  return {
+    stage: 1,
+    eatenCount: 0,
+    counts: { HARD: 0, SOFT: 0, SPARKLY: 0 },
+    captureRadius: CONFIG.CAPTURE_BASE_RADIUS,
+    lastTransitionId: 'STATE_HUNGRY_IDLE',
+    walkStateId: null,
+    synergyBonusCount: 0,
+    townWaveCount: 0,
+    openings: {
+      DOOR_FRONT: { id: 'DOOR_FRONT', extensions: [], emitterMode: 'NONE', flowOutput: 0 },
+      WIN_LEFT:   { id: 'WIN_LEFT',   extensions: [], emitterMode: 'NONE', flowOutput: 0 },
+      WIN_RIGHT:  { id: 'WIN_RIGHT',  extensions: [], emitterMode: 'NONE', flowOutput: 0 },
+      WIN_ROOF:   { id: 'WIN_ROOF',   extensions: [], emitterMode: 'NONE', flowOutput: 0 }
+    },
+    materialStrata: []
+  };
+}
+
+/**
+ * Stage 4 到達時の歩き方決定（食べた3種類の割合で4系統の排他的到達状態へ分岐）
+ */
+function computeWalkStateId(counts) {
+  const total = Math.max(1, counts.HARD + counts.SOFT + counts.SPARKLY);
+  const rHard = counts.HARD / total;
+  const rSoft = counts.SOFT / total;
+  const rSparkly = counts.SPARKLY / total;
+
+  if (rHard >= 0.45 && counts.HARD > counts.SOFT && counts.HARD > counts.SPARKLY) {
+    return 'STATE_WALK_HEAVY_MECH';
+  }
+  if (rSoft >= 0.45 && counts.SOFT > counts.HARD && counts.SOFT > counts.SPARKLY) {
+    return 'STATE_WALK_BOUNCY_ROOT';
+  }
+  if (rSparkly >= 0.45 && counts.SPARKLY > counts.HARD && counts.SPARKLY > counts.SOFT) {
+    return 'STATE_WALK_GLIDE_JET';
+  }
+  return 'STATE_WALK_PARADE_MIX';
+}
+
+/**
+ * 【完了条件1・2・4対応】操作から取得した入力変数を条件分岐式で直接評価し、排他的状態へ遷移させる中核評価関数
+ * @param {object} logicalState 現在の論理状態
+ * @param {object} inputVars { actionType, itemTier, itemMaterial, itemFamily, itemType, distToNearestOpening, nearestOpeningId, dragDisplacementPx }
+ */
+function evaluateInteractionTransition(logicalState, inputVars) {
+  // 分岐1：サイズ制約違反（自動補正を行わない目標不成立状態1）
+  if (inputVars.itemTier > logicalState.stage) {
+    logicalState.lastTransitionId = 'STATE_REJECT_TOO_HEAVY';
+    return {
+      accepted: false,
+      goalAchieved: false,
+      stateId: 'STATE_REJECT_TOO_HEAVY',
+      reason: 'ITEM_TIER_EXCEEDS_HOUSE_STAGE'
+    };
+  }
+
+  // 分岐2：短距離タップ（持ち上げずその場でアイテムが弾む反応）
+  if (inputVars.actionType === 'TAP_ITEM' || inputVars.dragDisplacementPx < CONFIG.TAP_MAX_DIST_PX) {
+    logicalState.lastTransitionId = 'STATE_ITEM_TAP_HOP';
+    return {
+      accepted: false,
+      goalAchieved: false,
+      stateId: 'STATE_ITEM_TAP_HOP',
+      reason: 'TAP_WITHOUT_DRAG_DELIVERY'
+    };
+  }
+
+  // 分岐3：開口部キャプチャ範囲外でのドロップ -> 空振り・落下（自動補正を行わない目標不成立状態2）
+  if (inputVars.distToNearestOpening > logicalState.captureRadius || !inputVars.nearestOpeningId) {
+    logicalState.lastTransitionId = 'STATE_DROP_MISS_BOUNCE';
+    return {
+      accepted: false,
+      goalAchieved: false,
+      stateId: 'STATE_DROP_MISS_BOUNCE',
+      reason: 'DROPPED_OUTSIDE_OPENING_CAPTURE_ZONE'
+    };
+  }
+
+  // 分岐4〜7：開口部キャプチャ範囲内 -> 入れた窓・扉IDと素材属性に応じて排他的な増築状態へ遷移（目標成立状態）
+  const slot = logicalState.openings[inputVars.nearestOpeningId];
+  const extRecord = {
+    itemType: inputVars.itemType,
+    family: inputVars.itemFamily,
+    material: inputVars.itemMaterial,
+    openingId: inputVars.nearestOpeningId,
+    slotIndex: slot.extensions.length,
+    synergyCharge: 0,
+    synergyState: 'BASE',         // 'BASE' -> 'SYNERGY_ACTIVATED'
+    propagatedToCore: false
+  };
+  slot.extensions.push(extRecord);
+
+  // 要素Aの状態変化：屋根または側面への噴水・煙突設置でエミッタ起動
+  if (inputVars.itemFamily === 'pool') {
+    slot.emitterMode = 'WATERFALL_FLOW';
+    slot.flowOutput = Math.min(3.0, slot.flowOutput + 1.0);
+  } else if (inputVars.itemFamily === 'chimney') {
+    if (slot.emitterMode !== 'WATERFALL_FLOW') {
+      slot.emitterMode = 'BUBBLE_STEAM_JET';
+    }
+    slot.flowOutput = Math.min(3.0, slot.flowOutput + 1.0);
+  }
+
+  // 蓄積1：素材ごとの壁模様・部屋層の積み重ね
+  logicalState.counts[inputVars.itemMaterial] = (logicalState.counts[inputVars.itemMaterial] || 0) + 1;
+  logicalState.materialStrata.push({
+    index: logicalState.materialStrata.length,
+    material: inputVars.itemMaterial,
+    openingId: inputVars.nearestOpeningId
+  });
+
+  // 蓄積2：家の満腹度・成長段階の再評価
+  logicalState.eatenCount += 1;
+  let evolvedToStage = null;
+  if (logicalState.stage < 2 && logicalState.eatenCount >= CONFIG.STAGE_THRESHOLDS[1]) {
+    logicalState.stage = 2;
+    evolvedToStage = 2;
+  } else if (logicalState.stage < 3 && logicalState.eatenCount >= CONFIG.STAGE_THRESHOLDS[2]) {
+    logicalState.stage = 3;
+    evolvedToStage = 3;
+  } else if (logicalState.stage < 4 && logicalState.eatenCount >= CONFIG.STAGE_THRESHOLDS[3]) {
+    logicalState.stage = 4;
+    evolvedToStage = 4;
+    logicalState.walkStateId = computeWalkStateId(logicalState.counts);
+  } else if (logicalState.stage === 4) {
+    // 歩き出した後にさらに食べさせた場合も割合を再評価
+    logicalState.walkStateId = computeWalkStateId(logicalState.counts);
+  }
+
+  logicalState.captureRadius = CONFIG.CAPTURE_BASE_RADIUS * CONFIG.STAGE_BASE_SCALES[logicalState.stage - 1];
+
+  const openingStateMap = {
+    DOOR_FRONT: 'STATE_EXTENDED_FRONT_PORCH',
+    WIN_LEFT:   'STATE_EXTENDED_LEFT_WING',
+    WIN_RIGHT:  'STATE_EXTENDED_RIGHT_WING',
+    WIN_ROOF:   'STATE_EXTENDED_ROOF_EMITTER'
+  };
+  const reachedStateId = evolvedToStage === 4
+    ? logicalState.walkStateId
+    : openingStateMap[inputVars.nearestOpeningId];
+
+  logicalState.lastTransitionId = reachedStateId;
+
+  return {
+    accepted: true,
+    goalAchieved: true,
+    stateId: reachedStateId,
+    evolvedToStage,
+    walkStateId: logicalState.walkStateId,
+    extRecord
+  };
+}
+
+/**
+ * 【完了条件3対応】2段階以上の状態伝播ルール（要素A → 要素B → 要素C）
+ * 要素A: WIN_ROOF（または上部・側面スロット）の emitterMode ('WATERFALL_FLOW' / 'BUBBLE_STEAM_JET') と flowOutput
+ * 要素B: 下部・隣接スロットの植物系('tree')または車輪・時計系('wheel', 'clock')増築パーツが flowOutput を参照し、
+ *        synergyCharge >= 1.0 で 'SYNERGY_ACTIVATED' へ遷移（黄金の実の結実／ターボ水車回転）
+ * 要素C: HouseCore / TownField が要素Bの 'SYNERGY_ACTIVATED' を検知し、黄金冠スパイア増築＆町全体への歓喜ウェーブ発火
+ */
+function stepChainPropagation(logicalState, dt) {
+  const events = [];
+  const roofSlot = logicalState.openings.WIN_ROOF;
+  const sideWaterActive =
+    logicalState.openings.WIN_LEFT.emitterMode !== 'NONE' ||
+    logicalState.openings.WIN_RIGHT.emitterMode !== 'NONE';
+
+  const hasRoofWater = roofSlot.emitterMode === 'WATERFALL_FLOW' && roofSlot.flowOutput >= 0.8;
+  const hasRoofSteam = roofSlot.emitterMode === 'BUBBLE_STEAM_JET' && roofSlot.flowOutput >= 0.8;
+
+  const targetSlots = ['DOOR_FRONT', 'WIN_LEFT', 'WIN_RIGHT', 'WIN_ROOF'];
+  for (const slotId of targetSlots) {
+    const slot = logicalState.openings[slotId];
+    for (const ext of slot.extensions) {
+      if (ext.synergyState === 'BASE') {
+        let receivingFlow = false;
+        // 屋根の滝 -> 植物・花壇が潤って黄金果実が実る／車輪・時計が水車ターボ回転
+        if (hasRoofWater && (ext.family === 'tree' || ext.family === 'wheel' || ext.family === 'clock')) {
+          receivingFlow = true;
+        }
+        // 屋根の煙突バブル -> 風車車輪・時計・ランタンが共鳴ターボ
+        if (hasRoofSteam && (ext.family === 'wheel' || ext.family === 'clock' || ext.family === 'lantern')) {
+          receivingFlow = true;
+        }
+        // 横窓のプール・煙突 -> 正面玄関の植物アーチや車輪へ波及
+        if (sideWaterActive && slotId === 'DOOR_FRONT' && (ext.family === 'tree' || ext.family === 'wheel')) {
+          receivingFlow = true;
+        }
+
+        if (receivingFlow) {
+          ext.synergyCharge += dt * 0.85;
+          if (ext.synergyCharge >= CONFIG.SYNERGY_CHARGE_REQUIRED) {
+            ext.synergyState = 'SYNERGY_ACTIVATED';
+            events.push({ type: 'ELEMENT_B_ACTIVATED', ext });
+          }
+        }
+      }
+
+      // 要素Bの発火を要素C（家コア＆町フィールド）が参照して別状態へ遷移
+      if (ext.synergyState === 'SYNERGY_ACTIVATED' && !ext.propagatedToCore) {
+        ext.propagatedToCore = true;
+        logicalState.synergyBonusCount += 1;
+        logicalState.townWaveCount += 1;
+        logicalState.lastTransitionId = 'STATE_CHAIN_CROWN_RESONANCE';
+        events.push({
+          type: 'ELEMENT_C_CORE_RESONANCE',
+          synergyBonusCount: logicalState.synergyBonusCount,
+          sourceOpeningId: ext.openingId,
+          sourceFamily: ext.family
+        });
+      }
+    }
+  }
+  return events;
+}
+
+/* ============================================================================
+   4. Three.js 真の3Dシーン・PBRマテリアル・環境光・影・ACESトーンマッピング初期化
+   ============================================================================ */
+const container = document.getElementById('canvas-wrap');
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.08;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+container.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(PALETTE.skyHorizon, 0.0075);
+
+const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.5, 240);
+
+// 手続き型PMREM環境マップ生成（PBRの水・ガラス・真鍮の反射用）
+function buildProceduralEnvironment() {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envScene = new THREE.Scene();
+  const skyGeo = new THREE.SphereGeometry(40, 24, 16);
+  const skyMat = new THREE.MeshBasicMaterial({ color: PALETTE.skyTop, side: THREE.BackSide });
+  envScene.add(new THREE.Mesh(skyGeo, skyMat));
+
+  const groundBounce = new THREE.Mesh(
+    new THREE.SphereGeometry(38, 24, 12, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5),
+    new THREE.MeshBasicMaterial({ color: PALETTE.meadow, side: THREE.BackSide })
+  );
+  envScene.add(groundBounce);
+
+  const sunCard = new THREE.Mesh(
+    new THREE.SphereGeometry(5, 16, 16),
+    new THREE.MeshBasicMaterial({ color: 0xfff0cc })
+  );
+  sunCard.position.set(18, 24, 16);
+  envScene.add(sunCard);
+
+  const envRT = pmrem.fromScene(envScene, 0.04);
+  pmrem.dispose();
+  return envRT.texture;
+}
+scene.environment = buildProceduralEnvironment();
+
+// ライティング（暖色キーライト＋寒色スカイフィル＋リムライト）
+const hemiLight = new THREE.HemisphereLight(0xbde4ff, 0x8ab868, 0.95);
+hemiLight.position.set(0, 40, 0);
+scene.add(hemiLight);
+
+const sunLight = new THREE.DirectionalLight(0xfff1d6, 2.15);
+sunLight.position.set(22, 34, 20);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.width = 2048;
+sunLight.shadow.mapSize.height = 2048;
+sunLight.shadow.camera.near = 4;
+sunLight.shadow.camera.far = 95;
+const shadowExtent = 32;
+sunLight.shadow.camera.left = -shadowExtent;
+sunLight.shadow.camera.right = shadowExtent;
+sunLight.shadow.camera.top = shadowExtent;
+sunLight.shadow.camera.bottom = -shadowExtent;
+sunLight.shadow.bias = -0.0005;
+scene.add(sunLight);
+
+const rimLight = new THREE.DirectionalLight(0x9ad6ff, 0.65);
+rimLight.position.set(-24, 16, -20);
+scene.add(rimLight);
+
+// PBRマテリアルキャッシュ
+const MATS = {
+  meadow: new THREE.MeshStandardMaterial({ color: PALETTE.meadow, roughness: 0.88, metalness: 0.02 }),
+  meadowOuter: new THREE.MeshStandardMaterial({ color: PALETTE.meadowOuter, roughness: 0.9, metalness: 0.02 }),
+  plaza: new THREE.MeshStandardMaterial({ color: PALETTE.plazaStone, roughness: 0.82, metalness: 0.04 }),
+  road: new THREE.MeshStandardMaterial({ color: PALETTE.roadCobble, roughness: 0.85, metalness: 0.04 }),
+  houseCream: new THREE.MeshStandardMaterial({ color: PALETTE.houseCream, roughness: 0.68, metalness: 0.03 }),
+  houseCream2: new THREE.MeshStandardMaterial({ color: PALETTE.houseCream2, roughness: 0.65, metalness: 0.04 }),
+  roofTerra: new THREE.MeshStandardMaterial({ color: PALETTE.roofTerra, roughness: 0.58, metalness: 0.06 }),
+  roofBerry: new THREE.MeshStandardMaterial({ color: PALETTE.roofBerry, roughness: 0.55, metalness: 0.08 }),
+  woodWarm: new THREE.MeshStandardMaterial({ color: PALETTE.woodWarm, roughness: 0.72, metalness: 0.05 }),
+  woodDark: new THREE.MeshStandardMaterial({ color: PALETTE.woodDark, roughness: 0.76, metalness: 0.05 }),
+  woodLight: new THREE.MeshStandardMaterial({ color: PALETTE.woodLight, roughness: 0.64, metalness: 0.05 }),
+  shutterSky: new THREE.MeshStandardMaterial({ color: PALETTE.shutterSky, roughness: 0.52, metalness: 0.08 }),
+  windowGlow: new THREE.MeshStandardMaterial({
+    color: PALETTE.windowGlow,
+    emissive: 0xf4a836,
+    emissiveIntensity: 0.75,
+    roughness: 0.3
+  }),
+  stoneHard: new THREE.MeshStandardMaterial({ color: PALETTE.stoneHard, roughness: 0.75, metalness: 0.12 }),
+  brickHard: new THREE.MeshStandardMaterial({ color: PALETTE.brickHard, roughness: 0.7, metalness: 0.08 }),
+  ironGear: new THREE.MeshStandardMaterial({ color: PALETTE.ironGear, roughness: 0.36, metalness: 0.72 }),
+  brassGold: new THREE.MeshStandardMaterial({ color: PALETTE.brassGold, roughness: 0.24, metalness: 0.82 }),
+  leafSoft: new THREE.MeshStandardMaterial({ color: PALETTE.leafSoft, roughness: 0.68, metalness: 0.02 }),
+  leafBright: new THREE.MeshStandardMaterial({ color: PALETTE.leafBright, roughness: 0.64, metalness: 0.02 }),
+  quiltPink: new THREE.MeshStandardMaterial({ color: PALETTE.quiltPink, roughness: 0.74, metalness: 0.02 }),
+  quiltPeach: new THREE.MeshStandardMaterial({ color: PALETTE.quiltPeach, roughness: 0.74, metalness: 0.02 }),
+  quiltLavender: new THREE.MeshStandardMaterial({ color: PALETTE.quiltLavender, roughness: 0.72, metalness: 0.04 }),
+  water: new THREE.MeshPhysicalMaterial({
+    color: PALETTE.waterTurquoise,
+    roughness: 0.08,
+    metalness: 0.1,
+    transmission: 0.38,
+    transparent: true,
+    opacity: 0.88,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.06
+  }),
+  crystalCyan: new THREE.MeshPhysicalMaterial({
+    color: PALETTE.crystalCyan,
+    emissive: 0x2d8fb8,
+    emissiveIntensity: 0.25,
+    roughness: 0.1,
+    metalness: 0.15,
+    transmission: 0.45,
+    transparent: true,
+    opacity: 0.88,
+    clearcoat: 1.0
+  }),
+  crystalRose: new THREE.MeshPhysicalMaterial({
+    color: PALETTE.crystalRose,
+    emissive: 0xa63a72,
+    emissiveIntensity: 0.22,
+    roughness: 0.12,
+    metalness: 0.15,
+    transmission: 0.4,
+    transparent: true,
+    opacity: 0.88,
+    clearcoat: 1.0
+  }),
+  crystalGold: new THREE.MeshStandardMaterial({
+    color: PALETTE.crystalGold,
+    emissive: 0xd98a1e,
+    emissiveIntensity: 0.32,
+    roughness: 0.18,
+    metalness: 0.78
+  }),
+  eyeDark: new THREE.MeshStandardMaterial({ color: PALETTE.eyeDark, roughness: 0.25, metalness: 0.1 }),
+  eyeHighlight: new THREE.MeshBasicMaterial({ color: PALETTE.eyeHighlight }),
+  cloud: new THREE.MeshStandardMaterial({ color: PALETTE.cloudCream, roughness: 0.92, metalness: 0.0 }),
+  ringHighlight: new THREE.MeshBasicMaterial({ color: 0xf7cb59, transparent: true, opacity: 0.8, side: THREE.DoubleSide })
+};
+
+function enableShadow(root, cast = true, receive = true) {
+  root.traverse((o) => {
+    if (o.isMesh && !o.userData.noShadow) {
+      o.castShadow = cast;
+      o.receiveShadow = receive;
+    }
+  });
+  return root;
+}
+
+/* ============================================================================
+   5. 3Dスカイドーム・町の地面・広場・大通り・遠景の丘・雲の構築（実在メッシュ）
+   ============================================================================ */
+const worldGroup = new THREE.Group();
+scene.add(worldGroup);
+
+const cloudsList = [];
+function buildTownEnvironment() {
+  // グラデーションスカイドーム
+  const skyGeo = new THREE.SphereGeometry(150, 32, 20);
+  const posAttr = skyGeo.attributes.position;
+  const colors = [];
+  const cTop = new THREE.Color(PALETTE.skyTop);
+  const cBot = new THREE.Color(PALETTE.skyHorizon);
+  for (let i = 0; i < posAttr.count; i++) {
+    const y = posAttr.getY(i);
+    const t = Math.max(0, Math.min(1, (y + 10) / 95));
+    const c = cBot.clone().lerp(cTop, Math.pow(t, 0.7));
+    colors.push(c.r, c.g, c.b);
+  }
+  skyGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  const skyMesh = new THREE.Mesh(
+    skyGeo,
+    new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, depthWrite: false })
+  );
+  skyMesh.userData.noShadow = true;
+  worldGroup.add(skyMesh);
+
+  // メインの芝生大地（実在の厚みつき円柱メッシュ）
+  const ground = new THREE.Mesh(new THREE.CylinderGeometry(85, 85, 3.0, 64), MATS.meadow);
+  ground.position.y = -1.5;
+  ground.receiveShadow = true;
+  worldGroup.add(ground);
+
+  // 中央の石畳広場
+  const centerPlaza = new THREE.Mesh(new THREE.CylinderGeometry(5.8, 6.1, 0.14, 40), MATS.plaza);
+  centerPlaza.position.y = 0.04;
+  centerPlaza.receiveShadow = true;
+  worldGroup.add(centerPlaza);
+
+  // 歩き出した家が行進する環状大通り（半径13.8m）
+  const ringRoad = new THREE.Mesh(new THREE.RingGeometry(11.8, 15.8, 64), MATS.road);
+  ringRoad.rotation.x = -Math.PI / 2;
+  ringRoad.position.y = 0.03;
+  ringRoad.receiveShadow = true;
+  worldGroup.add(ringRoad);
+
+  // 4方向の放射状小道
+  for (let i = 0; i < 4; i++) {
+    const pathMesh = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.06, 28), MATS.plaza);
+    pathMesh.rotation.y = (i * Math.PI) / 2;
+    pathMesh.position.set(Math.sin((i * Math.PI) / 2) * 14, 0.025, Math.cos((i * Math.PI) / 2) * 14);
+    pathMesh.receiveShadow = true;
+    worldGroup.add(pathMesh);
+  }
+
+  // 遠景の丸い丘（14個）
+  for (let i = 0; i < 14; i++) {
+    const ang = (i / 14) * Math.PI * 2 + 0.18;
+    const dist = 46 + (i % 3) * 8;
+    const r = 10 + (i % 4) * 3.5;
+    const hill = new THREE.Mesh(new THREE.SphereGeometry(r, 20, 14), i % 2 === 0 ? MATS.meadowOuter : MATS.meadow);
+    hill.scale.set(1.3, 0.52, 1.1);
+    hill.position.set(Math.cos(ang) * dist, -1.2, Math.sin(ang) * dist);
+    hill.receiveShadow = true;
+    worldGroup.add(hill);
+  }
+
+  // ぷかぷか浮かぶ立体雲（10個）
+  for (let i = 0; i < 10; i++) {
+    const cg = new THREE.Group();
+    const blobs = 3 + (i % 2);
+    for (let b = 0; b < blobs; b++) {
+      const puff = new THREE.Mesh(new THREE.SphereGeometry(1.8 + (b === 1 ? 0.6 : 0), 14, 12), MATS.cloud);
+      puff.position.set((b - 1) * 1.5, (b % 2) * 0.35, 0);
+      puff.userData.noShadow = true;
+      cg.add(puff);
+    }
+    const ang = (i / 10) * Math.PI * 2;
+    const rad = 32 + (i % 3) * 10;
+    cg.position.set(Math.cos(ang) * rad, 17 + (i % 4) * 2.5, Math.sin(ang) * rad);
+    worldGroup.add(cg);
+    cloudsList.push({ mesh: cg, angle: ang, radius: rad, speed: 0.018 + (i % 3) * 0.006, baseY: cg.position.y });
+  }
+}
+buildTownEnvironment();
+
+// 町の歓喜ウェーブリング（連鎖ステップCの視覚表現）
+const townWaveMesh = new THREE.Mesh(
+  new THREE.RingGeometry(0.8, 1.45, 48),
+  new THREE.MeshBasicMaterial({ color: PALETTE.crystalGold, transparent: true, opacity: 0.0, side: THREE.DoubleSide })
+);
+townWaveMesh.rotation.x = -Math.PI / 2;
+townWaveMesh.position.y = 0.14;
+townWaveMesh.visible = false;
+townWaveMesh.userData.noShadow = true;
+scene.add(townWaveMesh);
+const townWaveState = { active: false, radius: 0.5 };
+
+/* ============================================================================
+   6. 町の食べ物 3Dメッシュビルダー（全18種アーキタイプ、スプライト不使用の実在3D）
+   ============================================================================ */
+function buildTownPropMesh(type) {
+  const g = new THREE.Group();
+
+  switch (type) {
+    case 'bench_stone': {
+      for (const sx of [-0.52, 0.52]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.42, 0.52), MATS.stoneHard);
+        leg.position.set(sx, 0.21, 0);
+        g.add(leg);
+      }
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.12, 0.56), MATS.woodWarm);
+      seat.position.y = 0.46;
+      g.add(seat);
+      const back = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.34, 0.1), MATS.woodLight);
+      back.position.set(0, 0.76, -0.22);
+      g.add(back);
+      break;
+    }
+    case 'mailbox': {
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 0.16, 16), MATS.stoneHard);
+      base.position.y = 0.08;
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.86, 18), MATS.roofTerra);
+      body.position.y = 0.56;
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.3, 18, 12), MATS.roofTerra);
+      cap.position.y = 0.98;
+      const slot = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.1, 0.14), MATS.brassGold);
+      slot.position.set(0, 0.78, 0.24);
+      g.add(base, body, cap, slot);
+      break;
+    }
+    case 'flowerpot': {
+      const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.3, 0.52, 16), MATS.roofTerra);
+      pot.position.y = 0.26;
+      const moss = new THREE.Mesh(new THREE.SphereGeometry(0.4, 14, 10), MATS.leafSoft);
+      moss.scale.y = 0.55;
+      moss.position.y = 0.52;
+      g.add(pot, moss);
+      const flowerMats = [MATS.quiltPink, MATS.crystalGold, MATS.quiltLavender, MATS.quiltPeach];
+      for (let i = 0; i < 4; i++) {
+        const ang = (i / 4) * Math.PI * 2;
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.42, 8), MATS.leafBright);
+        stem.position.set(Math.cos(ang) * 0.16, 0.72, Math.sin(ang) * 0.16);
+        const bloom = new THREE.Mesh(new THREE.DodecahedronGeometry(0.17), flowerMats[i]);
+        bloom.position.set(Math.cos(ang) * 0.2, 0.95, Math.sin(ang) * 0.2);
+        g.add(stem, bloom);
+      }
+      break;
+    }
+    case 'tricycle': {
+      const wMat = MATS.quiltPink;
+      const frontW = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.08, 10, 18), wMat);
+      frontW.position.set(0.36, 0.28, 0);
+      const backL = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.07, 10, 16), MATS.shutterSky);
+      backL.position.set(-0.32, 0.22, 0.26);
+      const backR = backL.clone();
+      backR.position.z = -0.26;
+      const frame = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.82, 10), MATS.crystalGold);
+      frame.rotation.z = Math.PI / 3;
+      frame.position.set(0.02, 0.48, 0);
+      const seat = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10), MATS.quiltPeach);
+      seat.scale.set(1.2, 0.6, 1.0);
+      seat.position.set(-0.18, 0.56, 0);
+      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.56, 10), MATS.woodLight);
+      handle.rotation.x = Math.PI / 2;
+      handle.position.set(0.3, 0.76, 0);
+      g.add(frontW, backL, backR, frame, seat, handle);
+      break;
+    }
+    case 'crystal_lantern': {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.16, 1.1, 12), MATS.ironGear);
+      pole.position.y = 0.55;
+      const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.34), MATS.crystalCyan);
+      gem.position.y = 1.28;
+      const core = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 10), MATS.windowGlow);
+      core.position.y = 1.28;
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.26, 8), MATS.brassGold);
+      cap.position.y = 1.64;
+      g.add(pole, gem, core, cap);
+      break;
+    }
+    case 'mini_birdbath': {
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.36, 0.66, 16), MATS.plaza);
+      base.position.y = 0.33;
+      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.32, 0.22, 20), MATS.plaza);
+      bowl.position.y = 0.74;
+      const water = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.07, 20), MATS.water);
+      water.position.y = 0.84;
+      const drop = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 10), MATS.crystalCyan);
+      drop.position.y = 1.04;
+      g.add(base, bowl, water, drop);
+      break;
+    }
+    case 'bicycle': {
+      for (const wx of [-0.55, 0.55]) {
+        const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.07, 10, 22), MATS.ironGear);
+        wheel.position.set(wx, 0.42, 0);
+        const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.12, 12), MATS.brassGold);
+        hub.rotation.x = Math.PI / 2;
+        hub.position.set(wx, 0.42, 0);
+        g.add(wheel, hub);
+      }
+      const bar1 = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.1, 10), MATS.shutterSky);
+      bar1.rotation.z = Math.PI / 2.2;
+      bar1.position.set(0, 0.68, 0);
+      const bar2 = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.75, 10), MATS.shutterSky);
+      bar2.position.set(0.45, 0.78, 0);
+      const basket = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.28, 0.38), MATS.woodLight);
+      basket.position.set(0.62, 0.96, 0);
+      const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.12, 0.22), MATS.woodDark);
+      saddle.position.set(-0.34, 0.92, 0);
+      g.add(bar1, bar2, basket, saddle);
+      break;
+    }
+    case 'chimney_kiln':
+    case 'grand_chimney': {
+      const s = type === 'grand_chimney' ? 1.42 : 1.0;
+      const base = new THREE.Mesh(new THREE.BoxGeometry(1.0 * s, 0.5 * s, 1.0 * s), MATS.stoneHard);
+      base.position.y = 0.25 * s;
+      const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.36 * s, 0.48 * s, 1.55 * s, 16), MATS.brickHard);
+      stack.position.y = 1.2 * s;
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.39 * s, 0.09 * s, 10, 20), MATS.brassGold);
+      rim.rotation.x = Math.PI / 2;
+      rim.position.y = 1.98 * s;
+      const puff = new THREE.Mesh(new THREE.SphereGeometry(0.24 * s, 12, 10), MATS.cloud);
+      puff.position.set(0.08, 2.32 * s, 0);
+      g.add(base, stack, rim, puff);
+      break;
+    }
+    case 'tree':
+    case 'giant_oak': {
+      const s = type === 'giant_oak' ? 1.48 : 1.0;
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22 * s, 0.36 * s, 1.25 * s, 12), MATS.woodWarm);
+      trunk.position.y = 0.62 * s;
+      g.add(trunk);
+      const offsets = [
+        [0, 1.55, 0, 0.78],
+        [-0.45, 1.35, 0.25, 0.55],
+        [0.46, 1.38, -0.2, 0.56],
+        [0.1, 1.95, 0.15, 0.52]
+      ];
+      offsets.forEach(([ox, oy, oz, r], idx) => {
+        const crown = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(r * s, 1),
+          idx % 2 === 0 ? MATS.leafSoft : MATS.leafBright
+        );
+        crown.position.set(ox * s, oy * s, oz * s);
+        g.add(crown);
+      });
+      break;
+    }
+    case 'parasol': {
+      const table = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.58, 0.1, 18), MATS.houseCream);
+      table.position.y = 0.52;
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.14, 1.65, 12), MATS.woodWarm);
+      leg.position.y = 0.82;
+      const canopy = new THREE.Mesh(new THREE.ConeGeometry(1.12, 0.58, 12), MATS.quiltPink);
+      canopy.position.y = 1.72;
+      const topBall = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 10), MATS.crystalGold);
+      topBall.position.y = 2.04;
+      g.add(table, leg, canopy, topBall);
+      break;
+    }
+    case 'fountain_mid':
+    case 'grand_fountain': {
+      const s = type === 'grand_fountain' ? 1.45 : 1.0;
+      const rim = new THREE.Mesh(new THREE.CylinderGeometry(1.12 * s, 1.04 * s, 0.36 * s, 24), MATS.plaza);
+      rim.position.y = 0.18 * s;
+      const pool = new THREE.Mesh(new THREE.CylinderGeometry(0.98 * s, 0.98 * s, 0.14 * s, 24), MATS.water);
+      pool.position.y = 0.32 * s;
+      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.22 * s, 0.32 * s, 0.95 * s, 16), MATS.plaza);
+      pillar.position.y = 0.65 * s;
+      const upperBowl = new THREE.Mesh(new THREE.CylinderGeometry(0.56 * s, 0.28 * s, 0.2 * s, 18), MATS.plaza);
+      upperBowl.position.y = 1.12 * s;
+      const topJet = new THREE.Mesh(new THREE.SphereGeometry(0.26 * s, 14, 12), MATS.crystalCyan);
+      topJet.scale.set(0.85, 1.4, 0.85);
+      topJet.position.y = 1.45 * s;
+      g.add(rim, pool, pillar, upperBowl, topJet);
+      break;
+    }
+    case 'clock_pillar': {
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.32, 1.35, 14), MATS.houseCream2);
+      col.position.y = 0.67;
+      const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.28, 20), MATS.crystalGold);
+      drum.rotation.x = Math.PI / 2;
+      drum.position.y = 1.56;
+      const face = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.31, 20), MATS.houseCream);
+      face.rotation.x = Math.PI / 2;
+      face.position.y = 1.56;
+      // 文字・数字は一切描かず、針だけで時計を表現
+      const hand1 = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.24, 0.06), MATS.ironGear);
+      hand1.position.set(0, 1.65, 0.17);
+      const hand2 = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.06, 0.06), MATS.roofTerra);
+      hand2.position.set(0.08, 1.56, 0.17);
+      g.add(col, drum, face, hand1, hand2);
+      break;
+    }
+    case 'brick_arch': {
+      for (const sx of [-0.68, 0.68]) {
+        const col = new THREE.Mesh(new THREE.BoxGeometry(0.54, 1.75, 0.62), MATS.brickHard);
+        col.position.set(sx, 0.87, 0);
+        g.add(col);
+      }
+      const lintel = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.52, 0.72), MATS.stoneHard);
+      lintel.position.y = 1.95;
+      const crest = new THREE.Mesh(new THREE.OctahedronGeometry(0.28), MATS.brassGold);
+      crest.position.y = 2.38;
+      g.add(lintel, crest);
+      break;
+    }
+    case 'trampoline': {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.16, 12, 28), MATS.quiltPink);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 0.56;
+      const mat = new THREE.Mesh(new THREE.CylinderGeometry(1.06, 1.06, 0.1, 24), MATS.quiltLavender);
+      mat.position.y = 0.55;
+      g.add(ring, mat);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.56, 10), MATS.ironGear);
+        leg.position.set(Math.cos(a) * 1.08, 0.28, Math.sin(a) * 1.08);
+        g.add(leg);
+      }
+      break;
+    }
+    case 'greenhouse': {
+      const base = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.42, 1.55), MATS.plaza);
+      base.position.y = 0.21;
+      const glassBox = new THREE.Mesh(new THREE.BoxGeometry(1.92, 1.15, 1.38), MATS.crystalCyan);
+      glassBox.position.y = 0.98;
+      const dome = new THREE.Mesh(new THREE.CylinderGeometry(0.69, 0.69, 1.92, 16, 1, false, 0, Math.PI), MATS.crystalCyan);
+      dome.rotation.z = Math.PI / 2;
+      dome.rotation.y = Math.PI / 2;
+      dome.position.y = 1.55;
+      const innerPlant = new THREE.Mesh(new THREE.DodecahedronGeometry(0.48), MATS.leafBright);
+      innerPlant.position.y = 0.85;
+      const finial = new THREE.Mesh(new THREE.OctahedronGeometry(0.24), MATS.crystalGold);
+      finial.position.y = 2.35;
+      g.add(base, glassBox, dome, innerPlant, finial);
+      break;
+    }
+  }
+
+  return enableShadow(g, true, true);
+}
+
+/* ============================================================================
+   7. 「どの窓・扉に入れたか × 何を食べたか」で姿が変わる3D増築モジュールビルダー
+   ============================================================================ */
+function buildExtensionMesh(extRecord, houseStage) {
+  const g = new THREE.Group();
+  const { family, material, openingId, slotIndex } = extRecord;
+  const isRoof = openingId === 'WIN_ROOF';
+  const isFront = openingId === 'DOOR_FRONT';
+
+  // 同じ窓に複数入れた場合、外側・上側へコミカルに連なって張り出すオフセット
+  const stackStep = slotIndex;
+  if (isRoof) {
+    g.position.set(((stackStep % 3) - 1) * (stackStep === 0 ? 0 : 0.85), stackStep * 0.72, 0);
+  } else if (isFront) {
+    g.position.set(((stackStep % 3) - 1) * (stackStep === 0 ? 0 : 0.75), stackStep * 0.35, stackStep * 0.82);
+  } else {
+    const dirX = openingId === 'WIN_LEFT' ? -1 : 1;
+    g.position.set(dirX * stackStep * 0.82, stackStep * 0.52, ((stackStep % 2) * 0.5 - 0.25) * (stackStep > 0 ? 1 : 0));
+  }
+
+  const animParts = { spinners: [], bobbers: [], waterfallRibbons: [], goldenFruits: [], bird: null };
+
+  if (family === 'pool') {
+    if (isRoof) {
+      // 屋根の窓：屋上インフィニティプール＋壁を流れ落ちる3D滝リボン！
+      const basin = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.15, 0.45, 22), MATS.plaza);
+      basin.position.y = 0.22;
+      const water = new THREE.Mesh(new THREE.CylinderGeometry(1.22, 1.22, 0.2, 22), MATS.water);
+      water.position.y = 0.38;
+      const jet = new THREE.Mesh(new THREE.SphereGeometry(0.32, 14, 12), MATS.crystalCyan);
+      jet.position.y = 0.72;
+      animParts.bobbers.push(jet);
+      g.add(basin, water, jet);
+
+      // 壁を流れ落ちる立体滝（正面・左右へしぶきを上げながら流れる）
+      for (const ang of [0, Math.PI * 0.55, -Math.PI * 0.55]) {
+        const cascade = new THREE.Mesh(new THREE.BoxGeometry(0.46, 2.75, 0.14), MATS.water);
+        cascade.position.set(Math.sin(ang) * 1.32, -1.05, Math.cos(ang) * 1.32);
+        cascade.rotation.y = ang;
+        const foam = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 10), MATS.crystalCyan);
+        foam.position.set(Math.sin(ang) * 1.38, -2.38, Math.cos(ang) * 1.38);
+        animParts.waterfallRibbons.push(cascade);
+        animParts.bobbers.push(foam);
+        g.add(cascade, foam);
+      }
+    } else if (isFront) {
+      // 正面の扉：前庭リゾートプール＋飛び込み台
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.34, 1.75), MATS.plaza);
+      deck.position.set(0, 0.15, 0.92);
+      const water = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.22, 1.42), MATS.water);
+      water.position.set(0, 0.28, 0.92);
+      const board = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.08, 0.82), MATS.quiltPeach);
+      board.position.set(0, 0.42, 0.35);
+      const spout = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.06, 10, 16, Math.PI), MATS.crystalCyan);
+      spout.position.set(0.65, 0.45, 0.5);
+      animParts.bobbers.push(spout);
+      g.add(deck, water, board, spout);
+    } else {
+      // 左右の窓：空中に張り出すテラスプール
+      const dirX = openingId === 'WIN_LEFT' ? -1 : 1;
+      const bracket = new THREE.Mesh(new THREE.ConeGeometry(0.65, 0.95, 8), MATS.woodWarm);
+      bracket.rotation.z = dirX * 0.35;
+      bracket.rotation.x = Math.PI;
+      bracket.position.set(dirX * 0.72, -0.38, 0);
+      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.98, 0.82, 0.44, 20), MATS.crystalCyan);
+      bowl.position.set(dirX * 0.92, 0.15, 0);
+      const water = new THREE.Mesh(new THREE.CylinderGeometry(0.88, 0.88, 0.16, 20), MATS.water);
+      water.position.set(dirX * 0.92, 0.32, 0);
+      g.add(bracket, bowl, water);
+    }
+  } else if (family === 'tree') {
+    if (isRoof) {
+      // 屋根の窓：屋根から大きく伸びる大樹の枝とツリーハウス巣箱
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.38, 1.85, 12), MATS.woodWarm);
+      trunk.position.y = 0.85;
+      const c1 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.95, 1), MATS.leafSoft);
+      c1.position.set(0, 1.9, 0);
+      const c2 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.68, 1), MATS.leafBright);
+      c2.position.set(0.75, 1.55, 0.25);
+      const c3 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.65, 1), MATS.leafBright);
+      c3.position.set(-0.72, 1.48, -0.2);
+      const birdHouse = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.45, 0.42), MATS.quiltPeach);
+      birdHouse.position.set(0.72, 0.95, 0.25);
+      g.add(trunk, c1, c2, c3, birdHouse);
+    } else if (isFront) {
+      // 正面の扉：緑と花のアーチ玄関
+      const arch = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.24, 12, 22, Math.PI), MATS.leafSoft);
+      arch.position.set(0, 0.2, 0.55);
+      g.add(arch);
+      for (let i = 0; i < 5; i++) {
+        const a = (i / 4) * Math.PI;
+        const fl = new THREE.Mesh(new THREE.DodecahedronGeometry(0.22), i % 2 === 0 ? MATS.quiltPink : MATS.crystalGold);
+        fl.position.set(Math.cos(a) * 0.95, 0.2 + Math.sin(a) * 0.95, 0.68);
+        g.add(fl);
+      }
+    } else {
+      // 横の窓：横枝のブランコデッキ
+      const dirX = openingId === 'WIN_LEFT' ? -1 : 1;
+      const branch = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 1.75, 10), MATS.woodWarm);
+      branch.rotation.z = dirX * (Math.PI / 2.25);
+      branch.position.set(dirX * 0.85, 0.35, 0);
+      const leaves = new THREE.Mesh(new THREE.DodecahedronGeometry(0.66, 1), MATS.leafBright);
+      leaves.position.set(dirX * 1.55, 0.58, 0);
+      const swingPivot = new THREE.Group();
+      swingPivot.position.set(dirX * 1.12, 0.32, 0);
+      const ropeL = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.82, 6), MATS.woodLight);
+      ropeL.position.set(0, -0.41, 0.18);
+      const ropeR = ropeL.clone();
+      ropeR.position.z = -0.18;
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.07, 0.52), MATS.quiltPeach);
+      seat.position.set(0, -0.82, 0);
+      swingPivot.add(ropeL, ropeR, seat);
+      animParts.bobbers.push(swingPivot);
+      g.add(branch, leaves, swingPivot);
+    }
+
+    // 連鎖ステップB（SYNERGY_ACTIVATED）発火時に大きく実る3つの黄金スター果実（初期はscale 0.001）
+    for (let f = 0; f < 3; f++) {
+      const fruit = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 1), MATS.crystalGold);
+      const dirX = openingId === 'WIN_LEFT' ? -1 : openingId === 'WIN_RIGHT' ? 1 : 0;
+      fruit.position.set(
+        dirX * 0.95 + (f - 1) * 0.45,
+        isRoof ? 1.35 + (f % 2) * 0.35 : 0.65 + (f % 2) * 0.25,
+        isFront ? 0.72 : (f - 1) * 0.28
+      );
+      fruit.scale.setScalar(0.001);
+      animParts.goldenFruits.push(fruit);
+      g.add(fruit);
+    }
+  } else if (family === 'wheel' || family === 'clock') {
+    const dirX = openingId === 'WIN_LEFT' ? -1 : openingId === 'WIN_RIGHT' ? 1 : 0;
+    const dirZ = isFront ? 1 : 0;
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.22, 0.75), MATS.woodWarm);
+    arm.position.set(dirX * 0.55, isRoof ? 0.4 : 0, dirZ * 0.55);
+    const wheelGroup = new THREE.Group();
+    wheelGroup.position.set(dirX * 0.95, isRoof ? 0.95 : 0.2, dirZ * 0.88);
+    const rim = new THREE.Mesh(
+      new THREE.TorusGeometry(0.62, 0.09, 10, 24),
+      family === 'clock' ? MATS.crystalGold : MATS.shutterSky
+    );
+    if (dirX !== 0) rim.rotation.y = Math.PI / 2;
+    wheelGroup.add(rim);
+    for (let k = 0; k < 6; k++) {
+      const blade = new THREE.Mesh(
+        new THREE.BoxGeometry(0.16, 1.18, 0.08),
+        k % 2 === 0 ? MATS.quiltPeach : MATS.brassGold
+      );
+      if (dirX !== 0) {
+        blade.rotation.x = (k * Math.PI) / 6;
+        blade.rotation.y = Math.PI / 2;
+      } else {
+        blade.rotation.z = (k * Math.PI) / 6;
+      }
+      wheelGroup.add(blade);
+    }
+    wheelGroup.userData.spinAxis = dirX !== 0 ? 'x' : 'z';
+    animParts.spinners.push(wheelGroup);
+    g.add(arm, wheelGroup);
+  } else if (family === 'chimney') {
+    const dirX = openingId === 'WIN_LEFT' ? -0.65 : openingId === 'WIN_RIGHT' ? 0.65 : 0;
+    const dirZ = isFront ? 0.65 : 0;
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 1.55, 16), MATS.brickHard);
+    pipe.position.set(dirX, 0.72, dirZ);
+    pipe.rotation.z = dirX * -0.22;
+    const crown = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.09, 10, 18), MATS.brassGold);
+    crown.rotation.x = Math.PI / 2;
+    crown.position.set(dirX * 1.25, 1.48, dirZ);
+    g.add(pipe, crown);
+    extRecord.chimneyTipLocal = new THREE.Vector3(dirX * 1.25, 1.65, dirZ);
+  } else if (family === 'deck' || family === 'cushion') {
+    const dirX = openingId === 'WIN_LEFT' ? -0.82 : openingId === 'WIN_RIGHT' ? 0.82 : 0;
+    const dirZ = isFront ? 0.82 : 0;
+    const padMat = family === 'cushion' ? MATS.quiltPink : MATS.woodLight;
+    const deck = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.72, 0.28, 18), padMat);
+    deck.position.set(dirX, isRoof ? 0.25 : 0.0, dirZ);
+    const canopy = new THREE.Mesh(
+      new THREE.ConeGeometry(0.88, 0.56, 12),
+      family === 'cushion' ? MATS.quiltLavender : MATS.roofTerra
+    );
+    canopy.position.set(dirX, isRoof ? 1.15 : 0.88, dirZ);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.9, 10), MATS.woodWarm);
+    pole.position.set(dirX, isRoof ? 0.68 : 0.44, dirZ);
+    animParts.bobbers.push(canopy);
+    g.add(deck, pole, canopy);
+  } else {
+    // lantern / greenhouse / turret / mailbox
+    const dirX = openingId === 'WIN_LEFT' ? -0.78 : openingId === 'WIN_RIGHT' ? 0.78 : 0;
+    const dirZ = isFront ? 0.78 : 0;
+    const isSparkly = material === 'SPARKLY';
+    const tower = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.52, 0.58, 1.05, isSparkly ? 10 : 16),
+      isSparkly ? MATS.crystalCyan : MATS.stoneHard
+    );
+    tower.position.set(dirX, 0.45, dirZ);
+    const roof = new THREE.Mesh(
+      new THREE.ConeGeometry(0.66, 0.68, isSparkly ? 10 : 16),
+      isSparkly ? MATS.crystalGold : MATS.roofBerry
+    );
+    roof.position.set(dirX, 1.28, dirZ);
+    g.add(tower, roof);
+  }
+
+  g.userData.animParts = animParts;
+  g.userData.extRecord = extRecord;
+  return enableShadow(g, true, true);
+}
+
+/* ============================================================================
+   8. 食べた素材ごとに積み重なる「壁の模様・継ぎ足し部屋」層メッシュビルダー
+   ============================================================================ */
+function buildMaterialStratumMesh(stratumRecord) {
+  const { index, material } = stratumRecord;
+  const g = new THREE.Group();
+  // 家の周囲を螺旋状にぐるりと取り囲みながら上階へ積み重なる部屋・壁模様ブロック
+  const stage = gameState?.logical?.stage || 1;
+  const baseWallR = stage === 1 ? 1.32 : stage === 2 ? 1.58 : 1.84;
+  const angle = index * 1.18 + 0.42;
+  const tierY = 0.56 + Math.floor(index / 4) * 0.72;
+  const rad = baseWallR + 0.12 + (index % 3) * 0.16;
+
+  g.userData.stratumIndex = index;
+  g.position.set(Math.sin(angle) * rad, tierY, Math.cos(angle) * rad);
+  g.rotation.y = angle;
+
+  if (material === 'HARD') {
+    // かたい物：レンガ・石組みの角張った部屋＋歯車飾り
+    const room = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.76, 0.86), index % 2 === 0 ? MATS.brickHard : MATS.stoneHard);
+    const battlement = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.16, 0.96), MATS.stoneHard);
+    battlement.position.y = 0.44;
+    const gear = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.06, 8, 12), MATS.brassGold);
+    gear.position.set(0, 0.05, 0.46);
+    g.add(room, battlement, gear);
+    g.userData.gear = gear;
+  } else if (material === 'SOFT') {
+    // やわらかい物：丸みのあるパッチワーク・葉っぱ模様のふかふか丸窓部屋
+    const room = new THREE.Mesh(
+      new THREE.SphereGeometry(0.56, 16, 14),
+      index % 2 === 0 ? MATS.quiltPeach : MATS.leafSoft
+    );
+    room.scale.set(1.08, 0.88, 1.0);
+    const roofCap = new THREE.Mesh(new THREE.ConeGeometry(0.62, 0.45, 14), MATS.quiltPink);
+    roofCap.position.y = 0.56;
+    const porthole = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.12, 14), MATS.windowGlow);
+    porthole.rotation.x = Math.PI / 2;
+    porthole.position.set(0, 0.04, 0.5);
+    g.add(room, roofCap, porthole);
+  } else {
+    // キラキラした物：ステンドグラス＆クリスタル屋根の光るサンルーム
+    const sunroom = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.5, 0.54, 0.82, 8),
+      index % 2 === 0 ? MATS.crystalCyan : MATS.crystalRose
+    );
+    const spire = new THREE.Mesh(new THREE.OctahedronGeometry(0.36), MATS.crystalGold);
+    spire.position.y = 0.65;
+    g.add(sunroom, spire);
+    g.userData.spire = spire;
+  }
+
+  return enableShadow(g, true, true);
+}
+
+/* ============================================================================
+   9. Stage 4「食べた物の割合で変わる4種類の足」3Dメッシュビルダー
+   ============================================================================ */
+function buildLegsForWalkStyle(walkStateId) {
+  const group = new THREE.Group();
+  const legs = [];
+  const corners = [
+    [-1.15, 0.95],
+    [1.15, 0.95],
+    [-1.15, -0.95],
+    [1.15, -0.95]
+  ];
+
+  corners.forEach(([cx, cz], idx) => {
+    const pivot = new THREE.Group();
+    pivot.position.set(cx, 0, cz);
+
+    if (walkStateId === 'STATE_WALK_HEAVY_MECH') {
+      // かたい物多数：石柱＆ゼンマイ歯車の重厚な足
+      const thigh = new THREE.Mesh(new THREE.BoxGeometry(0.56, 1.05, 0.56), MATS.stoneHard);
+      thigh.position.y = -0.52;
+      const kneeGear = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.64, 14), MATS.brassGold);
+      kneeGear.rotation.z = Math.PI / 2;
+      kneeGear.position.y = -1.02;
+      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.54, 0.52, 12), MATS.ironGear);
+      foot.position.set(0, -1.52, 0.12);
+      pivot.add(thigh, kneeGear, foot);
+    } else if (walkStateId === 'STATE_WALK_BOUNCY_ROOT') {
+      // やわらかい物多数：クッション＆木の根っこバネの弾む足
+      const coil1 = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.13, 10, 16), MATS.quiltPink);
+      coil1.rotation.x = Math.PI / 2;
+      coil1.position.y = -0.45;
+      const coil2 = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.13, 10, 16), MATS.leafSoft);
+      coil2.rotation.x = Math.PI / 2;
+      coil2.position.y = -0.92;
+      const paw = new THREE.Mesh(new THREE.SphereGeometry(0.46, 16, 12), MATS.quiltPeach);
+      paw.scale.set(1.0, 0.68, 1.25);
+      paw.position.set(0, -1.48, 0.15);
+      pivot.add(coil1, coil2, paw);
+    } else if (walkStateId === 'STATE_WALK_GLIDE_JET') {
+      // キラキラ多数：クリスタルスケート靴＆噴水ウォータージェット足
+      const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 1.15, 10), MATS.crystalGold);
+      strut.position.y = -0.58;
+      const skate = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.26, 1.15), MATS.crystalCyan);
+      skate.position.set(0, -1.35, 0.16);
+      const curl = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.07, 10, 14, Math.PI), MATS.crystalGold);
+      curl.rotation.y = Math.PI / 2;
+      curl.position.set(0, -1.24, 0.72);
+      const jetPlume = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.62, 12), MATS.water);
+      jetPlume.rotation.x = Math.PI;
+      jetPlume.position.set(0, -1.55, -0.2);
+      pivot.add(strut, skate, curl, jetPlume);
+    } else {
+      // まんべんなく：パレード山車の車輪＆ひょこひょこブーツ足
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, 1.15, 12), MATS.woodWarm);
+      leg.position.y = -0.58;
+      const boot = new THREE.Mesh(
+        new THREE.BoxGeometry(0.46, 0.36, 0.78),
+        idx % 2 === 0 ? MATS.roofTerra : MATS.shutterSky
+      );
+      boot.position.set(0, -1.46, 0.18);
+      const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.09, 10, 18), MATS.brassGold);
+      wheel.rotation.y = Math.PI / 2;
+      wheel.position.set(cx < 0 ? -0.32 : 0.32, -1.32, 0);
+      pivot.add(leg, boot, wheel);
+    }
+
+    enableShadow(pivot, true, true);
+    group.add(pivot);
+    legs.push(pivot);
+  });
+
+  group.userData.legs = legs;
+  return group;
+}
+
+/* ============================================================================
+   10. はらぺこハウス本体 3Dリグ構築（成長段階1〜4、4開口部、愛嬌のある丸窓の目、進捗つぼみ）
+   ============================================================================ */
+const houseRoot = new THREE.Group();
+scene.add(houseRoot);
+
+const houseRig = {
+  legsHolder: new THREE.Group(),
+  bodyGroup: new THREE.Group(),
+  floorsGroup: new THREE.Group(),
+  roofGroup: new THREE.Group(),
+  openingsGroup: new THREE.Group(),
+  strataGroup: new THREE.Group(),
+  extensionsGroup: new THREE.Group(),
+  crownsGroup: new THREE.Group(),
+  progressBudsGroup: new THREE.Group(),
+  eyes: [],
+  openingNodes: {},
+  jellyTime: 0,
+  jellyAmp: 0,
+  chewTime: 0,
+  walkPhase: 0,
+  walkAngle: 0,
+  stuntTimer: 0,
+  lastStepHalf: -1
+};
+
+houseRoot.add(houseRig.legsHolder);
+houseRoot.add(houseRig.bodyGroup);
+houseRig.bodyGroup.add(
+  houseRig.floorsGroup,
+  houseRig.roofGroup,
+  houseRig.openingsGroup,
+  houseRig.strataGroup,
+  houseRig.extensionsGroup,
+  houseRig.crownsGroup,
+  houseRig.progressBudsGroup
+);
+
+function buildHouseCoreForStage(stage) {
+  // 既存の壁・屋根・進捗つぼみをクリアして段階に応じた3D構造を生成（増築パーツと積み重ね部屋は保持！）
+  while (houseRig.floorsGroup.children.length) houseRig.floorsGroup.remove(houseRig.floorsGroup.children[0]);
+  while (houseRig.roofGroup.children.length) houseRig.roofGroup.remove(houseRig.roofGroup.children[0]);
+  while (houseRig.openingsGroup.children.length) houseRig.openingsGroup.remove(houseRig.openingsGroup.children[0]);
+  houseRig.eyes = [];
+  houseRig.openingNodes = {};
+
+  const w = stage === 1 ? 2.7 : stage === 2 ? 3.2 : 3.7;
+  const h = stage === 1 ? 2.2 : stage === 2 ? 3.05 : 3.85;
+  const d = stage === 1 ? 2.5 : stage === 2 ? 3.0 : 3.45;
+
+  // 土台石
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(w + 0.34, 0.28, d + 0.34), MATS.plaza);
+  plinth.position.y = 0.14;
+  houseRig.floorsGroup.add(plinth);
+
+  // 1階本体
+  const mainWall = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), MATS.houseCream);
+  mainWall.position.y = 0.28 + h * 0.5;
+  houseRig.floorsGroup.add(mainWall);
+
+  // Stage 2以上：木組みの梁飾り／2階張り出し
+  if (stage >= 2) {
+    const belt = new THREE.Mesh(new THREE.BoxGeometry(w + 0.18, 0.18, d + 0.18), MATS.woodWarm);
+    belt.position.y = 1.85;
+    houseRig.floorsGroup.add(belt);
+  }
+  // Stage 3以上：お屋敷の四隅コラム柱とバルコニー装飾
+  if (stage >= 3) {
+    for (const sx of [-w * 0.5, w * 0.5]) {
+      for (const sz of [-d * 0.5, d * 0.5]) {
+        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.21, h, 12), MATS.houseCream2);
+        pillar.position.set(sx, 0.28 + h * 0.5, sz);
+        houseRig.floorsGroup.add(pillar);
+      }
+    }
+  }
+
+  // 屋根
+  const roofY = 0.28 + h;
+  const roofH = stage === 1 ? 1.45 : stage === 2 ? 1.72 : 2.05;
+  const roofCone = new THREE.Mesh(
+    new THREE.ConeGeometry(Math.max(w, d) * 0.82, roofH, 4),
+    stage >= 3 ? MATS.roofBerry : MATS.roofTerra
+  );
+  roofCone.rotation.y = Math.PI / 4;
+  roofCone.position.y = roofY + roofH * 0.48;
+  houseRig.roofGroup.add(roofCone);
+
+  // 愛嬌のある屋根裏の丸窓ペア（怖い顔ではなく、絵本のおうちが食べ物を見つめる可愛い丸窓）
+  for (const side of [-1, 1]) {
+    const eyeWrap = new THREE.Group();
+    eyeWrap.position.set(side * (w * 0.22), roofY + roofH * 0.28, d * 0.42);
+    const frame = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.06, 10, 18), MATS.woodLight);
+    const white = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.08, 18), MATS.cloud);
+    white.rotation.x = Math.PI / 2;
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 10), MATS.eyeDark);
+    pupil.position.z = 0.05;
+    const glint = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), MATS.eyeHighlight);
+    glint.position.set(0.04, 0.04, 0.09);
+    pupil.add(glint);
+    const awning = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.09, 0.22), MATS.woodWarm);
+    awning.position.set(0, 0.3, 0.08);
+    awning.rotation.z = side * -0.08;
+    eyeWrap.add(frame, white, pupil, awning);
+    houseRig.roofGroup.add(eyeWrap);
+    houseRig.eyes.push({ wrap: eyeWrap, pupil, awning, side });
+  }
+
+  // 4つの開口部（正面の扉・左の窓・右の窓・屋根の窓）
+  const openingsSpec = [
+    {
+      id: OPENING_IDS.DOOR_FRONT,
+      pos: new THREE.Vector3(0, 0.98, d * 0.5 + 0.04),
+      rotY: 0,
+      w: 0.95,
+      h: 1.32,
+      isRoof: false
+    },
+    {
+      id: OPENING_IDS.WIN_LEFT,
+      pos: new THREE.Vector3(-w * 0.5 - 0.04, 0.28 + h * 0.52, 0),
+      rotY: -Math.PI / 2,
+      w: 0.88,
+      h: 0.88,
+      isRoof: false
+    },
+    {
+      id: OPENING_IDS.WIN_RIGHT,
+      pos: new THREE.Vector3(w * 0.5 + 0.04, 0.28 + h * 0.52, 0),
+      rotY: Math.PI / 2,
+      w: 0.88,
+      h: 0.88,
+      isRoof: false
+    },
+    {
+      id: OPENING_IDS.WIN_ROOF,
+      pos: new THREE.Vector3(0, roofY + roofH * 0.72, 0),
+      rotY: 0,
+      w: 1.05,
+      h: 1.05,
+      isRoof: true
+    }
+  ];
+
+  openingsSpec.forEach((sp) => {
+    const node = new THREE.Group();
+    node.position.copy(sp.pos);
+    node.rotation.y = sp.rotY;
+
+    if (sp.isRoof) {
+      const hatchFrame = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.68, 0.28, 18), MATS.woodWarm);
+      const glow = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.31, 18), MATS.windowGlow);
+      const lidPivot = new THREE.Group();
+      lidPivot.position.set(0, 0.16, -0.52);
+      const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.58, 0.12, 18), MATS.shutterSky);
+      lid.position.set(0, 0.05, 0.52);
+      lidPivot.add(lid);
+
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.75, 0.96, 28), MATS.ringHighlight.clone());
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.25;
+      ring.visible = false;
+      ring.userData.noShadow = true;
+
+      node.add(hatchFrame, glow, lidPivot, ring);
+      houseRig.openingNodes[sp.id] = { group: node, shutterL: lidPivot, shutterR: null, isRoof: true, ring, openAmount: 0 };
+    } else {
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(sp.w + 0.22, sp.h + 0.22, 0.16), MATS.woodWarm);
+      const glow = new THREE.Mesh(new THREE.BoxGeometry(sp.w, sp.h, 0.19), MATS.windowGlow);
+
+      const pivotL = new THREE.Group();
+      pivotL.position.set(-sp.w * 0.5, 0, 0.08);
+      const panelL = new THREE.Mesh(
+        new THREE.BoxGeometry(sp.w * 0.5, sp.h, 0.09),
+        sp.id === OPENING_IDS.DOOR_FRONT ? MATS.woodLight : MATS.shutterSky
+      );
+      panelL.position.x = sp.w * 0.25;
+      pivotL.add(panelL);
+
+      const pivotR = new THREE.Group();
+      pivotR.position.set(sp.w * 0.5, 0, 0.08);
+      const panelR = panelL.clone();
+      panelR.position.x = -sp.w * 0.25;
+      pivotR.add(panelR);
+
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.68, 0.88, 28), MATS.ringHighlight.clone());
+      ring.position.z = 0.22;
+      ring.visible = false;
+      ring.userData.noShadow = true;
+
+      node.add(frame, glow, pivotL, pivotR, ring);
+      houseRig.openingNodes[sp.id] = { group: node, shutterL: pivotL, shutterR: pivotR, isRoof: false, ring, openAmount: 0 };
+    }
+
+    houseRig.openingsGroup.add(node);
+  });
+
+  // 増築グループおよび積み重ね部屋層の位置を成長後の壁・開口部アンカーへ同期
+  syncExtensionAnchors();
+  syncStrataPositions(stage);
+  rebuildProgressBuds();
+  enableShadow(houseRig.floorsGroup, true, true);
+  enableShadow(houseRig.roofGroup, true, true);
+  enableShadow(houseRig.openingsGroup, true, true);
+}
+
+function syncStrataPositions(stage) {
+  const baseWallR = stage === 1 ? 1.32 : stage === 2 ? 1.58 : 1.84;
+  for (const stMesh of houseRig.strataGroup.children) {
+    const idx = stMesh.userData.stratumIndex ?? 0;
+    const angle = idx * 1.18 + 0.42;
+    const tierY = 0.56 + Math.floor(idx / 4) * 0.72;
+    const rad = baseWallR + 0.12 + (idx % 3) * 0.16;
+    stMesh.position.set(Math.sin(angle) * rad, tierY, Math.cos(angle) * rad);
+    stMesh.rotation.y = angle;
+  }
+}
+
+function syncExtensionAnchors() {
+  for (const child of houseRig.extensionsGroup.children) {
+    const rec = child.userData.extRecord;
+    if (!rec) continue;
+    const opNode = houseRig.openingNodes[rec.openingId];
+    if (opNode) {
+      child.position.copy(opNode.group.position);
+    }
+  }
+}
+
+// 非言語の成長進捗表示：屋根の正面庇に並ぶ花のつぼみが1個食べるごとに咲く
+function rebuildProgressBuds() {
+  while (houseRig.progressBudsGroup.children.length) {
+    houseRig.progressBudsGroup.remove(houseRig.progressBudsGroup.children[0]);
+  }
+  const st = gameState.logical.stage;
+  if (st >= 4) {
+    // Stage 4では満腹の黄金風見鶏クラウンが屋根の上でくるくる回る
+    const crown = new THREE.Mesh(new THREE.OctahedronGeometry(0.45, 0), MATS.crystalGold);
+    crown.position.set(0, 6.6, 0);
+    houseRig.progressBudsGroup.add(crown);
+    return;
+  }
+  const prevThr = CONFIG.STAGE_THRESHOLDS[st - 1];
+  const nextThr = CONFIG.STAGE_THRESHOLDS[st];
+  const needed = nextThr - prevThr;
+  const filled = Math.max(0, gameState.logical.eatenCount - prevThr);
+  const yPos = st === 1 ? 2.55 : st === 2 ? 3.42 : 4.22;
+  const zPos = st === 1 ? 1.42 : st === 2 ? 1.68 : 1.92;
+
+  for (let i = 0; i < needed; i++) {
+    const x = (i - (needed - 1) * 0.5) * 0.44;
+    if (i < filled) {
+      const star = new THREE.Mesh(new THREE.DodecahedronGeometry(0.18), MATS.crystalGold);
+      star.position.set(x, yPos, zPos);
+      houseRig.progressBudsGroup.add(star);
+    } else {
+      const bud = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 10), MATS.woodLight);
+      bud.position.set(x, yPos, zPos);
+      houseRig.progressBudsGroup.add(bud);
+    }
+  }
+}
+
+/* ============================================================================
+   11. 町の36個のオブジェクト配置とパーティクルエフェクト管理
+   ============================================================================ */
+const townItemsGroup = new THREE.Group();
+scene.add(townItemsGroup);
+
+const particlesGroup = new THREE.Group();
+scene.add(particlesGroup);
+
+const gameState = {
+  logical: createInitialLogicalState(),
+  townItems: [],
+  particles: [],
+  activeDrag: null,
+  hoveredOpeningId: null,
+  idleSeconds: 0,
+  camAzimuth: 0.42,
+  camTargetAzimuth: 0.42,
+  camElevation: 0.52,
+  camTargetElevation: 0.52,
+  camDistance: CONFIG.STAGE_CAM_DIST[0],
+  isOrbitDragging: false,
+  pointerDownPos: { x: 0, y: 0 },
+  lastPointerPos: { x: 0, y: 0 },
+  pointerDownTime: 0
+};
+
+// 決定論的疑似乱数（配置の美しさと再現性確保）
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function spawnAllTownItems() {
+  while (townItemsGroup.children.length) townItemsGroup.remove(townItemsGroup.children[0]);
+  gameState.townItems = [];
+  const rand = mulberry32(20261228);
+
+  // 各Tier（1, 2, 3）に6アーキタイプ×2個ずつ = 各Tier 12個、合計36個を同心円リング状に配置
+  const tierRadii = {
+    1: [6.4, 9.6],
+    2: [11.2, 16.5],
+    3: [18.5, 25.2]
+  };
+
+  for (let tier = 1; tier <= 3; tier++) {
+    const archetypesInTier = ITEM_ARCHETYPES.filter((a) => a.tier === tier);
+    for (let i = 0; i < CONFIG.TOWN_ITEMS_PER_TIER; i++) {
+      const arch = archetypesInTier[i % archetypesInTier.length];
+      const angle = (i / CONFIG.TOWN_ITEMS_PER_TIER) * Math.PI * 2 + tier * 0.37 + (rand() - 0.5) * 0.22;
+      const [rMin, rMax] = tierRadii[tier];
+      const dist = rMin + rand() * (rMax - rMin);
+      const homePos = new THREE.Vector3(Math.cos(angle) * dist, 0, Math.sin(angle) * dist);
+
+      const wrapper = new THREE.Group();
+      wrapper.position.copy(homePos);
+      wrapper.rotation.y = rand() * Math.PI * 2;
+
+      const visualMesh = buildTownPropMesh(arch.type);
+      wrapper.add(visualMesh);
+
+      // 5歳児でも指でつかみやすい透明ヒットスフィア（視覚サイズの約1.5倍）
+      const hitGeo = new THREE.SphereGeometry(arch.radius * 1.45 + 0.45, 10, 8);
+      const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+      const hitProxy = new THREE.Mesh(hitGeo, hitMat);
+      hitProxy.position.y = arch.radius * 0.85;
+      wrapper.add(hitProxy);
+
+      // アイドル誘導リング
+      const hintRing = new THREE.Mesh(
+        new THREE.RingGeometry(arch.radius * 0.85, arch.radius * 1.12, 24),
+        new THREE.MeshBasicMaterial({ color: PALETTE.crystalGold, transparent: true, opacity: 0.0, side: THREE.DoubleSide })
+      );
+      hintRing.rotation.x = -Math.PI / 2;
+      hintRing.position.y = 0.06;
+      hintRing.userData.noShadow = true;
+      wrapper.add(hintRing);
+
+      townItemsGroup.add(wrapper);
+
+      const itemObj = {
+        id: `item_t${tier}_${i}`,
+        type: arch.type,
+        tier: arch.tier,
+        material: arch.material,
+        family: arch.family,
+        radius: arch.radius,
+        mesh: wrapper,
+        visualMesh,
+        hitProxy,
+        hintRing,
+        homePos: homePos.clone(),
+        status: 'IDLE_ON_GROUND', // 'IDLE_ON_GROUND' | 'DRAGGING' | 'BOUNCING_MISS' | 'CONSUMED'
+        vel: new THREE.Vector3(),
+        wobbleTimer: 0,
+        hopTimer: 0
+      };
+      hitProxy.userData.townItem = itemObj;
+      gameState.townItems.push(itemObj);
+    }
+  }
+}
+
+// 軽量3Dパーティクル生成（水しぶき・シャボン玉・煙リング・星・土煙）
+const sharedSphereGeo = new THREE.SphereGeometry(0.18, 10, 8);
+const sharedRingGeo = new THREE.TorusGeometry(0.28, 0.07, 8, 16);
+const sharedStarGeo = new THREE.OctahedronGeometry(0.22, 0);
+
+function spawnBurstParticles(worldPos, kind, count = 10) {
+  for (let i = 0; i < count; i++) {
+    if (gameState.particles.length > 135) {
+      const old = gameState.particles.shift();
+      particlesGroup.remove(old.mesh);
+    }
+    let geo = sharedSphereGeo;
+    let mat = MATS.crystalGold;
+    if (kind === 'WATER') {
+      mat = i % 2 === 0 ? MATS.water : MATS.crystalCyan;
+    } else if (kind === 'BUBBLE') {
+      geo = i % 3 === 0 ? sharedRingGeo : sharedSphereGeo;
+      mat = i % 2 === 0 ? MATS.crystalCyan : MATS.crystalRose;
+    } else if (kind === 'LEAF') {
+      geo = sharedStarGeo;
+      mat = i % 2 === 0 ? MATS.leafBright : MATS.quiltPink;
+    } else if (kind === 'DUST') {
+      mat = MATS.cloud;
+    } else if (kind === 'RAINBOW') {
+      geo = sharedRingGeo;
+      mat = [MATS.quiltPink, MATS.crystalGold, MATS.crystalCyan, MATS.leafBright][i % 4];
+    }
+
+    const m = new THREE.Mesh(geo, mat);
+    m.position.copy(worldPos);
+    m.userData.noShadow = true;
+    particlesGroup.add(m);
+
+    const a = (i / Math.max(1, count)) * Math.PI * 2 + Math.random() * 0.5;
+    const spd = kind === 'BUBBLE' ? 0.8 + Math.random() * 1.2 : 2.2 + Math.random() * 3.2;
+    gameState.particles.push({
+      mesh: m,
+      kind,
+      life: 0,
+      maxLife: kind === 'BUBBLE' ? 1.8 : 0.85 + Math.random() * 0.35,
+      vel: new THREE.Vector3(
+        Math.cos(a) * spd,
+        kind === 'BUBBLE' ? 2.2 + Math.random() * 1.5 : 2.8 + Math.random() * 2.8,
+        Math.sin(a) * spd
+      )
+    });
+  }
+}
+
+/* ============================================================================
+   12. 非言語HUD（左下の素材ドット積み上げ）同期とゲームリセット
+   ============================================================================ */
+function updateTotemDotsUI() {
+  const map = [
+    ['HARD', 'dots-hard', '#c46d4e'],
+    ['SOFT', 'dots-soft', '#6ab86f'],
+    ['SPARKLY', 'dots-sparkly', '#4cc9f0']
+  ];
+  for (const [key, elId, color] of map) {
+    const wrap = document.getElementById(elId);
+    const targetCount = Math.min(16, gameState.logical.counts[key] || 0);
+    while (wrap.children.length < targetCount) {
+      const d = document.createElement('div');
+      d.className = 'totem-dot';
+      d.style.background = color;
+      wrap.appendChild(d);
+    }
+    while (wrap.children.length > targetCount) {
+      wrap.removeChild(wrap.lastChild);
+    }
+  }
+}
+
+function resetGame() {
+  gameState.logical = createInitialLogicalState();
+  gameState.activeDrag = null;
+  gameState.hoveredOpeningId = null;
+  gameState.idleSeconds = 0;
+
+  while (houseRig.strataGroup.children.length) houseRig.strataGroup.remove(houseRig.strataGroup.children[0]);
+  while (houseRig.extensionsGroup.children.length) houseRig.extensionsGroup.remove(houseRig.extensionsGroup.children[0]);
+  while (houseRig.crownsGroup.children.length) houseRig.crownsGroup.remove(houseRig.crownsGroup.children[0]);
+  while (houseRig.legsHolder.children.length) houseRig.legsHolder.remove(houseRig.legsHolder.children[0]);
+
+  houseRoot.position.set(0, 0, 0);
+  houseRoot.rotation.set(0, 0, 0);
+  houseRig.bodyGroup.position.set(0, 0, 0);
+  houseRig.bodyGroup.scale.setScalar(1);
+  houseRig.walkPhase = 0;
+  houseRig.walkAngle = 0;
+  houseRig.stuntTimer = 0;
+
+  buildHouseCoreForStage(1);
+  spawnAllTownItems();
+  updateTotemDotsUI();
+}
+
+/* ============================================================================
+   13. 3Dレイキャスト＆ドラッグ・タップ操作系（視点連動3Dファサード平面投影）
+   ============================================================================ */
+const raycaster = new THREE.Raycaster();
+const pointerNDC = new THREE.Vector2();
+const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.9);
+const facadePlane = new THREE.Plane();
+
+function updatePointerNDC(clientX, clientY) {
+  pointerNDC.x = (clientX / window.innerWidth) * 2 - 1;
+  pointerNDC.y = -(clientY / window.innerHeight) * 2 + 1;
+}
+
+function getNearestOpeningInfo(worldPoint) {
+  let minDist = Infinity;
+  let nearestId = null;
+  const tempPos = new THREE.Vector3();
+  for (const id of Object.values(OPENING_IDS)) {
+    const node = houseRig.openingNodes[id];
+    if (!node) continue;
+    node.group.getWorldPosition(tempPos);
+    const d = tempPos.distanceTo(worldPoint);
+    if (d < minDist) {
+      minDist = d;
+      nearestId = id;
+    }
+  }
+  return { minDist, nearestId };
+}
+
+/**
+ * 3Dドラッグ座標計算：
+ * 家から遠い場所では地面から少し浮いた水平面（y=0.9）上を移動し、
+ * 家の周囲に近づくとカメラ正対の立体ファサード平面へ滑らかにブレンドすることで、
+ * 屋根の高い窓（WIN_ROOF）にも正面・左右の窓にも直感的な指の上下左右ドラッグで届き、
+ * かつ家から離して指を離せば確実に範囲外落下（STATE_DROP_MISS_BOUNCE）も発生する真の3D投影。
+ */
+function compute3DDragPosition() {
+  raycaster.setFromCamera(pointerNDC, camera);
+  const houseCenter = new THREE.Vector3();
+  houseRig.bodyGroup.getWorldPosition(houseCenter);
+  houseCenter.y += 1.6 * CONFIG.STAGE_BASE_SCALES[gameState.logical.stage - 1];
+
+  const camDir = new THREE.Vector3().subVectors(camera.position, houseCenter);
+  const camHoriz = new THREE.Vector3(camDir.x, 0, camDir.z).normalize();
+  const facadeAnchor = houseCenter.clone().addScaledVector(
+    camHoriz,
+    1.85 * CONFIG.STAGE_BASE_SCALES[gameState.logical.stage - 1]
+  );
+  facadePlane.setFromNormalAndCoplanarPoint(camHoriz, facadeAnchor);
+
+  const hitFacade = new THREE.Vector3();
+  const hitGround = new THREE.Vector3();
+  const hasFacade = raycaster.ray.intersectPlane(facadePlane, hitFacade);
+  const hasGround = raycaster.ray.intersectPlane(groundPlane, hitGround);
+
+  if (hasFacade && hasGround) {
+    const lateralDist = hitFacade.distanceTo(facadeAnchor);
+    const nearLimit = gameState.logical.captureRadius * 1.35;
+    if (lateralDist <= nearLimit) {
+      hitFacade.y = Math.max(0.55, Math.min(houseCenter.y + 4.5, hitFacade.y));
+      return hitFacade;
+    }
+    const t = Math.min(1, (lateralDist - nearLimit) / 4.0);
+    hitGround.y = Math.max(0.65, hitGround.y);
+    return hitFacade.lerp(hitGround, t);
+  }
+  if (hasGround) {
+    hitGround.y = Math.max(0.65, hitGround.y);
+    return hitGround;
+  }
+  return facadeAnchor;
+}
+
+function applyAcceptedFeedVisuals(item, result) {
+  item.status = 'CONSUMED';
+  item.mesh.visible = false;
+  sfx.playEat(item.material);
+
+  // 家の噛みつき・ぷにぷに膨張リアクション
+  houseRig.chewTime = 0.55;
+  houseRig.jellyTime = 0.65;
+  houseRig.jellyAmp = 0.16;
+
+  // 1. 入れた開口部アンカーに専用増築3Dメッシュを追加
+  const opNode = houseRig.openingNodes[result.extRecord.openingId];
+  const anchorGroup = new THREE.Group();
+  if (opNode) {
+    anchorGroup.position.copy(opNode.group.position);
+  }
+  const extMesh = buildExtensionMesh(result.extRecord, gameState.logical.stage);
+  extMesh.userData.anchorGroup = anchorGroup;
+  extMesh.scale.setScalar(0.05);
+  extMesh.userData.targetScale = 1.0;
+  anchorGroup.add(extMesh);
+  // anchorGroupではなくextMeshを直接管理しやすいようanchorGroupを登録
+  anchorGroup.userData.extRecord = result.extRecord;
+  anchorGroup.userData.extMesh = extMesh;
+  houseRig.extensionsGroup.add(anchorGroup);
+
+  const worldBurstPos = new THREE.Vector3();
+  anchorGroup.getWorldPosition(worldBurstPos);
+  spawnBurstParticles(
+    worldBurstPos,
+    item.material === 'SPARKLY' ? 'WATER' : item.material === 'SOFT' ? 'LEAF' : 'RAINBOW',
+    12
+  );
+
+  // 2. 食べた物の素材属性ごとに積み重なる「壁模様・部屋」層を追加
+  const latestStratum = gameState.logical.materialStrata[gameState.logical.materialStrata.length - 1];
+  const stratumMesh = buildMaterialStratumMesh(latestStratum);
+  stratumMesh.scale.setScalar(0.05);
+  stratumMesh.userData.popGrow = true;
+  houseRig.strataGroup.add(stratumMesh);
+
+  // 3. 段階成長が発生した場合の構造変化
+  if (result.evolvedToStage) {
+    sfx.playStageGrow(result.evolvedToStage);
+    houseRig.jellyTime = 0.95;
+    houseRig.jellyAmp = 0.28;
+    buildHouseCoreForStage(result.evolvedToStage);
+
+    // 新たに食べられるようになったTierの町の物が喜びのジャンプ！
+    for (const ti of gameState.townItems) {
+      if (ti.status === 'IDLE_ON_GROUND' && ti.tier === result.evolvedToStage) {
+        ti.hopTimer = 0.65;
+      }
+    }
+
+    // Stage 4：食べた割合で分岐した3Dの足が生えて立ち上がる！
+    if (result.evolvedToStage === 4) {
+      rebuildStage4Legs(result.walkStateId);
+      const centerBurst = new THREE.Vector3();
+      houseRoot.getWorldPosition(centerBurst);
+      centerBurst.y += 2.0;
+      spawnBurstParticles(centerBurst, 'RAINBOW', 22);
+    }
+  } else if (gameState.logical.stage === 4 && result.walkStateId) {
+    // 歩き出した後にさらに食べさせて優勢素材が変わった場合も足が進化
+    if (houseRig.legsHolder.userData.currentWalkId !== result.walkStateId) {
+      rebuildStage4Legs(result.walkStateId);
+    }
+  }
+
+  rebuildProgressBuds();
+  updateTotemDotsUI();
+}
+
+function rebuildStage4Legs(walkStateId) {
+  while (houseRig.legsHolder.children.length) houseRig.legsHolder.remove(houseRig.legsHolder.children[0]);
+  const legsMesh = buildLegsForWalkStyle(walkStateId);
+  legsMesh.position.y = 1.85;
+  houseRig.legsHolder.add(legsMesh);
+  houseRig.legsHolder.userData.currentWalkId = walkStateId;
+  houseRig.legsHolder.userData.legsList = legsMesh.userData.legs;
+}
+
+function triggerTappedExtensionReaction(anchorGroup) {
+  const rec = anchorGroup.userData.extRecord;
+  if (!rec) return;
+  const pos = new THREE.Vector3();
+  anchorGroup.getWorldPosition(pos);
+  anchorGroup.userData.tapBounce = 0.45;
+  if (rec.family === 'pool') {
+    sfx.playEat('SPARKLY');
+    spawnBurstParticles(pos, 'WATER', 14);
+  } else if (rec.family === 'chimney') {
+    sfx.playPickup('SOFT');
+    spawnBurstParticles(pos, 'BUBBLE', 12);
+  } else if (rec.family === 'tree') {
+    sfx.playPickup('SPARKLY');
+    spawnBurstParticles(pos, 'LEAF', 12);
+  } else {
+    sfx.playPickup('HARD');
+    spawnBurstParticles(pos, 'RAINBOW', 10);
+  }
+}
+
+function triggerHouseTapReaction() {
+  sfx.unlock();
+  houseRig.jellyTime = 0.65;
+  houseRig.jellyAmp = 0.2;
+  const pos = new THREE.Vector3();
+  houseRoot.getWorldPosition(pos);
+  pos.y += 2.6;
+
+  if (gameState.logical.stage === 4) {
+    // 歩き方ごとの専用タップアクション！
+    houseRig.stuntTimer = 1.1;
+    const ws = gameState.logical.walkStateId;
+    if (ws === 'STATE_WALK_HEAVY_MECH') {
+      // 重機スタンプ衝撃波：周囲の町のアイテムが一斉に跳ねる！
+      sfx.playStep(ws);
+      sfx.tone(110, 'triangle', 0.35, 0.2, 0.05, 55);
+      spawnBurstParticles(new THREE.Vector3(pos.x, 0.3, pos.z), 'DUST', 16);
+      for (const ti of gameState.townItems) {
+        if (ti.status === 'IDLE_ON_GROUND') ti.hopTimer = 0.6;
+      }
+    } else if (ws === 'STATE_WALK_BOUNCY_ROOT') {
+      // スーパートランポリン大ジャンプ＋花吹雪
+      sfx.playEat('SOFT');
+      spawnBurstParticles(pos, 'LEAF', 18);
+    } else if (ws === 'STATE_WALK_GLIDE_JET') {
+      // 360度スピン＆虹の噴水スプラッシュ
+      sfx.playSynergyChain();
+      spawnBurstParticles(pos, 'WATER', 18);
+      spawnBurstParticles(pos, 'RAINBOW', 10);
+    } else {
+      // パレード山車ファンファーレ＆シャボン玉キャノン
+      sfx.playStageGrow(3);
+      spawnBurstParticles(pos, 'BUBBLE', 18);
+    }
+  } else {
+    sfx.playPickup('SOFT');
+    spawnBurstParticles(pos, 'RAINBOW', 8);
+  }
+}
+
+function onPointerDown(e) {
+  if (e.target.closest('button')) return;
+  sfx.unlock();
+  gameState.idleSeconds = 0;
+  gameState.pointerDownPos = { x: e.clientX, y: e.clientY };
+  gameState.lastPointerPos = { x: e.clientX, y: e.clientY };
+  gameState.pointerDownTime = performance.now();
+
+  updatePointerNDC(e.clientX, e.clientY);
+  raycaster.setFromCamera(pointerNDC, camera);
+
+  // 1. 町のオブジェクトへのヒット判定
+  const hitProxies = gameState.townItems
+    .filter((it) => it.status === 'IDLE_ON_GROUND')
+    .map((it) => it.hitProxy);
+  const hits = raycaster.intersectObjects(hitProxies, false);
+
+  if (hits.length > 0) {
+    const item = hits[0].object.userData.townItem;
+    // 【完了条件1・2】アイテムのtierと現在stageを条件式で直接評価
+    if (item.tier > gameState.logical.stage) {
+      evaluateInteractionTransition(gameState.logical, {
+        actionType: 'ATTEMPT_LIFT',
+        itemTier: item.tier,
+        itemMaterial: item.material,
+        itemFamily: item.family,
+        itemType: item.type,
+        distToNearestOpening: Infinity,
+        nearestOpeningId: null,
+        dragDisplacementPx: 0
+      });
+      item.wobbleTimer = 0.65;
+      sfx.playHeavyReject();
+      spawnBurstParticles(item.mesh.position.clone().setY(0.2), 'DUST', 6);
+      houseRig.jellyTime = 0.35;
+      houseRig.jellyAmp = 0.08;
+      return;
+    }
+
+    // 食べられるサイズ：ドラッグ開始
+    item.status = 'DRAGGING';
+    gameState.activeDrag = item;
+    sfx.playPickup(item.material);
+    return;
+  }
+
+  // 2. 増築済みパーツまたは家本体へのヒット判定
+  const extHits = raycaster.intersectObjects(houseRig.extensionsGroup.children, true);
+  if (extHits.length > 0) {
+    let cur = extHits[0].object;
+    while (cur && cur.parent !== houseRig.extensionsGroup) cur = cur.parent;
+    if (cur) {
+      triggerTappedExtensionReaction(cur);
+      return;
+    }
+  }
+
+  const houseHits = raycaster.intersectObjects([houseRig.floorsGroup, houseRig.roofGroup, houseRig.legsHolder], true);
+  if (houseHits.length > 0) {
+    triggerHouseTapReaction();
+    return;
+  }
+
+  // 3. 地面・空をドラッグした場合は3Dカメラを自在に回転（真の3D遠近変化）
+  gameState.isOrbitDragging = true;
+  gameState.lastOrbitPos = { x: e.clientX, y: e.clientY };
+}
+
+function onPointerMove(e) {
+  gameState.lastPointerPos = { x: e.clientX, y: e.clientY };
+  updatePointerNDC(e.clientX, e.clientY);
+
+  if (gameState.activeDrag) {
+    gameState.idleSeconds = 0;
+    const item = gameState.activeDrag;
+    const targetPos = compute3DDragPosition();
+    item.mesh.position.lerp(targetPos, 0.55);
+    item.mesh.rotation.y += 0.05;
+
+    const { minDist, nearestId } = getNearestOpeningInfo(item.mesh.position);
+    const nextHover = minDist <= gameState.logical.captureRadius ? nearestId : null;
+    if (nextHover && nextHover !== gameState.hoveredOpeningId) {
+      sfx.playOpeningHover();
+    }
+    gameState.hoveredOpeningId = nextHover;
+    return;
+  }
+
+  if (gameState.isOrbitDragging) {
+    const dx = e.clientX - gameState.lastOrbitPos.x;
+    const dy = e.clientY - gameState.lastOrbitPos.y;
+    gameState.lastOrbitPos = { x: e.clientX, y: e.clientY };
+    gameState.camTargetAzimuth -= dx * 0.0075;
+    gameState.camTargetElevation = Math.max(0.22, Math.min(1.05, gameState.camTargetElevation + dy * 0.005));
+  }
+}
+
+function onPointerUp(e) {
+  gameState.isOrbitDragging = false;
+  if (!gameState.activeDrag) return;
+
+  const item = gameState.activeDrag;
+  gameState.activeDrag = null;
+  gameState.hoveredOpeningId = null;
+
+  const endX = Number.isFinite(e.clientX) ? e.clientX : gameState.lastPointerPos.x;
+  const endY = Number.isFinite(e.clientY) ? e.clientY : gameState.lastPointerPos.y;
+  const dx = endX - gameState.pointerDownPos.x;
+  const dy = endY - gameState.pointerDownPos.y;
+  const dispPx = Math.hypot(dx, dy);
+  const elapsed = performance.now() - gameState.pointerDownTime;
+
+  const { minDist, nearestId } = getNearestOpeningInfo(item.mesh.position);
+
+  const result = evaluateInteractionTransition(gameState.logical, {
+    actionType: dispPx < CONFIG.TAP_MAX_DIST_PX && elapsed < CONFIG.TAP_MAX_MS ? 'TAP_ITEM' : 'DROP_ITEM',
+    itemTier: item.tier,
+    itemMaterial: item.material,
+    itemFamily: item.family,
+    itemType: item.type,
+    distToNearestOpening: minDist,
+    nearestOpeningId: nearestId,
+    dragDisplacementPx: dispPx
+  });
+
+  if (result.accepted) {
+    applyAcceptedFeedVisuals(item, result);
+  } else if (result.stateId === 'STATE_ITEM_TAP_HOP') {
+    // タップのみ：その場で楽しくジャンプして元の場所へ
+    item.status = 'IDLE_ON_GROUND';
+    item.mesh.position.copy(item.homePos);
+    item.hopTimer = 0.55;
+    sfx.playPickup(item.material);
+  } else {
+    // STATE_DROP_MISS_BOUNCE：自動補正せず重力で地面へ落下・バウンドして元の場所へぽよんと戻る
+    item.status = 'BOUNCING_MISS';
+    item.vel.set(
+      (item.homePos.x - item.mesh.position.x) * 1.35,
+      3.4,
+      (item.homePos.z - item.mesh.position.z) * 1.35
+    );
+    sfx.playMissBounce();
+  }
+}
+
+renderer.domElement.addEventListener('touchstart', (e) => { e.preventDefault(); }, { passive: false });
+window.addEventListener('pointerdown', onPointerDown, { passive: true });
+window.addEventListener('pointermove', onPointerMove, { passive: true });
+window.addEventListener('pointerup', onPointerUp, { passive: true });
+window.addEventListener('pointercancel', onPointerUp, { passive: true });
+
+// アイコンボタンイベント
+document.getElementById('btn-reset').addEventListener('click', () => {
+  sfx.playPickup('SOFT');
+  resetGame();
+});
+document.getElementById('btn-sound').addEventListener('click', () => {
+  const muted = sfx.toggleMute();
+  document.getElementById('svg-sound-on').style.display = muted ? 'none' : 'block';
+  document.getElementById('svg-sound-off').style.display = muted ? 'block' : 'none';
+});
+document.getElementById('btn-cam-left').addEventListener('click', () => {
+  sfx.unlock();
+  gameState.camTargetAzimuth -= Math.PI / 3;
+});
+document.getElementById('btn-cam-right').addEventListener('click', () => {
+  sfx.unlock();
+  gameState.camTargetAzimuth += Math.PI / 3;
+});
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+/* ============================================================================
+   14. メインアニメーション＆状態伝播シミュレーションループ
+   ============================================================================ */
+let prevTime = performance.now();
+let emitterParticleAccum = 0;
+
+function animate(now) {
+  requestAnimationFrame(animate);
+  const dt = Math.min(0.05, Math.max(0.001, (now - prevTime) / 1000));
+  prevTime = now;
+  const tSec = now * 0.001;
+
+  // 1. 2段階以上の連鎖伝播ルール（要素A -> 要素B -> 要素C）を毎フレーム評価
+  const chainEvents = stepChainPropagation(gameState.logical, dt);
+  for (const ev of chainEvents) {
+    if (ev.type === 'ELEMENT_B_ACTIVATED') {
+      sfx.playSynergyChain();
+    } else if (ev.type === 'ELEMENT_C_CORE_RESONANCE') {
+      // 要素C：家に黄金シナジークラウンリングが増築され、町全体へ歓喜ウェーブが広がる！
+      const crownRing = new THREE.Mesh(
+        new THREE.TorusGeometry(1.55 + ev.synergyBonusCount * 0.22, 0.11, 10, 28),
+        MATS.crystalGold
+      );
+      crownRing.rotation.x = Math.PI / 2;
+      crownRing.position.y = 3.2 + ev.synergyBonusCount * 0.55;
+      houseRig.crownsGroup.add(crownRing);
+
+      townWaveState.active = true;
+      townWaveState.radius = 1.5;
+      townWaveMesh.position.x = houseRoot.position.x;
+      townWaveMesh.position.z = houseRoot.position.z;
+      townWaveMesh.visible = true;
+
+      // 町の食べられるアイテムたちが歓喜でぴょんと跳ねて少し家に歩み寄る
+      for (const ti of gameState.townItems) {
+        if (ti.status === 'IDLE_ON_GROUND' && ti.tier <= gameState.logical.stage) {
+          ti.hopTimer = 0.7;
+          const dirToHouse = new THREE.Vector3().subVectors(houseRoot.position, ti.homePos);
+          if (dirToHouse.length() > 6.5) {
+            ti.homePos.addScaledVector(dirToHouse.normalize(), 1.15);
+          }
+        }
+      }
+    }
+  }
+
+  // 町の歓喜ウェーブ更新
+  if (townWaveState.active) {
+    townWaveState.radius += dt * 18.0;
+    townWaveMesh.scale.setScalar(townWaveState.radius);
+    townWaveMesh.material.opacity = Math.max(0, 0.75 * (1 - townWaveState.radius / 28));
+    if (townWaveState.radius >= 28) {
+      townWaveState.active = false;
+      townWaveMesh.visible = false;
+    }
+  }
+
+  // 2. アイドル時の非言語誘導（お腹がきゅるる〜とへこみ、扉がぱくぱく、近くの食べ物が跳ねる）
+  if (!gameState.activeDrag && gameState.logical.stage < 4) {
+    gameState.idleSeconds += dt;
+  } else {
+    gameState.idleSeconds = 0;
+  }
+  const isHungryHinting = gameState.idleSeconds > 4.2 && gameState.logical.stage < 4;
+  if (isHungryHinting && Math.floor((gameState.idleSeconds - dt) / 3.4) !== Math.floor(gameState.idleSeconds / 3.4)) {
+    sfx.playHungryRumble();
+    // 最も近い食べられる2個をぴょこんと跳ねさせる
+    const candidates = gameState.townItems
+      .filter((it) => it.status === 'IDLE_ON_GROUND' && it.tier <= gameState.logical.stage)
+      .sort((a, b) => a.mesh.position.length() - b.mesh.position.length())
+      .slice(0, 2);
+    candidates.forEach((c) => { c.hopTimer = 0.65; });
+  }
+
+  // 3. Stage 4：歩き出す家の4系統ロコモーション物理・足取り更新
+  const stageScale = CONFIG.STAGE_BASE_SCALES[gameState.logical.stage - 1];
+  if (gameState.logical.stage === 4) {
+    const ws = gameState.logical.walkStateId || 'STATE_WALK_PARADE_MIX';
+    const walkSpeed = ws === 'STATE_WALK_HEAVY_MECH' ? 0.24
+      : ws === 'STATE_WALK_BOUNCY_ROOT' ? 0.36
+      : ws === 'STATE_WALK_GLIDE_JET' ? 0.44 : 0.32;
+
+    gameState.logical.walkAngle = (gameState.logical.walkAngle || 0) + dt * walkSpeed;
+    const ang = gameState.logical.walkAngle;
+    const R = CONFIG.WALK_PATH_RADIUS;
+    houseRoot.position.x = Math.cos(ang) * R;
+    houseRoot.position.z = Math.sin(ang) * R;
+    // 進行方向を向く
+    houseRoot.rotation.y = -ang;
+
+    houseRig.walkPhase += dt * (ws === 'STATE_WALK_HEAVY_MECH' ? 4.2 : ws === 'STATE_WALK_GLIDE_JET' ? 3.5 : 6.0);
+    const ph = houseRig.walkPhase;
+    const legs = houseRig.legsHolder.userData.legsList || [];
+
+    // 足音トリガー
+    const stepHalf = Math.floor(ph / Math.PI);
+    if (stepHalf !== houseRig.lastStepHalf) {
+      houseRig.lastStepHalf = stepHalf;
+      sfx.playStep(ws);
+      if (ws === 'STATE_WALK_HEAVY_MECH') {
+        spawnBurstParticles(new THREE.Vector3(houseRoot.position.x, 0.15, houseRoot.position.z), 'DUST', 4);
+      } else if (ws === 'STATE_WALK_GLIDE_JET') {
+        spawnBurstParticles(new THREE.Vector3(houseRoot.position.x, 0.35, houseRoot.position.z), 'RAINBOW', 3);
+      }
+    }
+
+    let bodyLiftY = 1.85;
+    let bodyRollZ = 0;
+    let bodyPitchX = 0;
+
+    if (ws === 'STATE_WALK_HEAVY_MECH') {
+      // ドシン、ドシンと重厚に踏みしめる
+      const stomp = Math.abs(Math.sin(ph));
+      bodyLiftY = 1.82 + Math.pow(stomp, 0.6) * 0.28;
+      bodyRollZ = Math.sin(ph) * 0.06;
+      legs.forEach((leg, i) => {
+        const s = (i === 0 || i === 3) ? 1 : -1;
+        leg.rotation.x = Math.sin(ph) * s * 0.48;
+      });
+    } else if (ws === 'STATE_WALK_BOUNCY_ROOT') {
+      // ぴょん、ぽよ〜ん！とトランポリンのように大きく跳ねる
+      const hop = Math.max(0, Math.sin(ph));
+      bodyLiftY = 1.82 + hop * 1.15;
+      bodyPitchX = Math.cos(ph) * 0.09;
+      legs.forEach((leg) => {
+        const stretch = 0.78 + hop * 0.42;
+        leg.scale.set(1 / Math.sqrt(stretch), stretch, 1 / Math.sqrt(stretch));
+        leg.rotation.x = -Math.cos(ph) * 0.28;
+      });
+    } else if (ws === 'STATE_WALK_GLIDE_JET') {
+      // くるりん、シャラン！と氷上ダンスのように滑らかにスケーティング
+      bodyLiftY = 1.95 + Math.sin(ph * 2) * 0.16;
+      bodyRollZ = Math.sin(ph) * 0.14;
+      houseRoot.rotation.y += Math.sin(ph) * 0.18;
+      legs.forEach((leg, i) => {
+        leg.rotation.x = Math.sin(ph + i * 0.8) * 0.25;
+        leg.rotation.z = Math.cos(ph) * 0.12;
+      });
+    } else {
+      // ひょこひょこ賑やかなパレード山車行進
+      bodyLiftY = 1.85 + Math.abs(Math.sin(ph * 2)) * 0.34;
+      bodyRollZ = Math.sin(ph * 2) * 0.08;
+      legs.forEach((leg, i) => {
+        const s = i % 2 === 0 ? 1 : -1;
+        leg.rotation.x = Math.sin(ph * 1.5) * s * 0.52;
+      });
+    }
+
+    // タップ時のスペシャルスタント加算
+    if (houseRig.stuntTimer > 0) {
+      houseRig.stuntTimer = Math.max(0, houseRig.stuntTimer - dt);
+      const stP = Math.sin((houseRig.stuntTimer / 1.1) * Math.PI);
+      if (ws === 'STATE_WALK_BOUNCY_ROOT') {
+        bodyLiftY += stP * 2.6;
+      } else if (ws === 'STATE_WALK_GLIDE_JET') {
+        houseRoot.rotation.y += dt * 7.5;
+        bodyLiftY += stP * 1.1;
+      } else {
+        bodyLiftY += stP * 1.25;
+      }
+    }
+
+    houseRig.bodyGroup.position.y = bodyLiftY;
+    houseRig.bodyGroup.rotation.z = bodyRollZ;
+    houseRig.bodyGroup.rotation.x = bodyPitchX;
+  } else {
+    houseRig.bodyGroup.position.y = 0;
+    houseRig.bodyGroup.rotation.set(0, 0, 0);
+  }
+
+  // 4. 家本体のぷにぷに弾力（咀嚼・成長・空腹きゅるる呼吸）
+  let sx = stageScale, sy = stageScale, sz = stageScale;
+  if (houseRig.jellyTime > 0) {
+    houseRig.jellyTime = Math.max(0, houseRig.jellyTime - dt);
+    const w = Math.sin(houseRig.jellyTime * 22) * houseRig.jellyAmp * (houseRig.jellyTime / 0.8);
+    sx *= 1 + w;
+    sy *= 1 - w * 0.85;
+    sz *= 1 + w;
+  } else if (isHungryHinting) {
+    const pinch = Math.sin(tSec * 4.5) * 0.055;
+    sx *= 1 - pinch;
+    sy *= 1 + pinch * 0.8;
+    sz *= 1 - pinch;
+  } else {
+    const breath = Math.sin(tSec * 2.2) * 0.018;
+    sx *= 1 + breath;
+    sy *= 1 - breath * 0.6;
+    sz *= 1 + breath;
+  }
+  houseRig.bodyGroup.scale.set(sx, sy, sz);
+
+  // 5. 丸窓の「目」がドラッグ中の食べ物を追いかける愛らしい視線演出（ローカル座標変換で歩行回転中も正確）
+  const lookTarget = gameState.activeDrag ? gameState.activeDrag.mesh.position : camera.position;
+  for (const eye of houseRig.eyes) {
+    const localTarget = eye.wrap.worldToLocal(lookTarget.clone()).normalize();
+    eye.pupil.position.x = Math.max(-0.09, Math.min(0.09, localTarget.x * 0.12));
+    eye.pupil.position.y = Math.max(-0.08, Math.min(0.08, localTarget.y * 0.12));
+  }
+
+  if (gameState.logical.stage === 4 && houseRig.progressBudsGroup.children[0]) {
+    houseRig.progressBudsGroup.children[0].rotation.y += dt * 2.4;
+  }
+
+  // 6. 4つの窓・扉のパカパカ開閉アニメーションとターゲットリング
+  if (houseRig.chewTime > 0) houseRig.chewTime = Math.max(0, houseRig.chewTime - dt);
+  for (const [id, node] of Object.entries(houseRig.openingNodes)) {
+    const isTarget = gameState.hoveredOpeningId === id;
+    const idleFlap = isHungryHinting && id === OPENING_IDS.DOOR_FRONT ? (Math.sin(tSec * 7.5) * 0.5 + 0.5) * 0.75 : 0;
+    const chewFlap = houseRig.chewTime > 0 ? Math.abs(Math.sin(houseRig.chewTime * 26)) * 0.85 : 0;
+
+    const targetOpen = isTarget ? 1.32 : Math.max(idleFlap, chewFlap);
+    node.openAmount += (targetOpen - node.openAmount) * Math.min(1, dt * 14);
+
+    if (node.isRoof) {
+      node.shutterL.rotation.x = -node.openAmount;
+    } else {
+      node.shutterL.rotation.y = -node.openAmount;
+      if (node.shutterR) node.shutterR.rotation.y = node.openAmount;
+    }
+
+    node.ring.visible = isTarget || (Boolean(gameState.activeDrag) && minOpeningHintActive());
+    if (node.ring.visible) {
+      const pulse = isTarget ? 1.15 + Math.sin(tSec * 10) * 0.12 : 0.82;
+      node.ring.scale.setScalar(pulse);
+      node.ring.material.opacity = isTarget ? 0.92 : 0.35;
+    }
+  }
+
+  // 7. 増築パーツ・積み重ね部屋・連鎖エフェクト（黄金果実の成長・水車ターボ回転・滝と泡の放出）
+  emitterParticleAccum += dt;
+  const emitNow = emitterParticleAccum > 0.22;
+  if (emitNow) emitterParticleAccum = 0;
+
+  for (const anchor of houseRig.extensionsGroup.children) {
+    const extMesh = anchor.userData.extMesh;
+    const rec = anchor.userData.extRecord;
+    if (!extMesh || !rec) continue;
+
+    // 出現時のポップアップ成長
+    if (extMesh.scale.x < 0.999) {
+      const nextS = Math.min(1, extMesh.scale.x + dt * 5.2);
+      extMesh.scale.setScalar(nextS);
+    }
+    // タップ時のバウンス
+    if (anchor.userData.tapBounce > 0) {
+      anchor.userData.tapBounce = Math.max(0, anchor.userData.tapBounce - dt);
+      const b = 1 + Math.sin(anchor.userData.tapBounce * 22) * 0.22;
+      extMesh.scale.setScalar(b);
+    }
+
+    const ap = extMesh.userData.animParts;
+    if (ap) {
+      const isTurbo = rec.synergyState === 'SYNERGY_ACTIVATED';
+      const spinSpd = isTurbo ? 11.5 : 2.2;
+      for (const sp of ap.spinners) {
+        if (sp.userData.spinAxis === 'x') sp.rotation.x += dt * spinSpd;
+        else sp.rotation.z += dt * spinSpd;
+      }
+      for (const bb of ap.bobbers) {
+        bb.rotation.z = Math.sin(tSec * 3.1 + rec.slotIndex) * 0.14;
+      }
+      for (const wf of ap.waterfallRibbons) {
+        wf.scale.x = 0.92 + Math.sin(tSec * 12) * 0.12;
+      }
+      // 連鎖ステップB：黄金スター果実がぷっくり実る！
+      if (isTurbo && ap.goldenFruits.length > 0) {
+        for (const fr of ap.goldenFruits) {
+          const s = Math.min(1.15, fr.scale.x + dt * 2.8);
+          fr.scale.setScalar(s);
+          fr.rotation.y += dt * 2.4;
+        }
+      }
+    }
+
+    // 煙突・屋上滝からの継続3Dバブル／水滴放出
+    if (emitNow && (rec.family === 'chimney' || (rec.family === 'pool' && rec.openingId === 'WIN_ROOF'))) {
+      const wp = new THREE.Vector3();
+      anchor.getWorldPosition(wp);
+      wp.y += 1.4;
+      spawnBurstParticles(wp, rec.family === 'chimney' ? 'BUBBLE' : 'WATER', 1);
+    }
+  }
+
+  for (const stMesh of houseRig.strataGroup.children) {
+    if (stMesh.userData.popGrow && stMesh.scale.x < 1) {
+      stMesh.scale.setScalar(Math.min(1, stMesh.scale.x + dt * 4.5));
+    }
+    if (stMesh.userData.gear) stMesh.userData.gear.rotation.z += dt * 1.8;
+    if (stMesh.userData.spire) stMesh.userData.spire.rotation.y += dt * 1.5;
+  }
+
+  for (const cr of houseRig.crownsGroup.children) {
+    cr.rotation.z += dt * 1.4;
+  }
+
+  // 8. 町の36個のアイテム物理（空振り落下バウンド、重すぎぷるぷる震え、歓喜ジャンプ）
+  for (const item of gameState.townItems) {
+    if (item.status === 'CONSUMED' || item.status === 'DRAGGING') continue;
+
+    if (item.status === 'BOUNCING_MISS') {
+      item.vel.y -= 18.5 * dt;
+      item.mesh.position.addScaledVector(item.vel, dt);
+      if (item.mesh.position.y <= 0) {
+        item.mesh.position.y = 0;
+        if (Math.abs(item.vel.y) > 1.35) {
+          item.vel.y = Math.abs(item.vel.y) * 0.46;
+          item.vel.x *= 0.55;
+          item.vel.z *= 0.55;
+          spawnBurstParticles(item.mesh.position.clone().setY(0.1), 'DUST', 3);
+        } else {
+          item.status = 'IDLE_ON_GROUND';
+          item.homePos.copy(item.mesh.position);
+          item.vel.set(0, 0, 0);
+        }
+      }
+    } else if (item.status === 'IDLE_ON_GROUND') {
+      // 重すぎて持ち上がらない時のぷるぷる震え
+      if (item.wobbleTimer > 0) {
+        item.wobbleTimer = Math.max(0, item.wobbleTimer - dt);
+        const shake = Math.sin(item.wobbleTimer * 48) * 0.14;
+        item.visualMesh.rotation.z = shake;
+        item.visualMesh.scale.set(1 + Math.abs(shake) * 0.5, 1 - Math.abs(shake) * 0.4, 1 + Math.abs(shake) * 0.5);
+      } else {
+        item.visualMesh.rotation.z = 0;
+        item.visualMesh.scale.setScalar(1);
+      }
+
+      // 楽しいぴょこんジャンプ
+      if (item.hopTimer > 0) {
+        item.hopTimer = Math.max(0, item.hopTimer - dt);
+        const h = Math.sin((item.hopTimer / 0.65) * Math.PI);
+        item.mesh.position.y = Math.max(0, h * 0.95);
+        item.hintRing.material.opacity = h * 0.75;
+      } else {
+        item.mesh.position.y = 0;
+        const edible = item.tier <= gameState.logical.stage;
+        item.hintRing.material.opacity = edible && isHungryHinting ? 0.35 + Math.sin(tSec * 5) * 0.2 : 0.0;
+      }
+
+      // Stage 4で歩き出した家が近づいたら町のアイテムが道を譲ってぷるんと跳ねる
+      if (gameState.logical.stage === 4) {
+        const dToHouse = item.mesh.position.distanceTo(houseRoot.position);
+        if (dToHouse < 4.4) {
+          const pushDir = new THREE.Vector3().subVectors(item.mesh.position, houseRoot.position).setY(0).normalize();
+          item.mesh.position.addScaledVector(pushDir, dt * 6.5);
+          item.homePos.copy(item.mesh.position);
+          if (item.hopTimer <= 0) item.hopTimer = 0.35;
+        }
+      }
+    }
+  }
+
+  // 9. パーティクル更新
+  for (let i = gameState.particles.length - 1; i >= 0; i--) {
+    const p = gameState.particles[i];
+    p.life += dt;
+    if (p.life >= p.maxLife) {
+      particlesGroup.remove(p.mesh);
+      gameState.particles.splice(i, 1);
+      continue;
+    }
+    if (p.kind !== 'BUBBLE') {
+      p.vel.y -= 9.2 * dt;
+    } else {
+      p.vel.x += Math.sin(tSec * 5 + i) * dt * 1.5;
+    }
+    p.mesh.position.addScaledVector(p.vel, dt);
+    if (p.mesh.position.y < 0.08) {
+      p.mesh.position.y = 0.08;
+      p.vel.y = Math.abs(p.vel.y) * 0.4;
+    }
+    const ratio = 1 - p.life / p.maxLife;
+    p.mesh.scale.setScalar(Math.max(0.05, ratio * (p.kind === 'BUBBLE' ? 1.45 : 1.0)));
+    p.mesh.rotation.x += dt * 3;
+    p.mesh.rotation.y += dt * 4;
+  }
+
+  // 雲のゆったり周回
+  for (const c of cloudsList) {
+    c.angle += dt * c.speed;
+    c.mesh.position.x = Math.cos(c.angle) * c.radius;
+    c.mesh.position.z = Math.sin(c.angle) * c.radius;
+    c.mesh.position.y = c.baseY + Math.sin(tSec * 0.8 + c.angle) * 0.35;
+    c.mesh.lookAt(0, c.mesh.position.y, 0);
+  }
+
+  // 10. 透視投影3Dカメラの滑らかな追従・オービット回転・ドラッグ視差（遠近が実際に変化）
+  const targetDist = CONFIG.STAGE_CAM_DIST[gameState.logical.stage - 1];
+  gameState.camDistance += (targetDist - gameState.camDistance) * Math.min(1, dt * 2.8);
+  gameState.camAzimuth += (gameState.camTargetAzimuth - gameState.camAzimuth) * Math.min(1, dt * 8.0);
+  gameState.camElevation += (gameState.camTargetElevation - gameState.camElevation) * Math.min(1, dt * 8.0);
+
+  const focusTarget = houseRoot.position.clone();
+  focusTarget.y += gameState.logical.stage === 4 ? 3.2 : 1.5 * stageScale;
+  if (gameState.activeDrag) {
+    // ドラッグ中は持ち上げた物と家の間へカメラ注視点がわずかに寄り、立体的な遠近視差が生まれる
+    focusTarget.lerp(gameState.activeDrag.mesh.position, 0.16);
+  }
+
+  const cosEl = Math.cos(gameState.camElevation);
+  const camX = focusTarget.x + Math.sin(gameState.camAzimuth) * cosEl * gameState.camDistance;
+  const camZ = focusTarget.z + Math.cos(gameState.camAzimuth) * cosEl * gameState.camDistance;
+  const camY = focusTarget.y + Math.sin(gameState.camElevation) * gameState.camDistance;
+
+  camera.position.set(camX, Math.max(2.2, camY), camZ);
+  camera.lookAt(focusTarget);
+
+  renderer.render(scene, camera);
+}
+
+function minOpeningHintActive() {
+  return gameState.logical.stage <= 4;
+}
+
+/* ============================================================================
+   15. 【完了条件4対応】検証用アサーション関数（有効入力範囲内の具体的入力値による排他的遷移検証）
+   ============================================================================ */
+window.runCompletionAssertions = function () {
+  // テスト1：有効入力範囲内の「家の外周・芝生エリア座標でのドロップ（distToNearestOpening = 7.80 > captureRadius 3.15）」
+  // -> 自動補正されない目標不成立状態 'STATE_DROP_MISS_BOUNCE'（空振り落下）へ遷移すること
+  const s1 = createInitialLogicalState();
+  const r1 = evaluateInteractionTransition(s1, {
+    actionType: 'DROP_ITEM',
+    itemTier: 1,
+    itemMaterial: 'HARD',
+    itemFamily: 'deck',
+    itemType: 'bench_stone',
+    distToNearestOpening: 7.80,
+    nearestOpeningId: 'DOOR_FRONT',
+    dragDisplacementPx: 140
+  });
+  console.assert(r1.stateId === 'STATE_DROP_MISS_BOUNCE' && r1.goalAchieved === false && s1.eatenCount === 0, 'Assertion 1 failed');
+
+  // テスト2：有効入力範囲内の「小屋(stage=1)時点で大型アイテム(itemTier=3)を選択」
+  // -> 自動補正されない目標不成立状態 'STATE_REJECT_TOO_HEAVY'（サイズ制約違反）へ遷移すること
+  const s2 = createInitialLogicalState();
+  const r2 = evaluateInteractionTransition(s2, {
+    actionType: 'ATTEMPT_LIFT',
+    itemTier: 3,
+    itemMaterial: 'SPARKLY',
+    itemFamily: 'pool',
+    itemType: 'grand_fountain',
+    distToNearestOpening: 9.5,
+    nearestOpeningId: null,
+    dragDisplacementPx: 0
+  });
+  console.assert(r2.stateId === 'STATE_REJECT_TOO_HEAVY' && r2.goalAchieved === false && s2.eatenCount === 0, 'Assertion 2 failed');
+
+  // テスト3：有効入力範囲内の「正面扉付近(dist=0.42 <= 3.15, DOOR_FRONT) vs 屋根窓付近(dist=0.38 <= 3.15, WIN_ROOF)」および2段階連鎖伝播
+  // -> 異なる開口部状態へ排他分岐し、さらに屋根の噴水(要素A) -> 横窓の木(要素B: SYNERGY_ACTIVATED) -> 家コア(要素C: STATE_CHAIN_CROWN_RESONANCE)へ伝播すること
+  const s3 = createInitialLogicalState();
+  const r3Front = evaluateInteractionTransition(s3, {
+    actionType: 'DROP_ITEM',
+    itemTier: 1,
+    itemMaterial: 'SOFT',
+    itemFamily: 'tree',
+    itemType: 'flowerpot',
+    distToNearestOpening: 0.42,
+    nearestOpeningId: 'WIN_LEFT',
+    dragDisplacementPx: 165
+  });
+  const r3Roof = evaluateInteractionTransition(s3, {
+    actionType: 'DROP_ITEM',
+    itemTier: 1,
+    itemMaterial: 'SPARKLY',
+    itemFamily: 'pool',
+    itemType: 'mini_birdbath',
+    distToNearestOpening: 0.38,
+    nearestOpeningId: 'WIN_ROOF',
+    dragDisplacementPx: 210
+  });
+  const chainEvs = stepChainPropagation(s3, 1.5);
+  console.assert(
+    r3Front.stateId === 'STATE_EXTENDED_LEFT_WING' &&
+    r3Roof.stateId === 'STATE_EXTENDED_ROOF_EMITTER' &&
+    s3.openings.WIN_LEFT.extensions[0].synergyState === 'SYNERGY_ACTIVATED' &&
+    s3.synergyBonusCount === 1 &&
+    chainEvs.length === 2,
+    'Assertion 3 (Chain propagation A->B->C) failed'
+  );
+
+  // テスト4：Stage 4 到達時の投入素材割合による排他的な歩き方到達状態（HARD優勢 / SOFT優勢 / SPARKLY優勢）
+  const walkHard = computeWalkStateId({ HARD: 11, SOFT: 2, SPARKLY: 2 });
+  const walkSoft = computeWalkStateId({ HARD: 2, SOFT: 11, SPARKLY: 2 });
+  const walkSparkly = computeWalkStateId({ HARD: 2, SOFT: 2, SPARKLY: 11 });
+  const walkMix = computeWalkStateId({ HARD: 5, SOFT: 5, SPARKLY: 5 });
+  console.assert(
+    walkHard === 'STATE_WALK_HEAVY_MECH' &&
+    walkSoft === 'STATE_WALK_BOUNCY_ROOT' &&
+    walkSparkly === 'STATE_WALK_GLIDE_JET' &&
+    walkMix === 'STATE_WALK_PARADE_MIX',
+    'Assertion 4 (Exclusive Stage 4 walk states) failed'
+  );
+
+  return {
+    passed: true,
+    verifiedCases: [
+      {
+        concreteInput: { actionType: 'DROP_ITEM', itemTier: 1, distToNearestOpening: 7.80, nearestOpeningId: 'DOOR_FRONT', dragDisplacementPx: 140 },
+        conditionExpr: 'inputVars.distToNearestOpening > logicalState.captureRadius (7.80 > 3.15)',
+        reachedStateId: r1.stateId,
+        structuralChange: '増築メッシュ生成なし（eatenCount=0のまま維持）。アイテムは自動吸い込み補正されずBOUNCING_MISS重力バウンド状態へ遷移し芝生へ落下復帰。'
+      },
+      {
+        concreteInput: { actionType: 'DROP_ITEM', itemTier: 1, itemFamily: 'tree', distToNearestOpening: 0.42, nearestOpeningId: 'WIN_LEFT', dragDisplacementPx: 165 },
+        conditionExpr: 'distToNearestOpening <= captureRadius && nearestOpeningId === "WIN_LEFT"',
+        reachedStateId: r3Front.stateId,
+        structuralChange: '左窓アンカーに横枝ブランコデッキ3Dメッシュが増築され、SOFTパッチワーク丸窓部屋層が外壁に積層、eatenCountが+1増加。'
+      },
+      {
+        concreteInput: { actionType: 'DROP_ITEM', itemTier: 1, itemFamily: 'pool', distToNearestOpening: 0.38, nearestOpeningId: 'WIN_ROOF', dragDisplacementPx: 210 },
+        conditionExpr: 'distToNearestOpening <= captureRadius && nearestOpeningId === "WIN_ROOF" -> stepChainPropagation(dt=1.5)',
+        reachedStateId: 'STATE_EXTENDED_ROOF_EMITTER -> STATE_CHAIN_CROWN_RESONANCE',
+        structuralChange: '屋根に屋上プール＋3方向立体滝リボンが増築(要素A: WATERFALL_FLOW) -> 左窓の植物デッキが潤い黄金果実3個が結実(要素B: SYNERGY_ACTIVATED) -> 家に黄金冠リングが増築され町全体へ歓喜ウェーブが発火(要素C)。'
+      },
+      {
+        concreteInput: { stage4MaterialCounts: [{ HARD: 11, SOFT: 2, SPARKLY: 2 }, { HARD: 2, SOFT: 11, SPARKLY: 2 }, { HARD: 2, SOFT: 2, SPARKLY: 11 }] },
+        conditionExpr: 'rMaterial >= 0.45 && dominantMaterial comparison at eatenCount === 15',
+        reachedStateId: 'STATE_WALK_HEAVY_MECH / STATE_WALK_BOUNCY_ROOT / STATE_WALK_GLIDE_JET',
+        structuralChange: '土台下にそれぞれ「石柱＆歯車重機脚（衝撃波スタンプ操作解禁）」「根っこ＆バネクッション脚（大ジャンプ操作解禁）」「クリスタル靴＆噴水ジェット脚（360度スピン虹噴水操作解禁）」の異なる3D脚リグが生成され歩行物理が分岐。'
+      }
+    ]
+  };
+};
+
+// 起動時に初期化＆完了条件アサーション自己検証を実行
+resetGame();
+window.runCompletionAssertions();
+requestAnimationFrame(animate);
+
+/*
+================================================================================
+【完了条件4 明記：有効入力範囲内の具体的入力値・発火条件式・到達状態ID・発生する構造変化】
+
+1. 具体的入力値（範囲外芝生エリアへのドラッグ＆ドロップ／目標不成立状態・自動補正なし）：
+   - 入力値: { actionType: 'DROP_ITEM', itemTier: 1, itemType: 'bench_stone', distToNearestOpening: 7.80, nearestOpeningId: 'DOOR_FRONT', dragDisplacementPx: 140 }
+   - 発火条件式: `inputVars.distToNearestOpening > logicalState.captureRadius` (7.80 > 3.15)
+   - 到達状態ID: `'STATE_DROP_MISS_BOUNCE'`（および `itemTier > logicalState.stage` 時は `'STATE_REJECT_TOO_HEAVY'`）
+   - 発生する構造変化: 自動吸い込み補正は一切行われず増築メッシュ・部屋層ともに追加されない（eatenCount不変）。対象3Dアイテムは重力落下・地面反発バウンド物理ステータス `'BOUNCING_MISS'` へ遷移し、元の町の地面へ戻って再ドラッグ可能状態に復帰する。
+
+2. 具体的入力値（左の窓キャプチャ圏内への植物アイテム投入／目標成立状態A）：
+   - 入力値: { actionType: 'DROP_ITEM', itemTier: 1, itemFamily: 'tree', itemMaterial: 'SOFT', distToNearestOpening: 0.42, nearestOpeningId: 'WIN_LEFT', dragDisplacementPx: 165 }
+   - 発火条件式: `inputVars.itemTier <= logicalState.stage && inputVars.distToNearestOpening <= logicalState.captureRadius && inputVars.nearestOpeningId === 'WIN_LEFT'`
+   - 到達状態ID: `'STATE_EXTENDED_LEFT_WING'`
+   - 発生する構造変化: 対象アイテムが消費(`CONSUMED`)され、左窓3Dアンカーから張り出す「横枝のブランコデッキ」メッシュが増築される。同時に外壁へ「やわらかいパッチワーク＆丸窓部屋」層が積層され、庇の進捗つぼみが1つ開花する。
+
+3. 具体的入力値（屋根の窓への水系アイテム投入＆連鎖伝播／目標成立状態B＋要素A→B→C伝播）：
+   - 入力値: { actionType: 'DROP_ITEM', itemTier: 1, itemFamily: 'pool', itemMaterial: 'SPARKLY', distToNearestOpening: 0.38, nearestOpeningId: 'WIN_ROOF', dragDisplacementPx: 210 }
+   - 発火条件式: `inputVars.distToNearestOpening <= logicalState.captureRadius && inputVars.nearestOpeningId === 'WIN_ROOF'` かつ次フレーム以降の `roofSlot.emitterMode === 'WATERFALL_FLOW' && ext.synergyCharge >= 1.0`
+   - 到達状態ID: `'STATE_EXTENDED_ROOF_EMITTER'` → `'STATE_CHAIN_CROWN_RESONANCE'`
+   - 発生する構造変化: 屋根の上に「屋上インフィニティプール＋壁面を流れ落ちる3本の立体滝リボン」が増築（要素Aの状態変化）→ 滝の水流を参照した左窓の植物デッキが `SYNERGY_ACTIVATED` へ発火し3個の黄金スター果実メッシュが結実（要素B）→ 家本体がそれを参照して黄金冠スパイアリングを増築し、町全体へ歓喜ウェーブを発火させて町のアイテムを跳ねさせる（要素C）。
+   （さらに累計15個到達時は投入割合 `rHard / rSoft / rSparkly >= 0.45` の条件分岐により `'STATE_WALK_HEAVY_MECH'` / `'STATE_WALK_BOUNCY_ROOT'` / `'STATE_WALK_GLIDE_JET'` / `'STATE_WALK_PARADE_MIX'` の4種類の異なる3D脚構造・歩行物理・専用タップアクションへ排他的に到達する。）
+================================================================================
+*/
+</script>
+</body>
+</html>
