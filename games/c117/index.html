@@ -1,0 +1,2479 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>🛁🫧🐤</title>
+<style>
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    touch-action: none;
+    background: radial-gradient(circle at 50% 20%, #f4fcff 0%, #cdeffd 55%, #9bdaf5 100%);
+  }
+  #canvas-container {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+  }
+
+  /* Non-verbal stage & depth progress bar (zero text, zero digits) */
+  #depth-gauge {
+    position: fixed;
+    left: 16px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 44px;
+    height: 270px;
+    border-radius: 24px;
+    background: rgba(255, 255, 255, 0.58);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    border: 2.5px solid rgba(255, 255, 255, 0.9);
+    box-shadow: 0 8px 24px rgba(18, 95, 138, 0.16);
+    pointer-events: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 0;
+    z-index: 10;
+  }
+  #gauge-track {
+    position: absolute;
+    top: 36px;
+    bottom: 36px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 8px;
+    border-radius: 6px;
+    background: linear-gradient(180deg,
+      #6fe3ff 0%,
+      #38bdf8 37%,
+      #fb923c 38%,
+      #f97316 81%,
+      #facc15 82%,
+      #eab308 100%
+    );
+    opacity: 0.55;
+  }
+  .stage-pip {
+    position: absolute;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #ffffff;
+    border: 3px solid #7dd3fc;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.12);
+    transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.2s, border-color 0.2s;
+  }
+  .stage-pip.s1 { top: 36px; border-color: #38bdf8; }
+  .stage-pip.s2 { top: 110px; border-color: #fb923c; }
+  .stage-pip.s3 { top: 196px; border-color: #eab308; }
+  .stage-pip.active.s1 { background: #38bdf8; transform: translate(-50%, -50%) scale(1.22); }
+  .stage-pip.active.s2 { background: #fb923c; transform: translate(-50%, -50%) scale(1.22); }
+  .stage-pip.active.s3 { background: #facc15; transform: translate(-50%, -50%) scale(1.26); }
+
+  #gauge-star {
+    position: absolute;
+    bottom: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 26px;
+    height: 26px;
+    transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1), filter 0.3s;
+  }
+  #gauge-star.lit {
+    transform: translateX(-50%) scale(1.32) rotate(12deg);
+    filter: drop-shadow(0 0 8px rgba(250, 204, 21, 0.95));
+  }
+
+  #gauge-basin-marker {
+    position: absolute;
+    left: 50%;
+    top: 36px;
+    transform: translate(-50%, -50%);
+    width: 30px;
+    height: 20px;
+    transition: opacity 0.2s;
+    filter: drop-shadow(0 3px 5px rgba(0, 60, 100, 0.28));
+  }
+
+  /* Sound toggle icon button (zero text) */
+  #sound-btn {
+    position: fixed;
+    top: 16px;
+    right: 16px;
+    width: 50px;
+    height: 50px;
+    border-radius: 50%;
+    border: 2.5px solid rgba(255, 255, 255, 0.92);
+    background: rgba(255, 255, 255, 0.68);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    box-shadow: 0 6px 18px rgba(15, 90, 130, 0.18);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    z-index: 20;
+    transition: transform 0.15s ease, background 0.2s ease;
+  }
+  #sound-btn:active {
+    transform: scale(0.9);
+  }
+  #sound-btn svg {
+    width: 26px;
+    height: 26px;
+    fill: none;
+    stroke: #0e7490;
+    stroke-width: 2.4;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  /* Non-verbal reload action button shown exclusively in Goal Pop-out states */
+  #reload-btn {
+    position: fixed;
+    right: 24px;
+    bottom: 24px;
+    width: 78px;
+    height: 78px;
+    border-radius: 50%;
+    border: 4px solid #ffffff;
+    background: linear-gradient(135deg, #34d399 0%, #10b981 100%);
+    box-shadow: 0 12px 28px rgba(16, 185, 129, 0.42), inset 0 3px 6px rgba(255,255,255,0.45);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    z-index: 25;
+    opacity: 0;
+    pointer-events: none;
+    transform: scale(0.4) rotate(-90deg);
+    transition: opacity 0.28s ease, transform 0.42s cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+  #reload-btn.visible {
+    opacity: 1;
+    pointer-events: auto;
+    transform: scale(1) rotate(0deg);
+    animation: pulseBounce 1.6s ease-in-out infinite;
+  }
+  #reload-btn:active {
+    transform: scale(0.88);
+  }
+  #reload-btn svg {
+    width: 40px;
+    height: 40px;
+    fill: none;
+    stroke: #ffffff;
+    stroke-width: 3.2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  @keyframes pulseBounce {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.09); }
+  }
+</style>
+</head>
+<body>
+  <div id="canvas-container"></div>
+
+  <!-- Non-verbal vertical depth & 4-stage visual gauge (no text or numbers) -->
+  <div id="depth-gauge">
+    <svg width="24" height="14" viewBox="0 0 24 14" style="position:absolute;top:12px;">
+      <path d="M2 8 Q6 3 10 8 T18 8 T22 8" fill="none" stroke="#0284c7" stroke-width="2.6" stroke-linecap="round"/>
+    </svg>
+    <div id="gauge-track"></div>
+    <div class="stage-pip s1 active" id="pip-s1"></div>
+    <div class="stage-pip s2" id="pip-s2"></div>
+    <div class="stage-pip s3" id="pip-s3"></div>
+    <svg id="gauge-star" viewBox="0 0 24 24">
+      <polygon points="12,2 15.1,8.3 22,9.3 17,14.1 18.2,21 12,17.7 5.8,21 7,14.1 2,9.3 8.9,8.3"
+               fill="#facc15" stroke="#ca8a04" stroke-width="1.6" stroke-linejoin="round"/>
+    </svg>
+    <svg id="gauge-basin-marker" viewBox="0 0 36 22">
+      <path d="M4 17 C5 7, 31 7, 32 17 Z" fill="#fb7185" stroke="#ffffff" stroke-width="2.2"/>
+      <rect x="2" y="15" width="32" height="4.5" rx="2.2" fill="#ffffff" stroke="#f43f5e" stroke-width="1.4"/>
+    </svg>
+  </div>
+
+  <!-- Non-verbal sound toggle icon -->
+  <button id="sound-btn" type="button">
+    <svg id="icon-sound-on" viewBox="0 0 24 24">
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="#bae6fd"/>
+      <path d="M15.5 8.5a5 5 0 0 1 0 7"/>
+      <path d="M19 5.5a9.5 9.5 0 0 1 0 13"/>
+    </svg>
+    <svg id="icon-sound-off" viewBox="0 0 24 24" style="display:none;">
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="#e2e8f0"/>
+      <line x1="22" y1="9" x2="16" y2="15"/>
+      <line x1="16" y1="9" x2="22" y2="15"/>
+    </svg>
+  </button>
+
+  <!-- Non-verbal next-play reload icon button -->
+  <button id="reload-btn" type="button">
+    <svg viewBox="0 0 24 24">
+      <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+      <polyline points="21 3 21 9 15 9"/>
+    </svg>
+  </button>
+
+<script type="module">
+/* ============================================================================
+ * 1. QUANTITY SPECIFICATION & CONSTANTS (物量指定・核の指示文の数値準拠)
+ * ============================================================================ */
+const QUANTITY_SPEC = Object.freeze({
+  PLAY_CYCLE_UNIT: 1,            // 1プレイ終了サイクル（核の指示文の数値「1」）
+  STAGE_COUNT: 4,                // 4段階進行（1:浅く沈む, 2:傾きと泡の流出, 3:底への到達, 4:飛び出し終了）
+  ACCUMULATION_TYPES: 2,         // 蓄積する要素2種類（1:水面の立体シャボン泡, 2:お風呂のおもちゃ3種）
+  INITIAL_TOY_POOL: 36,          // 水中・底に初期配置されるおもちゃ総数 36個
+  DUCK_COUNT: 14,                // ラバーダック 14個
+  BOAT_COUNT: 11,                // おもちゃの小舟 11個
+  BALL_COUNT: 11,                // ビーチボール 11個
+  MAX_SURFACE_TOYS: 72,          // 水面に永続蓄積するおもちゃ最大数 72個
+  MAX_SURFACE_FOAM: 180,         // 水面に永続蓄積する立体泡最大数 180個
+  BOTTOM_MEGA_TOY_BURST: 8,      // 第3段階（底到達）特大泡で一斉連鎖浮上するおもちゃ数 8個
+  BOTTOM_MEGA_SUB_BUBBLES: 24,   // 特大泡と同時に噴出する随伴バブル数 24個
+  BUBBLE_CAPTURE_RADIUS: 0.62,   // 上昇気泡がおもちゃを巻き込み連鎖浮上させる半径 (m)
+  BASIN_RADIUS: 1.05,            // 逆さ洗面器の半径 (m)
+  STAGE_1_MAX_DEPTH: 1.20,       // 第1段階（浅く沈む・空気圧縮）上限深度 (m)
+  STAGE_2_MAX_DEPTH: 2.60,       // 第2段階（傾きと泡の流出・浮力反発）上限深度 (m)
+  BOTTOM_DEPTH: 3.20,            // 第3段階（湯船の底到達）深度 (m)
+  TILT_LEAK_THRESHOLD: 0.18,     // 縁から泡が逃げ始める傾き角閾値 (rad)
+  CAPSIZE_TILT_RAD: 1.15         // 過傾斜により転覆破綻する限界角 (rad)
+});
+
+/* Exclusive Terminal / Resolution State IDs */
+const TERMINAL_STATES = Object.freeze({
+  NONE: null,
+  GOAL_BOTTOM_ERUPTION: 'STATE_GOAL_BOTTOM_ERUPTION', // 目標成立①：底到達・特大泡噴出＆水面大飛び出し
+  GOAL_MID_POPOUT: 'STATE_GOAL_MID_POPOUT',           // 目標成立②：泡逃がし完走・エア抜け水面飛び出し
+  FAIL_CAPSIZED_BLOWOUT: 'STATE_FAIL_CAPSIZED_BLOWOUT', // 目標不成立①：過傾斜による水中転覆破綻（自動補正なし）
+  FAIL_SHALLOW_WHIFF: 'STATE_FAIL_SHALLOW_WHIFF'      // 目標不成立②：押下不足による浅層空振りバウンス（自動補正なし）
+});
+
+/* ============================================================================
+ * 2. DETERMINISTIC INTERACTIVE SIMULATION CORE (状態遷移・2段階以上伝播エンジン)
+ *    Propagation Chain:
+ *    [Input (offsetX, offsetZ, dragRatio, isPressing)]
+ *       --> Element A (Basin: depth, tiltX/Z, airPressure, stage 1..4)
+ *       --> Element B (EscapingBubbles & MegaBubble: rim emission, buoyancy feedback)
+ *       --> Element C (SubmergedToys -> BubbleLifted -> SurfaceAccumulated & SurfaceFoam)
+ *       --> Exclusive Terminal State Transition (3+ distinct structural outcomes)
+ * ============================================================================ */
+class BasinSimulationCore {
+  constructor(spec = QUANTITY_SPEC) {
+    this.spec = spec;
+    this.accumulatedFoamCount = 0;
+    this.accumulatedToyCount = 0;
+    this.toys = [];
+    this._initToyEntities();
+    this.resetForNextPlay(true);
+  }
+
+  _initToyEntities() {
+    this.toys = [];
+    const types = [];
+    for (let i = 0; i < this.spec.DUCK_COUNT; i++) types.push('duck');
+    for (let i = 0; i < this.spec.BOAT_COUNT; i++) types.push('boat');
+    for (let i = 0; i < this.spec.BALL_COUNT; i++) types.push('ball');
+
+    for (let i = 0; i < types.length; i++) {
+      // Deterministic golden-angle distribution across underwater & bottom layers
+      const angle = i * 2.399963;
+      const r = 0.45 + ((i * 0.37) % 1.85);
+      const x = Math.max(-2.15, Math.min(2.15, Math.cos(angle) * r * 1.15));
+      const z = Math.max(-1.25, Math.min(1.25, Math.sin(angle) * r * 0.78));
+      const isBottomLayer = (i % 3 !== 0);
+      const y = isBottomLayer
+        ? -this.spec.BOTTOM_DEPTH + 0.16 + (i % 4) * 0.04
+        : -1.25 - ((i * 0.29) % 1.45);
+      this.toys.push({
+        id: i,
+        type: types[i],
+        state: 'SUBMERGED_IDLE', // 'SUBMERGED_IDLE' -> 'BUBBLE_LIFTED' -> 'SURFACE_ACCUMULATED'
+        x, y, z,
+        vx: 0, vy: 0, vz: 0,
+        rotY: (i * 1.7) % (Math.PI * 2),
+        bobPhase: i * 0.85,
+        jumpVelY: 0,
+        jumpOffsetY: 0
+      });
+    }
+  }
+
+  replenishSubmergedToysIfNeeded() {
+    const submergedCount = this.toys.filter(t => t.state === 'SUBMERGED_IDLE').length;
+    if (submergedCount < 12 && this.toys.length < this.spec.MAX_SURFACE_TOYS) {
+      const types = ['duck', 'boat', 'ball'];
+      const addCount = Math.min(12 - submergedCount, this.spec.MAX_SURFACE_TOYS - this.toys.length);
+      for (let k = 0; k < addCount; k++) {
+        const idx = this.toys.length;
+        const angle = idx * 2.399963;
+        const r = 0.4 + ((idx * 0.41) % 1.8);
+        this.toys.push({
+          id: idx,
+          type: types[idx % 3],
+          state: 'SUBMERGED_IDLE',
+          x: Math.max(-2.1, Math.min(2.1, Math.cos(angle) * r * 1.1)),
+          y: -this.spec.BOTTOM_DEPTH + 0.18 + (k % 3) * 0.25,
+          z: Math.max(-1.2, Math.min(1.2, Math.sin(angle) * r * 0.75)),
+          vx: 0, vy: 0, vz: 0,
+          rotY: idx * 1.3,
+          bobPhase: idx * 0.7,
+          jumpVelY: 0,
+          jumpOffsetY: 0
+        });
+      }
+    }
+  }
+
+  resetForNextPlay(isFirstBoot = false) {
+    if (!isFirstBoot) {
+      this.replenishSubmergedToysIfNeeded();
+    }
+    this.time = 0;
+    this.stage = 1; // 1..4
+    this.terminalState = TERMINAL_STATES.NONE;
+
+    // Element A: Basin physical & logical state
+    this.basin = {
+      x: 0,
+      z: 0,
+      depth: 0.0,
+      velDepth: 0.0,
+      tiltX: 0.0,
+      tiltZ: 0.0,
+      velTiltX: 0.0,
+      velTiltZ: 0.0,
+      tiltAngle: 0.0,
+      airVolume: 1.0,
+      airCompression: 1.0,
+      isInverted: true,        // true = upside-down trapping air; false = capsized upside-up
+      status: 'READY_SURFACE', // 'READY_SURFACE' | 'DIVING' | 'VICTORY_FLOATING' | 'POPOUT_FLOATING' | 'CAPSIZED_SUNKEN' | 'WHIFF_REBOUND'
+      jumpY: 0.0,
+      jumpVelY: 0.0,
+      flipAnimProgress: 0.0
+    };
+
+    this.pressStarted = false;
+    this.maxReachedDepth = 0.0;
+    this.leakAccumulator = 0.0;
+    this.megaBubbleSpawned = false;
+    this.playTriggeredToys = 0;
+    this.playSpawnedBubbles = 0;
+
+    // Element B: Active rising bubbles in water
+    this.activeBubbles = [];
+
+    // Structural UI & allowed next actions descriptor (changes exclusively per terminal state)
+    this.uiStructure = {
+      showHandDeepGuide: true,
+      showReloadButton: false,
+      showCapsizeFlipRing: false,
+      showVictoryCrown: false,
+      showWhiffRipple: false,
+      allowedActions: ['PRESS_AND_DRAG_DIVE']
+    };
+  }
+
+  /**
+   * Advances simulation by dt seconds using live input parameters.
+   * Returns a frame event batch for 3D visual / audio feedback.
+   */
+  step(dt, input) {
+    const events = {
+      spawnedBubbles: [],
+      megaEruption: false,
+      newlyLiftedToys: [],
+      newlySurfaceToys: [],
+      newlySurfaceFoam: [],
+      terminalEntered: null,
+      pressImpulse: false
+    };
+
+    this.time += dt;
+    const b = this.basin;
+
+    // Always update rising bubbles (Element B) -> Toy lifting & Surface accumulation (Element C)
+    this._propagateBubblesAndToys(dt, events);
+
+    // If already in a terminal state, run post-terminal physical settlement (no auto-correction of failures!)
+    if (this.terminalState !== TERMINAL_STATES.NONE) {
+      this._updatePostTerminalPhysics(dt);
+      return events;
+    }
+
+    const isPressing = Boolean(input && input.isPressing);
+    const offsetX = (input && Number.isFinite(input.offsetX)) ? Math.max(-1.25, Math.min(1.25, input.offsetX)) : 0;
+    const offsetZ = (input && Number.isFinite(input.offsetZ)) ? Math.max(-1.25, Math.min(1.25, input.offsetZ)) : 0;
+    const dragRatio = (input && Number.isFinite(input.dragRatio)) ? Math.max(0.0, Math.min(1.0, input.dragRatio)) : 0;
+
+    if (isPressing && !this.pressStarted) {
+      this.pressStarted = true;
+      b.status = 'DIVING';
+      // Guaranteed responsive initial sink ("押せば必ず少し沈む")
+      b.velDepth += 1.45;
+      this.uiStructure.showHandDeepGuide = false;
+      this.uiStructure.showWhiffRipple = false;
+      events.pressImpulse = true;
+    }
+
+    const radialOffset = Math.hypot(offsetX, offsetZ);
+    b.tiltAngle = Math.hypot(b.tiltX, b.tiltZ);
+
+    // --- STEP 1: Input -> Element A (Basin state transition) ---
+    if (isPressing) {
+      const pushForce = 3.55 + dragRatio * 5.95;
+      const isLeaking = (b.tiltAngle >= this.spec.TILT_LEAK_THRESHOLD) && (b.airVolume > 0.02);
+      const leakBuoyancySurge = isLeaking ? 1.32 : 1.0;
+      const buoyancy = b.airVolume * (2.05 + b.depth * 0.82) * leakBuoyancySurge;
+
+      const netForce = pushForce - buoyancy;
+      b.velDepth = (b.velDepth + netForce * dt) * Math.exp(-3.2 * dt);
+      b.depth += b.velDepth * dt;
+      if (b.depth < 0) {
+        b.depth = 0;
+        b.velDepth = 0;
+      }
+
+      // Gentle horizontal follow within bathtub bounds
+      const targetX = Math.max(-1.25, Math.min(1.25, b.x - offsetX * 0.22 * dt * 6.0));
+      b.x += (targetX - b.x) * Math.min(1, dt * 4.0);
+
+      // Rotational torque: pressing off-center tilts down that side; pressing the raised side restores level!
+      const pressTorqueZ = offsetX * (3.1 + dragRatio * 1.6);
+      const pressTorqueX = offsetZ * (3.1 + dragRatio * 1.6);
+
+      const stage2WobbleZ = (b.depth >= this.spec.STAGE_1_MAX_DEPTH)
+        ? Math.sin(this.time * 4.2) * 0.16
+        : 0.0;
+
+      const buoyancyInstabZ = Math.sin(b.tiltZ) * b.airVolume * (1.35 + b.depth * 0.65);
+      const buoyancyInstabX = Math.sin(b.tiltX) * b.airVolume * (1.35 + b.depth * 0.65);
+
+      const centerFactor = Math.max(0.0, 1.0 - radialOffset / 0.38);
+      const stabilizeZ = -b.tiltZ * (3.9 * centerFactor + 0.42);
+      const stabilizeX = -b.tiltX * (3.9 * centerFactor + 0.42);
+
+      b.velTiltZ = (b.velTiltZ + (pressTorqueZ + buoyancyInstabZ + stage2WobbleZ + stabilizeZ) * dt) * Math.exp(-3.4 * dt);
+      b.velTiltX = (b.velTiltX + (pressTorqueX + buoyancyInstabX + stabilizeX) * dt) * Math.exp(-3.4 * dt);
+      b.tiltZ += b.velTiltZ * dt;
+      b.tiltX += b.velTiltX * dt;
+    } else if (this.pressStarted) {
+      // Finger released: upward buoyant return
+      const upBuoyancy = (0.6 + b.airVolume * 4.8) * (1.0 + b.depth * 0.35);
+      b.velDepth = (b.velDepth - upBuoyancy * dt) * Math.exp(-2.2 * dt);
+      b.depth += b.velDepth * dt;
+      b.tiltZ *= Math.exp(-2.5 * dt);
+      b.tiltX *= Math.exp(-2.5 * dt);
+    }
+
+    if (b.depth > this.maxReachedDepth) {
+      this.maxReachedDepth = b.depth;
+    }
+
+    b.tiltAngle = Math.hypot(b.tiltX, b.tiltZ);
+    b.airCompression = 1.0 / (1.0 + Math.max(0, b.depth) * 0.32);
+
+    // Update progression stage (Stages 1..3 during dive, Stage 4 on climax/resolution)
+    if (b.depth < this.spec.STAGE_1_MAX_DEPTH) {
+      this.stage = 1;
+    } else if (b.depth < this.spec.STAGE_2_MAX_DEPTH) {
+      this.stage = 2;
+    } else {
+      this.stage = 3;
+    }
+
+    // --- STEP 2: Element A -> Element B (Air leak & bubble generation from raised rim) ---
+    if (b.depth > 0.15 && b.tiltAngle >= this.spec.TILT_LEAK_THRESHOLD && b.airVolume > 0.0) {
+      const leakRate = (b.tiltAngle - this.spec.TILT_LEAK_THRESHOLD) * (0.55 + b.depth * 0.16);
+      const lostAir = Math.min(b.airVolume, leakRate * dt);
+      b.airVolume = Math.max(0.0, b.airVolume - lostAir);
+      this.leakAccumulator += lostAir;
+
+      // Spawn discrete physical 3D bubble entities at the highest point of the tilted rim
+      const bubbleUnit = 0.032;
+      while (this.leakAccumulator >= bubbleUnit) {
+        this.leakAccumulator -= bubbleUnit;
+        const highDirX = -b.tiltZ / (b.tiltAngle || 1);
+        const highDirZ = -b.tiltX / (b.tiltAngle || 1);
+        const rimX = b.x + highDirX * this.spec.BASIN_RADIUS * 0.92;
+        const rimZ = b.z + highDirZ * this.spec.BASIN_RADIUS * 0.92;
+        const rimY = -b.depth + Math.sin(b.tiltAngle) * this.spec.BASIN_RADIUS * 0.45;
+        const radius = 0.09 + Math.min(0.14, (b.tiltAngle - this.spec.TILT_LEAK_THRESHOLD) * 0.16);
+
+        const bubble = {
+          x: rimX,
+          y: Math.min(-0.08, rimY),
+          z: rimZ,
+          vx: highDirX * 0.45,
+          vy: 1.55 + radius * 3.5,
+          vz: highDirZ * 0.45,
+          radius,
+          captureRadius: this.spec.BUBBLE_CAPTURE_RADIUS + radius,
+          isMega: false,
+          hasCapturedToy: false,
+          wobbleSeed: this.playSpawnedBubbles * 1.37
+        };
+        this.activeBubbles.push(bubble);
+        this.playSpawnedBubbles++;
+        events.spawnedBubbles.push(bubble);
+      }
+    }
+
+    // --- STEP 3: Exclusive Terminal State Evaluation (No convergence to single end state!) ---
+
+    // [Terminal Branch A - FAILURE / OVERLOAD] Over-tilt capsize blowout (no auto-correction!)
+    if (b.tiltAngle >= this.spec.CAPSIZE_TILT_RAD) {
+      this.stage = 4;
+      b.isInverted = false;
+      b.status = 'CAPSIZED_SUNKEN';
+      const spillAir = b.airVolume;
+      b.airVolume = 0.0;
+      if (spillAir > 0.04) {
+        // Sideways disorganized air dump (does not trigger bottom mega bonus)
+        for (let k = 0; k < 5; k++) {
+          const ang = k * 1.25;
+          const sb = {
+            x: b.x + Math.cos(ang) * 0.5,
+            y: -b.depth,
+            z: b.z + Math.sin(ang) * 0.5,
+            vx: Math.cos(ang) * 0.6,
+            vy: 1.8 + k * 0.15,
+            vz: Math.sin(ang) * 0.6,
+            radius: 0.14,
+            captureRadius: 0.35,
+            isMega: false,
+            hasCapturedToy: true, // Broken blowout bubbles lack steady lift stream
+            wobbleSeed: k
+          };
+          this.activeBubbles.push(sb);
+          events.spawnedBubbles.push(sb);
+        }
+      }
+      this.terminalState = TERMINAL_STATES.FAIL_CAPSIZED_BLOWOUT;
+      this.uiStructure = {
+        showHandDeepGuide: false,
+        showReloadButton: false,
+        showCapsizeFlipRing: true,
+        showVictoryCrown: false,
+        showWhiffRipple: false,
+        allowedActions: ['HORIZONTAL_SWIPE_FLIP']
+      };
+      events.terminalEntered = this.terminalState;
+      return events;
+    }
+
+    // [Terminal Branch B - PRIMARY GOAL] Reached bottom of bathtub with trapped air -> Mega bubble eruption!
+    if (b.depth >= this.spec.BOTTOM_DEPTH && b.tiltAngle < this.spec.CAPSIZE_TILT_RAD && b.airVolume >= 0.15) {
+      this.stage = 4;
+      b.depth = this.spec.BOTTOM_DEPTH;
+      b.airVolume = 0.0;
+      b.status = 'VICTORY_FLOATING';
+      b.jumpVelY = 6.8;
+      this.megaBubbleSpawned = true;
+      events.megaEruption = true;
+
+      // Spawn the giant Mega Bubble + 24 sub-bubbles
+      const mega = {
+        x: b.x,
+        y: -this.spec.BOTTOM_DEPTH + 0.35,
+        z: b.z,
+        vx: 0,
+        vy: 2.35,
+        vz: 0,
+        radius: 0.78,
+        captureRadius: 2.8,
+        isMega: true,
+        hasCapturedToy: false,
+        wobbleSeed: 0
+      };
+      this.activeBubbles.push(mega);
+      events.spawnedBubbles.push(mega);
+
+      for (let i = 0; i < this.spec.BOTTOM_MEGA_SUB_BUBBLES; i++) {
+        const ang = (i / this.spec.BOTTOM_MEGA_SUB_BUBBLES) * Math.PI * 2;
+        const dist = 0.3 + (i % 4) * 0.22;
+        const sub = {
+          x: b.x + Math.cos(ang) * dist,
+          y: -this.spec.BOTTOM_DEPTH + 0.2 + (i % 3) * 0.12,
+          z: b.z + Math.sin(ang) * dist,
+          vx: Math.cos(ang) * 0.55,
+          vy: 1.9 + (i % 5) * 0.22,
+          vz: Math.sin(ang) * 0.55,
+          radius: 0.11 + (i % 3) * 0.04,
+          captureRadius: 0.65,
+          isMega: false,
+          hasCapturedToy: false,
+          wobbleSeed: i * 0.9
+        };
+        this.activeBubbles.push(sub);
+        events.spawnedBubbles.push(sub);
+      }
+
+      // Immediately chain-lift BOTTOM_MEGA_TOY_BURST (8) submerged toys!
+      this._triggerBatchToys(this.spec.BOTTOM_MEGA_TOY_BURST, events);
+
+      this.terminalState = TERMINAL_STATES.GOAL_BOTTOM_ERUPTION;
+      this.uiStructure = {
+        showHandDeepGuide: false,
+        showReloadButton: true,
+        showCapsizeFlipRing: false,
+        showVictoryCrown: true,
+        showWhiffRipple: false,
+        allowedActions: ['TAP_FLOATING_TOYS', 'TAP_RELOAD_ICON']
+      };
+      events.terminalEntered = this.terminalState;
+      return events;
+    }
+
+    // [Terminal Branch C - SECONDARY GOAL] Air fully drained while balanced -> High-speed surface pop-out!
+    if ((b.depth >= 0.45 && b.airVolume <= 0.08 && b.tiltAngle < this.spec.CAPSIZE_TILT_RAD) ||
+        (b.depth >= this.spec.BOTTOM_DEPTH && b.airVolume < 0.15)) {
+      this.stage = 4;
+      b.depth = Math.min(b.depth, this.spec.BOTTOM_DEPTH);
+      b.airVolume = 0.0;
+      b.status = 'POPOUT_FLOATING';
+      b.jumpVelY = 5.6;
+
+      this.terminalState = TERMINAL_STATES.GOAL_MID_POPOUT;
+      this.uiStructure = {
+        showHandDeepGuide: false,
+        showReloadButton: true,
+        showCapsizeFlipRing: false,
+        showVictoryCrown: true,
+        showWhiffRipple: false,
+        allowedActions: ['TAP_FLOATING_TOYS', 'TAP_RELOAD_ICON']
+      };
+      events.terminalEntered = this.terminalState;
+      return events;
+    }
+
+    // [Terminal Branch D - FAILURE / WHIFF] Premature release / insufficient push returns to surface with air unspent
+    if (!isPressing && this.pressStarted && b.depth <= 0.04 && this.maxReachedDepth >= 0.08 && b.airVolume > 0.25) {
+      b.depth = 0.0;
+      b.velDepth = 0.0;
+      b.tiltX = 0.0;
+      b.tiltZ = 0.0;
+      b.status = 'WHIFF_REBOUND';
+      b.jumpVelY = 1.35; // Small hollow bounce on water surface
+
+      this.terminalState = TERMINAL_STATES.FAIL_SHALLOW_WHIFF;
+      this.uiStructure = {
+        showHandDeepGuide: true,
+        showReloadButton: false,
+        showCapsizeFlipRing: false,
+        showVictoryCrown: false,
+        showWhiffRipple: true,
+        allowedActions: ['DIRECT_LONG_PRESS_DIVE']
+      };
+      events.terminalEntered = this.terminalState;
+      return events;
+    }
+
+    return events;
+  }
+
+  _triggerBatchToys(count, events) {
+    let lifted = 0;
+    for (let i = 0; i < this.toys.length && lifted < count; i++) {
+      const toy = this.toys[i];
+      if (toy.state === 'SUBMERGED_IDLE') {
+        toy.state = 'BUBBLE_LIFTED';
+        toy.vy = 1.95 + (lifted % 4) * 0.25;
+        lifted++;
+        this.playTriggeredToys++;
+        events.newlyLiftedToys.push(toy);
+      }
+    }
+  }
+
+  /**
+   * Element B -> Element C state propagation:
+   * Rising bubbles lift nearby submerged toys; reaching y >= 0 converts both into persistent surface accumulation!
+   */
+  _propagateBubblesAndToys(dt, events) {
+    // Update rising bubbles
+    for (let i = this.activeBubbles.length - 1; i >= 0; i--) {
+      const bub = this.activeBubbles[i];
+      bub.y += bub.vy * dt;
+      bub.x += (bub.vx + Math.sin(this.time * 7.0 + bub.wobbleSeed) * 0.35) * dt;
+      bub.z += (bub.vz + Math.cos(this.time * 6.3 + bub.wobbleSeed) * 0.35) * dt;
+      bub.vx *= Math.exp(-2.0 * dt);
+      bub.vz *= Math.exp(-2.0 * dt);
+
+      // Check proximity to SUBMERGED_IDLE toys (Element B -> Element C trigger)
+      if (!bub.hasCapturedToy) {
+        for (let j = 0; j < this.toys.length; j++) {
+          const toy = this.toys[j];
+          if (toy.state !== 'SUBMERGED_IDLE') continue;
+          const dx = bub.x - toy.x;
+          const dz = bub.z - toy.z;
+          const dy = Math.abs(bub.y - toy.y);
+          if (dy < 0.72 && Math.hypot(dx, dz) <= bub.captureRadius) {
+            toy.state = 'BUBBLE_LIFTED';
+            toy.vy = 1.85;
+            this.playTriggeredToys++;
+            events.newlyLiftedToys.push(toy);
+            if (!bub.isMega) {
+              bub.hasCapturedToy = true;
+              break;
+            }
+          }
+        }
+      }
+
+      // Surface arrival -> Persistent Surface Foam accumulation!
+      if (bub.y >= -0.02) {
+        this.accumulatedFoamCount = Math.min(
+          this.spec.MAX_SURFACE_FOAM,
+          this.accumulatedFoamCount + (bub.isMega ? 10 : 1)
+        );
+        events.newlySurfaceFoam.push({
+          x: Math.max(-2.35, Math.min(2.35, bub.x)),
+          z: Math.max(-1.45, Math.min(1.45, bub.z)),
+          radius: bub.isMega ? 0.24 : bub.radius
+        });
+        this.activeBubbles.splice(i, 1);
+      }
+    }
+
+    // Update toys across states
+    const surfaceToys = [];
+    for (let i = 0; i < this.toys.length; i++) {
+      const toy = this.toys[i];
+      if (toy.state === 'SUBMERGED_IDLE') {
+        toy.rotY += dt * 0.35;
+      } else if (toy.state === 'BUBBLE_LIFTED') {
+        toy.vy = Math.min(3.1, toy.vy + 1.4 * dt);
+        toy.y += toy.vy * dt;
+        toy.rotY += dt * 3.8;
+        if (toy.y >= 0.0) {
+          toy.y = 0.0;
+          toy.vy = 0.0;
+          toy.state = 'SURFACE_ACCUMULATED';
+          toy.jumpVelY = 2.1; // Joyful pop on breaking water surface
+          // Push slightly outward from center so surface ring gathers nicely
+          const rad = Math.hypot(toy.x, toy.z);
+          if (rad < 0.75) {
+            const pushAng = (toy.id * 2.399) % (Math.PI * 2);
+            toy.vx = Math.cos(pushAng) * 1.4;
+            toy.vz = Math.sin(pushAng) * 1.1;
+          }
+          this.accumulatedToyCount++;
+          events.newlySurfaceToys.push(toy);
+        }
+      } else if (toy.state === 'SURFACE_ACCUMULATED') {
+        surfaceToys.push(toy);
+        // Hop physics when tapped or splashed
+        if (toy.jumpOffsetY > 0 || toy.jumpVelY !== 0) {
+          toy.jumpVelY -= 9.8 * dt;
+          toy.jumpOffsetY += toy.jumpVelY * dt;
+          if (toy.jumpOffsetY <= 0) {
+            toy.jumpOffsetY = 0;
+            toy.jumpVelY = 0;
+          }
+        }
+        toy.x += toy.vx * dt;
+        toy.z += toy.vz * dt;
+        toy.vx *= Math.exp(-2.6 * dt);
+        toy.vz *= Math.exp(-2.6 * dt);
+
+        // Keep within bathtub water bounds
+        if (toy.x < -2.35) { toy.x = -2.35; toy.vx = Math.abs(toy.vx) * 0.6; }
+        if (toy.x >  2.35) { toy.x =  2.35; toy.vx = -Math.abs(toy.vx) * 0.6; }
+        if (toy.z < -1.42) { toy.z = -1.42; toy.vz = Math.abs(toy.vz) * 0.6; }
+        if (toy.z >  1.42) { toy.z =  1.42; toy.vz = -Math.abs(toy.vz) * 0.6; }
+      }
+    }
+
+    // Mutual gentle collision among accumulated surface toys + basin clearance
+    const minDist = 0.42;
+    for (let i = 0; i < surfaceToys.length; i++) {
+      const a = surfaceToys[i];
+      // Clear around basin when basin is near surface
+      if (this.basin.depth < 0.65) {
+        const dxB = a.x - this.basin.x;
+        const dzB = a.z - this.basin.z;
+        const dB = Math.hypot(dxB, dzB);
+        const clearR = this.spec.BASIN_RADIUS + 0.30;
+        if (dB < clearR) {
+          const nx = dB > 0.001 ? dxB / dB : Math.cos(a.id);
+          const nz = dB > 0.001 ? dzB / dB : Math.sin(a.id);
+          const overlap = clearR - dB;
+          a.x += nx * overlap * 0.45;
+          a.z += nz * overlap * 0.45;
+          a.vx += nx * 0.8;
+          a.vz += nz * 0.8;
+        }
+      }
+      for (let j = i + 1; j < surfaceToys.length; j++) {
+        const c = surfaceToys[j];
+        const dx = c.x - a.x;
+        const dz = c.z - a.z;
+        const d = Math.hypot(dx, dz);
+        if (d < minDist && d > 0.0001) {
+          const overlap = (minDist - d) * 0.5;
+          const nx = dx / d;
+          const nz = dz / d;
+          a.x -= nx * overlap;
+          a.z -= nz * overlap;
+          c.x += nx * overlap;
+          c.z += nz * overlap;
+        }
+      }
+    }
+  }
+
+  _updatePostTerminalPhysics(dt) {
+    const b = this.basin;
+    if (this.terminalState === TERMINAL_STATES.GOAL_BOTTOM_ERUPTION ||
+        this.terminalState === TERMINAL_STATES.GOAL_MID_POPOUT) {
+      // Rapid rocket ascent through water, then comical airborne pop-out jump above surface!
+      if (b.depth > 0) {
+        b.depth = Math.max(0, b.depth - 9.5 * dt);
+        b.tiltX *= Math.exp(-6.0 * dt);
+        b.tiltZ *= Math.exp(-6.0 * dt);
+      } else {
+        b.jumpVelY -= 12.5 * dt;
+        b.jumpY += b.jumpVelY * dt;
+        if (b.jumpY <= 0) {
+          b.jumpY = 0;
+          if (Math.abs(b.jumpVelY) > 1.2) {
+            b.jumpVelY = -b.jumpVelY * 0.28;
+          } else {
+            b.jumpVelY = 0;
+          }
+        }
+        b.tiltZ = Math.sin(this.time * 4.5) * 0.06;
+      }
+    } else if (this.terminalState === TERMINAL_STATES.FAIL_CAPSIZED_BLOWOUT) {
+      // No auto-recovery! Basin remains upside-up (capsized) and sinks sluggishly to lower tub
+      const targetSinkDepth = 2.55;
+      b.depth += (targetSinkDepth - b.depth) * Math.min(1, dt * 2.2);
+      // Settle inverted = false (rotated PI radians upside-up)
+      const targetTilt = Math.PI;
+      const curSign = b.tiltZ >= 0 ? 1 : -1;
+      b.tiltZ += (curSign * targetTilt - b.tiltZ) * Math.min(1, dt * 4.5);
+      b.tiltX *= Math.exp(-3.0 * dt);
+    } else if (this.terminalState === TERMINAL_STATES.FAIL_SHALLOW_WHIFF) {
+      // Hollow surface rebound wobble while retaining trapped air; waits for direct deep press retry
+      if (b.jumpY > 0 || b.jumpVelY !== 0) {
+        b.jumpVelY -= 14.0 * dt;
+        b.jumpY += b.jumpVelY * dt;
+        if (b.jumpY <= 0) {
+          b.jumpY = 0;
+          b.jumpVelY = Math.abs(b.jumpVelY) > 0.6 ? -b.jumpVelY * 0.3 : 0;
+        }
+      }
+    }
+  }
+
+  /* Resume directly from FAIL_SHALLOW_WHIFF when user presses & drags down again */
+  resumeFromShallowWhiff() {
+    if (this.terminalState !== TERMINAL_STATES.FAIL_SHALLOW_WHIFF) return false;
+    this.terminalState = TERMINAL_STATES.NONE;
+    this.pressStarted = false;
+    this.maxReachedDepth = 0.0;
+    this.basin.depth = 0.0;
+    this.basin.velDepth = 0.0;
+    this.basin.jumpY = 0.0;
+    this.basin.jumpVelY = 0.0;
+    this.basin.airVolume = Math.max(0.92, this.basin.airVolume);
+    this.basin.status = 'READY_SURFACE';
+    this.uiStructure = {
+      showHandDeepGuide: false,
+      showReloadButton: false,
+      showCapsizeFlipRing: false,
+      showVictoryCrown: false,
+      showWhiffRipple: false,
+      allowedActions: ['PRESS_AND_DRAG_DIVE']
+    };
+    return true;
+  }
+
+  /* Recover from FAIL_CAPSIZED_BLOWOUT exclusively via horizontal flip swipe gesture */
+  flipRecoverFromCapsize(swipeDeltaX) {
+    if (this.terminalState !== TERMINAL_STATES.FAIL_CAPSIZED_BLOWOUT) return false;
+    if (!Number.isFinite(swipeDeltaX) || Math.abs(swipeDeltaX) < 42) return false;
+    this.resetForNextPlay(false);
+    return true;
+  }
+}
+
+/* ============================================================================
+ * 3. AUTOMATED VERIFICATION OF COMPLETION CONDITION 4 (3つの具体的入力値による検証)
+ * ============================================================================ */
+function verifyInteractiveCompletionConditions() {
+  const dt = 1 / 60;
+
+  function runScenario(inputParams) {
+    const sim = new BasinSimulationCore(QUANTITY_SPEC);
+    const steps = Math.ceil(5.0 / dt);
+    for (let s = 0; s < steps; s++) {
+      const t = s * dt;
+      const isPressing = t < inputParams.holdDurationSec;
+      sim.step(dt, {
+        isPressing,
+        offsetX: inputParams.offsetX,
+        offsetZ: inputParams.offsetZ,
+        dragRatio: inputParams.dragRatio
+      });
+      if (sim.terminalState !== TERMINAL_STATES.NONE) break;
+    }
+    return {
+      terminalState: sim.terminalState,
+      isInverted: sim.basin.isInverted,
+      airVolume: Number(sim.basin.airVolume.toFixed(3)),
+      maxDepth: Number(sim.maxReachedDepth.toFixed(3)),
+      megaBubbleSpawned: sim.megaBubbleSpawned,
+      triggeredToys: sim.playTriggeredToys,
+      allowedActions: [...sim.uiStructure.allowedActions],
+      uiStructure: { ...sim.uiStructure }
+    };
+  }
+
+  // Concrete Input 1: Shallow / minimal drag & early release -> STATE_FAIL_SHALLOW_WHIFF
+  const case1 = runScenario({ offsetX: 0.00, offsetZ: 0.00, dragRatio: 0.18, holdDurationSec: 0.35 });
+  // Concrete Input 2: Center balanced & full downward drag -> STATE_GOAL_BOTTOM_ERUPTION
+  const case2 = runScenario({ offsetX: 0.02, offsetZ: -0.01, dragRatio: 1.00, holdDurationSec: 3.50 });
+  // Concrete Input 3: Strong eccentric edge press -> STATE_FAIL_CAPSIZED_BLOWOUT
+  const case3 = runScenario({ offsetX: 0.92, offsetZ: 0.00, dragRatio: 0.75, holdDurationSec: 2.50 });
+
+  console.assert(
+    case1.terminalState === 'STATE_FAIL_SHALLOW_WHIFF' &&
+    case1.isInverted === true &&
+    case1.triggeredToys === 0 &&
+    case1.allowedActions.includes('DIRECT_LONG_PRESS_DIVE'),
+    'Verification Failed on Case 1', case1
+  );
+  console.assert(
+    case2.terminalState === 'STATE_GOAL_BOTTOM_ERUPTION' &&
+    case2.megaBubbleSpawned === true &&
+    case2.triggeredToys >= 8 &&
+    case2.allowedActions.includes('TAP_RELOAD_ICON'),
+    'Verification Failed on Case 2', case2
+  );
+  console.assert(
+    case3.terminalState === 'STATE_FAIL_CAPSIZED_BLOWOUT' &&
+    case3.isInverted === false &&
+    case3.megaBubbleSpawned === false &&
+    case3.allowedActions.includes('HORIZONTAL_SWIPE_FLIP'),
+    'Verification Failed on Case 3', case3
+  );
+
+  window.__VERIFICATION_REPORT__ = { case1, case2, case3 };
+  return window.__VERIFICATION_REPORT__;
+}
+
+verifyInteractiveCompletionConditions();
+
+/* ============================================================================
+ * 4. PROCEDURAL WEB AUDIO SYNTHESIZER (完全プロシージャル音響・外部ファイル不要)
+ * ============================================================================ */
+class BathSoundEngine {
+  constructor() {
+    this.ctx = null;
+    this.muted = false;
+  }
+
+  init() {
+    if (!this.ctx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) this.ctx = new AudioCtx();
+    }
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume();
+    }
+  }
+
+  toggleMute() {
+    this.muted = !this.muted;
+    return this.muted;
+  }
+
+  playPressSink() {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(190, now);
+    osc.frequency.exponentialRampToValueAtTime(105, now + 0.16);
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+    osc.connect(gain).connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.18);
+  }
+
+  playBubble(radius = 0.12) {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    const baseFreq = Math.max(240, Math.min(880, 680 - radius * 1400 + (Math.random() * 90)));
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(baseFreq * 0.72, now);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.65, now + 0.085);
+    gain.gain.setValueAtTime(0.11, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+    osc.connect(gain).connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.1);
+  }
+
+  playDuckSqueak(type = 'duck') {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    if (type === 'duck') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(760, now);
+      osc.frequency.exponentialRampToValueAtTime(1120, now + 0.06);
+      osc.frequency.exponentialRampToValueAtTime(840, now + 0.14);
+    } else {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(580, now);
+      osc.frequency.exponentialRampToValueAtTime(960, now + 0.11);
+    }
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    osc.connect(gain).connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.16);
+  }
+
+  playMegaEruption() {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    // Deep comical mega-bloop + sparkling arpeggio
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(95, now);
+    osc.frequency.exponentialRampToValueAtTime(340, now + 0.32);
+    gain.gain.setValueAtTime(0.32, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    osc.connect(gain).connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.4);
+
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((freq, idx) => {
+      const o = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      const t0 = now + 0.08 + idx * 0.065;
+      o.type = 'triangle';
+      o.frequency.setValueAtTime(freq, t0);
+      g.gain.setValueAtTime(0.13, t0);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.28);
+      o.connect(g).connect(this.ctx.destination);
+      o.start(t0);
+      o.stop(t0 + 0.3);
+    });
+  }
+
+  playPopoutJump() {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(240, now);
+    osc.frequency.exponentialRampToValueAtTime(920, now + 0.24);
+    gain.gain.setValueAtTime(0.2, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    osc.connect(gain).connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.28);
+  }
+
+  playCapsizeFail() {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const notes = [310, 235, 165];
+    notes.forEach((freq, idx) => {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      const t0 = now + idx * 0.13;
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, t0);
+      osc.frequency.linearRampToValueAtTime(freq * 0.86, t0 + 0.14);
+      gain.gain.setValueAtTime(0.09, t0);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.16);
+      osc.connect(gain).connect(this.ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.17);
+    });
+  }
+
+  playWhiffBounce() {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(280, now);
+    osc.frequency.exponentialRampToValueAtTime(430, now + 0.09);
+    osc.frequency.exponentialRampToValueAtTime(250, now + 0.22);
+    gain.gain.setValueAtTime(0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    osc.connect(gain).connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.25);
+  }
+
+  playFlipRecover() {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(300, now);
+    osc.frequency.exponentialRampToValueAtTime(660, now + 0.18);
+    gain.gain.setValueAtTime(0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    osc.connect(gain).connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.21);
+  }
+}
+
+/* ============================================================================
+ * 5. LOAD THREE.JS WITH CDN FALLBACK & BUILD REAL 3D PBR SCENE
+ * ============================================================================ */
+async function loadThreeModule() {
+  const urls = [
+    'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js',
+    'https://unpkg.com/three@0.160.0/build/three.module.js',
+    'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js'
+  ];
+  for (const url of urls) {
+    try {
+      return await import(url);
+    } catch (e) {
+      // Try next CDN
+    }
+  }
+  throw new Error('Three.js load failed');
+}
+
+(async function bootGame() {
+  const THREE = await loadThreeModule();
+  const container = document.getElementById('canvas-container');
+  const sound = new BathSoundEngine();
+  const sim = new BasinSimulationCore(QUANTITY_SPEC);
+
+  /* --- Renderer with ACES Filmic Tone Mapping & Soft Shadows --- */
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.12;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  container.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0xd7f3ff);
+  scene.fog = new THREE.FogExp2(0xc4ecfc, 0.032);
+
+  /* --- Perspective Camera (Dynamic 3D perspective - NEVER fixed!) --- */
+  const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.1, 80);
+  const camCurrentPos = new THREE.Vector3(0, 4.15, 6.05);
+  const camCurrentLook = new THREE.Vector3(0, -0.55, -0.15);
+  camera.position.copy(camCurrentPos);
+  camera.lookAt(camCurrentLook);
+
+  /* --- Procedural Bathroom IBL Environment Map for Authentic PBR --- */
+  function buildBathroomEnvironment() {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(0xdaf4ff);
+
+    const ceilingLight = new THREE.Mesh(
+      new THREE.PlaneGeometry(14, 14),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide })
+    );
+    ceilingLight.position.set(0, 7, 0);
+    ceilingLight.rotation.x = Math.PI / 2;
+    envScene.add(ceilingLight);
+
+    const warmWindow = new THREE.Mesh(
+      new THREE.PlaneGeometry(8, 6),
+      new THREE.MeshBasicMaterial({ color: 0xfff5d6, side: THREE.DoubleSide })
+    );
+    warmWindow.position.set(6, 3, 3);
+    warmWindow.rotation.y = -Math.PI / 2;
+    envScene.add(warmWindow);
+
+    const aquaFloor = new THREE.Mesh(
+      new THREE.PlaneGeometry(16, 16),
+      new THREE.MeshBasicMaterial({ color: 0x5fd4f4, side: THREE.DoubleSide })
+    );
+    aquaFloor.position.set(0, -5, 0);
+    aquaFloor.rotation.x = -Math.PI / 2;
+    envScene.add(aquaFloor);
+
+    const envTex = pmrem.fromScene(envScene, 0.04).texture;
+    pmrem.dispose();
+    return envTex;
+  }
+  scene.environment = buildBathroomEnvironment();
+
+  /* --- Lighting --- */
+  const hemiLight = new THREE.HemisphereLight(0xf2fbff, 0x7dd3fc, 0.95);
+  scene.add(hemiLight);
+
+  const dirLight = new THREE.DirectionalLight(0xfff9ed, 2.15);
+  dirLight.position.set(4.5, 8.5, 5.2);
+  dirLight.castShadow = true;
+  dirLight.shadow.mapSize.width = 2048;
+  dirLight.shadow.mapSize.height = 2048;
+  dirLight.shadow.camera.near = 1.0;
+  dirLight.shadow.camera.far = 22.0;
+  dirLight.shadow.camera.left = -5.5;
+  dirLight.shadow.camera.right = 5.5;
+  dirLight.shadow.camera.top = 5.5;
+  dirLight.shadow.camera.bottom = -5.5;
+  dirLight.shadow.bias = -0.0005;
+  scene.add(dirLight);
+
+  const underwaterGlow = new THREE.PointLight(0x4be3ff, 2.2, 10.0);
+  underwaterGlow.position.set(0, -1.5, 0.4);
+  scene.add(underwaterGlow);
+
+  /* --- Shared PBR Materials --- */
+  const mats = {
+    ceramicWhite: new THREE.MeshStandardMaterial({ color: 0xfafcff, roughness: 0.16, metalness: 0.04 }),
+    ceramicCream: new THREE.MeshStandardMaterial({ color: 0xf1f7fb, roughness: 0.22, metalness: 0.03 }),
+    tubFloor: new THREE.MeshStandardMaterial({ color: 0xb9ecfc, roughness: 0.2, metalness: 0.05 }),
+    stage1Tile: new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.18, metalness: 0.08 }),
+    stage2Tile: new THREE.MeshStandardMaterial({ color: 0xfb923c, roughness: 0.18, metalness: 0.08 }),
+    stage3Tile: new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.16, metalness: 0.22 }),
+    chrome: new THREE.MeshStandardMaterial({ color: 0xf4f8fb, roughness: 0.07, metalness: 0.96 }),
+    frontGlass: new THREE.MeshPhysicalMaterial({
+      color: 0xe6f9ff,
+      transparent: true,
+      opacity: 0.15,
+      roughness: 0.05,
+      metalness: 0.0,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      depthWrite: false
+    }),
+    basinShell: new THREE.MeshPhysicalMaterial({
+      color: 0xff6b8b,
+      transparent: true,
+      opacity: 0.62,
+      roughness: 0.11,
+      metalness: 0.03,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.06,
+      side: THREE.DoubleSide
+    }),
+    basinRim: new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.16,
+      metalness: 0.05
+    }),
+    airPocket: new THREE.MeshPhysicalMaterial({
+      color: 0xe8fbff,
+      emissive: 0x5ce1ff,
+      emissiveIntensity: 0.32,
+      transparent: true,
+      opacity: 0.78,
+      roughness: 0.08,
+      metalness: 0.02,
+      clearcoat: 1.0
+    }),
+    bubble: new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      emissive: 0x8be9ff,
+      emissiveIntensity: 0.22,
+      transparent: true,
+      opacity: 0.76,
+      roughness: 0.05,
+      metalness: 0.05,
+      clearcoat: 1.0
+    }),
+    foam: new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      emissive: 0xd8f6ff,
+      emissiveIntensity: 0.16,
+      roughness: 0.15,
+      metalness: 0.02,
+      clearcoat: 0.9
+    }),
+    duckYellow: new THREE.MeshPhysicalMaterial({ color: 0xffd426, roughness: 0.22, metalness: 0.02, clearcoat: 0.65 }),
+    duckBeak: new THREE.MeshStandardMaterial({ color: 0xff6d1f, roughness: 0.25 }),
+    eyeBlack: new THREE.MeshStandardMaterial({ color: 0x171717, roughness: 0.1 }),
+    pureWhite: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.2 }),
+    goldStar: new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xb45309, emissiveIntensity: 0.18, roughness: 0.18, metalness: 0.45 })
+  };
+
+  /* ==========================================================================
+   * 6. BUILD REAL 3D BATHTUB, FLOOR, 3-STAGE WALL RELIEFS & TARGET STAR
+   * ========================================================================== */
+  const worldGroup = new THREE.Group();
+  scene.add(worldGroup);
+
+  // Bathroom exterior checkered 3D floor (Ground mesh)
+  const bathroomFloorGroup = new THREE.Group();
+  const floorBase = new THREE.Mesh(new THREE.BoxGeometry(22, 0.3, 18), mats.ceramicCream);
+  floorBase.position.set(0, -3.72, 0);
+  floorBase.receiveShadow = true;
+  bathroomFloorGroup.add(floorBase);
+
+  const tileGeo = new THREE.BoxGeometry(1.12, 0.04, 1.12);
+  const mintTileMat = new THREE.MeshStandardMaterial({ color: 0xc9f2ec, roughness: 0.28 });
+  for (let gx = -6; gx <= 6; gx++) {
+    for (let gz = -5; gz <= 5; gz++) {
+      if ((gx + gz) % 2 === 0) {
+        const tMesh = new THREE.Mesh(tileGeo, mintTileMat);
+        tMesh.position.set(gx * 1.18, -3.56, gz * 1.18);
+        tMesh.receiveShadow = true;
+        bathroomFloorGroup.add(tMesh);
+      }
+    }
+  }
+  worldGroup.add(bathroomFloorGroup);
+
+  // Bathtub dimensions: inner X [-2.7, 2.7] (5.4m), Z [-1.8, 1.8] (3.6m), Y [-3.2, 0.35]
+  const tubGroup = new THREE.Group();
+  worldGroup.add(tubGroup);
+
+  // Bathtub bottom floor at y = -3.2
+  const tubBottom = new THREE.Mesh(new THREE.BoxGeometry(5.9, 0.32, 4.1), mats.tubFloor);
+  tubBottom.position.set(0, -3.36, 0);
+  tubBottom.receiveShadow = true;
+  tubGroup.add(tubBottom);
+
+  // Subtle 3D grid lines on tub floor for perspective depth cues
+  const floorStripGeoX = new THREE.BoxGeometry(5.36, 0.02, 0.04);
+  const floorStripGeoZ = new THREE.BoxGeometry(0.04, 0.02, 3.56);
+  const stripMat = new THREE.MeshStandardMaterial({ color: 0x8adcf7, roughness: 0.25 });
+  for (let iz = -2; iz <= 2; iz++) {
+    const s = new THREE.Mesh(floorStripGeoX, stripMat);
+    s.position.set(0, -3.20, iz * 0.72);
+    s.receiveShadow = true;
+    tubGroup.add(s);
+  }
+  for (let ix = -3; ix <= 3; ix++) {
+    const s = new THREE.Mesh(floorStripGeoZ, stripMat);
+    s.position.set(ix * 0.76, -3.20, 0);
+    s.receiveShadow = true;
+    tubGroup.add(s);
+  }
+
+  // Extruded 3D 5-pointed Gold Star Target Medallion on the bottom center (non-verbal goal visual!)
+  function createStarMesh(outerR, innerR, thickness, material) {
+    const shape = new THREE.Shape();
+    for (let i = 0; i < 10; i++) {
+      const r = (i % 2 === 0) ? outerR : innerR;
+      const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
+      const x = Math.cos(a) * r;
+      const y = Math.sin(a) * r;
+      if (i === 0) shape.moveTo(x, y);
+      else shape.lineTo(x, y);
+    }
+    shape.closePath();
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: thickness,
+      bevelEnabled: true,
+      bevelThickness: 0.02,
+      bevelSize: 0.02,
+      bevelSegments: 2
+    });
+    geo.center();
+    return new THREE.Mesh(geo, material);
+  }
+
+  const bottomTargetRing = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.12, 1.16, 0.04, 36),
+    new THREE.MeshStandardMaterial({ color: 0xfff3b0, roughness: 0.22 })
+  );
+  bottomTargetRing.position.set(0, -3.19, 0);
+  bottomTargetRing.receiveShadow = true;
+  tubGroup.add(bottomTargetRing);
+
+  const bottomStar = createStarMesh(0.72, 0.34, 0.06, mats.goldStar);
+  bottomStar.rotation.x = -Math.PI / 2;
+  bottomStar.position.set(0, -3.15, 0);
+  bottomStar.receiveShadow = true;
+  tubGroup.add(bottomStar);
+
+  // Back wall, Left wall, Right wall
+  const backWall = new THREE.Mesh(new THREE.BoxGeometry(5.9, 3.85, 0.28), mats.ceramicWhite);
+  backWall.position.set(0, -1.5, -1.94);
+  backWall.receiveShadow = true;
+  backWall.castShadow = true;
+  tubGroup.add(backWall);
+
+  const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.28, 3.85, 4.1), mats.ceramicWhite);
+  leftWall.position.set(-2.84, -1.5, 0);
+  leftWall.receiveShadow = true;
+  leftWall.castShadow = true;
+  tubGroup.add(leftWall);
+
+  const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.28, 3.85, 4.1), mats.ceramicWhite);
+  rightWall.position.set(2.84, -1.5, 0);
+  rightWall.receiveShadow = true;
+  rightWall.castShadow = true;
+  tubGroup.add(rightWall);
+
+  // Front transparent cross-section window + white ceramic top/side/bottom rim frames
+  const frontGlassMesh = new THREE.Mesh(new THREE.BoxGeometry(5.4, 3.45, 0.06), mats.frontGlass);
+  frontGlassMesh.position.set(0, -1.52, 1.83);
+  tubGroup.add(frontGlassMesh);
+
+  const frontBottomRim = new THREE.Mesh(new THREE.BoxGeometry(5.96, 0.34, 0.28), mats.ceramicWhite);
+  frontBottomRim.position.set(0, -3.36, 1.92);
+  tubGroup.add(frontBottomRim);
+
+  const topRimBack = new THREE.Mesh(new THREE.BoxGeometry(6.16, 0.18, 0.42), mats.ceramicWhite);
+  topRimBack.position.set(0, 0.38, -1.94);
+  topRimBack.castShadow = true;
+  topRimBack.receiveShadow = true;
+  tubGroup.add(topRimBack);
+
+  const topRimLeft = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.18, 4.28), mats.ceramicWhite);
+  topRimLeft.position.set(-2.87, 0.38, 0);
+  topRimLeft.castShadow = true;
+  tubGroup.add(topRimLeft);
+
+  const topRimRight = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.18, 4.28), mats.ceramicWhite);
+  topRimRight.position.set(2.87, 0.38, 0);
+  topRimRight.castShadow = true;
+  tubGroup.add(topRimRight);
+
+  // 3-Stage Non-verbal Color Relief Bands inside the tub walls
+  function addStageBand(yPos, mat) {
+    const backBand = new THREE.Mesh(new THREE.BoxGeometry(5.42, 0.11, 0.05), mat);
+    backBand.position.set(0, yPos, -1.78);
+    tubGroup.add(backBand);
+
+    const leftBand = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.11, 3.58), mat);
+    leftBand.position.set(-2.68, yPos, 0);
+    tubGroup.add(leftBand);
+
+    const rightBand = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.11, 3.58), mat);
+    rightBand.position.set(2.68, yPos, 0);
+    tubGroup.add(rightBand);
+  }
+  addStageBand(-0.60, mats.stage1Tile); // Stage 1 band
+  addStageBand(-1.90, mats.stage2Tile); // Stage 2 band
+  addStageBand(-2.95, mats.stage3Tile); // Stage 3 bottom approach band
+
+  // PBR Chrome Bathtub Faucet & Colorful Bath Bottles on Back Rim
+  const faucetGroup = new THREE.Group();
+  faucetGroup.position.set(0, 0.47, -1.92);
+  const spoutBase = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, 0.22, 20), mats.chrome);
+  faucetGroup.add(spoutBase);
+  const spoutNeck = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.065, 16, 24, Math.PI), mats.chrome);
+  spoutNeck.position.set(0, 0.12, 0.22);
+  spoutNeck.rotation.y = Math.PI / 2;
+  faucetGroup.add(spoutNeck);
+
+  const knobHot = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.14, 16), mats.chrome);
+  knobHot.position.set(-0.42, 0.05, 0);
+  const capHot = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.15, 12), new THREE.MeshStandardMaterial({ color: 0xf43f5e }));
+  capHot.position.copy(knobHot.position);
+  faucetGroup.add(knobHot, capHot);
+
+  const knobCold = knobHot.clone();
+  knobCold.position.set(0.42, 0.05, 0);
+  const capCold = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.15, 12), new THREE.MeshStandardMaterial({ color: 0x0ea5e9 }));
+  capCold.position.copy(knobCold.position);
+  faucetGroup.add(knobCold, capCold);
+  tubGroup.add(faucetGroup);
+
+  // Cute shampoo bottles on the corner rim
+  function createShampooBottle(colorHex, x, z, scale = 1) {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.13 * scale, 0.15 * scale, 0.46 * scale, 18),
+      new THREE.MeshPhysicalMaterial({ color: colorHex, roughness: 0.18, clearcoat: 0.8 })
+    );
+    body.position.y = 0.23 * scale;
+    body.castShadow = true;
+    const pump = new THREE.Mesh(new THREE.CylinderGeometry(0.04 * scale, 0.05 * scale, 0.14 * scale, 12), mats.pureWhite);
+    pump.position.y = 0.50 * scale;
+    const nozzle = new THREE.Mesh(new THREE.BoxGeometry(0.14 * scale, 0.035 * scale, 0.04 * scale), mats.pureWhite);
+    nozzle.position.set(0.05 * scale, 0.56 * scale, 0);
+    g.add(body, pump, nozzle);
+    g.position.set(x, 0.47, z);
+    return g;
+  }
+  tubGroup.add(createShampooBottle(0xa78bfa, -2.15, -1.92, 1.0));
+  tubGroup.add(createShampooBottle(0x34d399, -1.78, -1.94, 0.85));
+
+  /* ==========================================================================
+   * 7. DYNAMIC 3D WATER SURFACE & UNDERWATER VOLUME
+   * ========================================================================== */
+  const waterVolumeMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(5.38, 3.20, 3.58),
+    new THREE.MeshPhysicalMaterial({
+      color: 0x56d8f8,
+      transparent: true,
+      opacity: 0.18,
+      roughness: 0.1,
+      depthWrite: false
+    })
+  );
+  waterVolumeMesh.position.set(0, -1.60, 0);
+  worldGroup.add(waterVolumeMesh);
+
+  const waterGeo = new THREE.PlaneGeometry(5.38, 3.58, 44, 30);
+  waterGeo.rotateX(-Math.PI / 2);
+  const waterMat = new THREE.MeshPhysicalMaterial({
+    color: 0x67e8f9,
+    transparent: true,
+    opacity: 0.46,
+    roughness: 0.07,
+    metalness: 0.05,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  });
+  const waterSurfaceMesh = new THREE.Mesh(waterGeo, waterMat);
+  waterSurfaceMesh.position.y = 0.0;
+  worldGroup.add(waterSurfaceMesh);
+
+  // Dynamic 3D surface wave ripples list
+  const surfaceRipples = [];
+  function spawnWaterRipple(x, z, amp = 0.09, speed = 2.8) {
+    surfaceRipples.push({ x, z, age: 0, amp, speed });
+    if (surfaceRipples.length > 10) surfaceRipples.shift();
+  }
+
+  function updateWaterSurfaceVertices(time, dt) {
+    for (let i = surfaceRipples.length - 1; i >= 0; i--) {
+      surfaceRipples[i].age += dt;
+      if (surfaceRipples[i].age > 2.2) surfaceRipples.splice(i, 1);
+    }
+    const pos = waterGeo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i);
+      const vz = pos.getZ(i);
+      let h = Math.sin(vx * 1.9 + time * 2.3) * 0.018 + Math.cos(vz * 2.3 + time * 1.9) * 0.016;
+      for (let r = 0; r < surfaceRipples.length; r++) {
+        const rp = surfaceRipples[r];
+        const dist = Math.hypot(vx - rp.x, vz - rp.z);
+        const front = rp.age * rp.speed;
+        const diff = dist - front;
+        if (Math.abs(diff) < 0.55) {
+          const decay = Math.exp(-rp.age * 1.45);
+          h += Math.cos(diff * 5.6) * rp.amp * decay;
+        }
+      }
+      pos.setY(i, h);
+    }
+    pos.needsUpdate = true;
+    waterGeo.computeVertexNormals();
+  }
+
+  /* ==========================================================================
+   * 8. ELEMENT A: 3D INVERTED WASHBASIN & INTERNAL COMPRESSED AIR POCKET DOME
+   * ========================================================================== */
+  const basinGroup = new THREE.Group();
+  scene.add(basinGroup);
+
+  // LatheGeometry profile for upside-down washbasin (rim at y = -0.26, curved top dome at y = +0.28)
+  const R = QUANTITY_SPEC.BASIN_RADIUS;
+  const lathePoints = [
+    new THREE.Vector2(0.0, 0.28),
+    new THREE.Vector2(R * 0.58, 0.275),
+    new THREE.Vector2(R * 0.72, 0.24),
+    new THREE.Vector2(R * 0.88, 0.02),
+    new THREE.Vector2(R * 0.98, -0.22),
+    new THREE.Vector2(R * 1.03, -0.25),
+    new THREE.Vector2(R * 0.96, -0.26),
+    new THREE.Vector2(R * 0.83, -0.01),
+    new THREE.Vector2(R * 0.67, 0.21),
+    new THREE.Vector2(0.0, 0.23)
+  ];
+  const basinGeo = new THREE.LatheGeometry(lathePoints, 40);
+  const basinMesh = new THREE.Mesh(basinGeo, mats.basinShell);
+  basinMesh.castShadow = true;
+  basinMesh.receiveShadow = true;
+  basinGroup.add(basinMesh);
+
+  // Crisp white rim torus & top ring stripe so tilt orientation is unmistakably clear in 3D
+  const rimTorus = new THREE.Mesh(new THREE.TorusGeometry(R * 0.99, 0.048, 16, 44), mats.basinRim);
+  rimTorus.rotation.x = Math.PI / 2;
+  rimTorus.position.y = -0.245;
+  basinGroup.add(rimTorus);
+
+  const topStripeRing = new THREE.Mesh(new THREE.TorusGeometry(R * 0.62, 0.026, 12, 36), mats.basinRim);
+  topStripeRing.rotation.x = Math.PI / 2;
+  topStripeRing.position.y = 0.265;
+  basinGroup.add(topStripeRing);
+
+  // Internal Trapped Air Pocket 3D Mesh (visibly compresses under water pressure & shifts toward raised edge!)
+  const airPocketGeo = new THREE.SphereGeometry(R * 0.84, 28, 20, 0, Math.PI * 2, 0, Math.PI * 0.56);
+  const airPocketMesh = new THREE.Mesh(airPocketGeo, mats.airPocket);
+  airPocketMesh.position.y = -0.18;
+  basinGroup.add(airPocketMesh);
+
+  /* ==========================================================================
+   * 9. NON-VERBAL 3D GESTURE GUIDES & FEEDBACK MESHES (文字ゼロの3D操作ガイド)
+   * ========================================================================== */
+  // (A) 3D Stylized Pressing Hand + Double Downward Chevrons (Start & Shallow Whiff guide)
+  const handGuideGroup = new THREE.Group();
+  scene.add(handGuideGroup);
+
+  const handMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: 0x38bdf8,
+    emissiveIntensity: 0.22,
+    roughness: 0.2
+  });
+  const palmMesh = new THREE.Mesh(new THREE.SphereGeometry(0.22, 18, 16), handMat);
+  palmMesh.scale.set(1.0, 0.75, 0.78);
+  palmMesh.position.y = 0.52;
+  const fingerMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.28, 8, 14), handMat);
+  fingerMesh.position.y = 0.25;
+  handGuideGroup.add(palmMesh, fingerMesh);
+
+  const arrowConeMat = new THREE.MeshStandardMaterial({
+    color: 0x0ea5e9,
+    emissive: 0x38bdf8,
+    emissiveIntensity: 0.4,
+    roughness: 0.2
+  });
+  const downCone1 = new THREE.Mesh(new THREE.ConeGeometry(0.19, 0.24, 18), arrowConeMat);
+  downCone1.rotation.x = Math.PI;
+  downCone1.position.y = -0.05;
+  const downCone2 = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.20, 18), arrowConeMat);
+  downCone2.rotation.x = Math.PI;
+  downCone2.position.y = -0.32;
+  handGuideGroup.add(downCone1, downCone2);
+
+  // (B) Raised-Edge Balance Hint Marker (Shows which raised rim side to press down!)
+  const tiltHintMarker = new THREE.Group();
+  const tiltConeMat = new THREE.MeshStandardMaterial({
+    color: 0xf97316,
+    emissive: 0xfb923c,
+    emissiveIntensity: 0.45,
+    roughness: 0.2
+  });
+  const tiltCone = new THREE.Mesh(new THREE.ConeGeometry(0.20, 0.30, 18), tiltConeMat);
+  tiltCone.rotation.x = Math.PI;
+  const tiltRing = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.035, 12, 24), tiltConeMat);
+  tiltRing.rotation.x = Math.PI / 2;
+  tiltRing.position.y = -0.16;
+  tiltHintMarker.add(tiltCone, tiltRing);
+  tiltHintMarker.visible = false;
+  scene.add(tiltHintMarker);
+
+  // (C) Capsized Horizontal Flip Recovery 3D Ring (Shown exclusively in STATE_FAIL_CAPSIZED_BLOWOUT)
+  const capsizeFlipGroup = new THREE.Group();
+  const redFlipMat = new THREE.MeshStandardMaterial({
+    color: 0xef4444,
+    emissive: 0xf87171,
+    emissiveIntensity: 0.48,
+    roughness: 0.2
+  });
+  const flipArc1 = new THREE.Mesh(new THREE.TorusGeometry(1.25, 0.055, 12, 36, Math.PI * 0.72), redFlipMat);
+  flipArc1.rotation.x = Math.PI / 2;
+  const flipHead1 = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.28, 14), redFlipMat);
+  flipHead1.position.set(Math.cos(Math.PI * 0.72) * 1.25, 0, Math.sin(Math.PI * 0.72) * 1.25);
+  flipHead1.rotation.x = Math.PI / 2;
+  flipHead1.rotation.z = -Math.PI * 0.22;
+
+  const flipArc2 = flipArc1.clone();
+  flipArc2.rotation.z = Math.PI;
+  const flipHead2 = flipHead1.clone();
+  flipHead2.position.set(-flipHead1.position.x, 0, -flipHead1.position.z);
+  flipHead2.rotation.z = Math.PI - Math.PI * 0.22;
+
+  const swipeHandOrb = new THREE.Mesh(new THREE.SphereGeometry(0.17, 16, 14), handMat);
+  swipeHandOrb.position.set(0, 0.45, 0);
+
+  capsizeFlipGroup.add(flipArc1, flipHead1, flipArc2, flipHead2, swipeHandOrb);
+  capsizeFlipGroup.visible = false;
+  scene.add(capsizeFlipGroup);
+
+  // (D) Whiff Surface Double Ring (Shown in STATE_FAIL_SHALLOW_WHIFF)
+  const whiffRingMesh = new THREE.Mesh(
+    new THREE.TorusGeometry(1.32, 0.035, 10, 40),
+    new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.0 })
+  );
+  whiffRingMesh.rotation.x = Math.PI / 2;
+  whiffRingMesh.position.y = 0.03;
+  scene.add(whiffRingMesh);
+
+  // (E) Victory Splash Crown & Gold Confetti Stars (Shown in GOAL states)
+  const splashCrownGroup = new THREE.Group();
+  const crownDropMat = new THREE.MeshPhysicalMaterial({
+    color: 0xe0f9ff,
+    transparent: true,
+    opacity: 0.85,
+    roughness: 0.08,
+    clearcoat: 1.0
+  });
+  const crownDrops = [];
+  for (let i = 0; i < 16; i++) {
+    const drop = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 10), crownDropMat);
+    splashCrownGroup.add(drop);
+    crownDrops.push({ mesh: drop, angle: (i / 16) * Math.PI * 2 });
+  }
+  splashCrownGroup.visible = false;
+  scene.add(splashCrownGroup);
+
+  const starParticles = [];
+  const smallStarGeo = createStarMesh(0.14, 0.065, 0.03, mats.goldStar).geometry;
+  for (let i = 0; i < 22; i++) {
+    const sm = new THREE.Mesh(smallStarGeo, mats.goldStar);
+    sm.visible = false;
+    scene.add(sm);
+    starParticles.push({ mesh: sm, vx: 0, vy: 0, vz: 0, life: 0 });
+  }
+
+  function triggerVictorySplashAndStars(cx, cz, isMegaGoal) {
+    splashCrownGroup.userData.age = 0;
+    splashCrownGroup.userData.active = true;
+    splashCrownGroup.position.set(cx, 0.05, cz);
+    splashCrownGroup.visible = true;
+
+    const starCount = isMegaGoal ? 22 : 10;
+    for (let i = 0; i < starParticles.length; i++) {
+      const sp = starParticles[i];
+      if (i < starCount) {
+        const ang = (i / starCount) * Math.PI * 2;
+        const spd = 1.4 + (i % 4) * 0.55;
+        sp.mesh.position.set(cx, 0.35, cz);
+        sp.vx = Math.cos(ang) * spd;
+        sp.vz = Math.sin(ang) * spd;
+        sp.vy = 3.2 + (i % 3) * 1.1;
+        sp.life = 1.6;
+        sp.mesh.visible = true;
+      } else {
+        sp.life = 0;
+        sp.mesh.visible = false;
+      }
+    }
+
+    // Make accumulated surface toys cheer-hop from the pop-out shockwave!
+    for (const toy of sim.toys) {
+      if (toy.state === 'SURFACE_ACCUMULATED') {
+        toy.jumpVelY = isMegaGoal ? (2.6 + (toy.id % 4) * 0.5) : 1.7;
+      }
+    }
+  }
+
+  /* ==========================================================================
+   * 10. ELEMENT B & C: 3D BUBBLES, PERSISTENT SURFACE FOAM & 3 BATH TOY TYPES
+   * ========================================================================== */
+  // Active underwater rising bubble mesh pool
+  const bubbleGeo = new THREE.SphereGeometry(1, 18, 14);
+  const activeBubbleMeshes = [];
+  function syncActiveBubbles(time) {
+    while (activeBubbleMeshes.length < sim.activeBubbles.length) {
+      const m = new THREE.Mesh(bubbleGeo, mats.bubble);
+      scene.add(m);
+      activeBubbleMeshes.push(m);
+    }
+    for (let i = 0; i < activeBubbleMeshes.length; i++) {
+      const m = activeBubbleMeshes[i];
+      if (i < sim.activeBubbles.length) {
+        const b = sim.activeBubbles[i];
+        m.visible = true;
+        m.position.set(b.x, b.y, b.z);
+        const squash = 1.0 + Math.sin(time * 14 + b.wobbleSeed) * 0.14;
+        m.scale.set(b.radius * squash, b.radius / squash, b.radius * squash);
+      } else {
+        m.visible = false;
+      }
+    }
+  }
+
+  // Persistent Surface Foam Clusters (Accumulation Type 1: up to 180 persistent 3D bubbles!)
+  const surfaceFoamEntities = [];
+  const foamGroup = new THREE.Group();
+  scene.add(foamGroup);
+
+  function addPersistentSurfaceFoam(x, z, baseRadius) {
+    // Push gently toward edges or vacant water spots if near center
+    let fx = x;
+    let fz = z;
+    if (Math.hypot(fx, fz) < 0.75) {
+      const a = Math.random() * Math.PI * 2;
+      fx += Math.cos(a) * 0.65;
+      fz += Math.sin(a) * 0.55;
+    }
+    fx = Math.max(-2.45, Math.min(2.45, fx));
+    fz = Math.max(-1.52, Math.min(1.52, fz));
+
+    if (surfaceFoamEntities.length < QUANTITY_SPEC.MAX_SURFACE_FOAM) {
+      const r = Math.max(0.065, Math.min(0.19, baseRadius * (0.75 + Math.random() * 0.45)));
+      const mesh = new THREE.Mesh(bubbleGeo, mats.foam);
+      mesh.scale.set(r * 1.15, r * 0.72, r * 1.15);
+      mesh.position.set(fx, 0.02, fz);
+      foamGroup.add(mesh);
+      surfaceFoamEntities.push({
+        mesh,
+        x: fx,
+        z: fz,
+        vx: (Math.random() - 0.5) * 0.3,
+        vz: (Math.random() - 0.5) * 0.3,
+        r,
+        seed: surfaceFoamEntities.length * 0.73
+      });
+    } else {
+      // Merge into an existing foam bubble so visual richness keeps growing smoothly
+      const idx = Math.floor(Math.random() * surfaceFoamEntities.length);
+      const target = surfaceFoamEntities[idx];
+      target.r = Math.min(0.24, target.r + 0.012);
+      target.mesh.scale.set(target.r * 1.15, target.r * 0.72, target.r * 1.15);
+    }
+  }
+
+  function updateSurfaceFoam(time, dt) {
+    for (let i = 0; i < surfaceFoamEntities.length; i++) {
+      const f = surfaceFoamEntities[i];
+      // Drift gently around the basin when basin is near the surface
+      if (sim.basin.depth < 0.7) {
+        const dx = f.x - sim.basin.x;
+        const dz = f.z - sim.basin.z;
+        const d = Math.hypot(dx, dz);
+        const clearR = QUANTITY_SPEC.BASIN_RADIUS + 0.18;
+        if (d < clearR && d > 0.001) {
+          f.vx += (dx / d) * 1.5 * dt;
+          f.vz += (dz / d) * 1.5 * dt;
+        }
+      }
+      f.x = Math.max(-2.48, Math.min(2.48, f.x + f.vx * dt));
+      f.z = Math.max(-1.55, Math.min(1.55, f.z + f.vz * dt));
+      f.vx *= Math.exp(-2.2 * dt);
+      f.vz *= Math.exp(-2.2 * dt);
+      const waveY = Math.sin(f.x * 1.9 + time * 2.3) * 0.018 + Math.cos(f.z * 2.3 + time * 1.9) * 0.016;
+      f.mesh.position.set(f.x, waveY + f.r * 0.25, f.z);
+    }
+  }
+
+  // 3D Bath Toy Builders (Accumulation Type 2: Rubber Ducks, Toy Boats, Beach Balls)
+  function createRubberDuckMesh() {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.17, 18, 14), mats.duckYellow);
+    body.scale.set(1.18, 0.88, 0.92);
+    body.position.y = 0.08;
+    body.castShadow = true;
+
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.14, 12), mats.duckYellow);
+    tail.position.set(-0.18, 0.14, 0);
+    tail.rotation.z = Math.PI * 0.32;
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.115, 16, 14), mats.duckYellow);
+    head.position.set(0.12, 0.23, 0);
+    head.castShadow = true;
+
+    const beak = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 10), mats.duckBeak);
+    beak.scale.set(1.35, 0.55, 0.95);
+    beak.position.set(0.23, 0.21, 0);
+
+    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.02, 10, 8), mats.eyeBlack);
+    eyeL.position.set(0.19, 0.26, 0.075);
+    const eyeR = eyeL.clone();
+    eyeR.position.z = -0.075;
+
+    const wingL = new THREE.Mesh(new THREE.SphereGeometry(0.08, 12, 10), mats.duckYellow);
+    wingL.scale.set(1.2, 0.65, 0.28);
+    wingL.position.set(-0.01, 0.10, 0.15);
+    const wingR = wingL.clone();
+    wingR.position.z = -0.15;
+
+    g.add(body, tail, head, beak, eyeL, eyeR, wingL, wingR);
+    return g;
+  }
+
+  const boatHullPalette = [0xef4444, 0x0ea5e9, 0x10b981];
+  function createToyBoatMesh(seedIdx) {
+    const g = new THREE.Group();
+    const hullMat = new THREE.MeshPhysicalMaterial({
+      color: boatHullPalette[seedIdx % boatHullPalette.length],
+      roughness: 0.2,
+      clearcoat: 0.7
+    });
+    const hull = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.13, 0.13, 18), hullMat);
+    hull.scale.set(1.35, 1.0, 0.78);
+    hull.position.y = 0.06;
+    hull.castShadow = true;
+
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.11, 0.15), mats.pureWhite);
+    cabin.position.set(-0.02, 0.16, 0);
+    cabin.castShadow = true;
+
+    const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.042, 0.11, 12), mats.duckYellow);
+    stack.position.set(0.02, 0.25, 0);
+
+    g.add(hull, cabin, stack);
+    return g;
+  }
+
+  // Vertex-colored 6-panel 3D Beach Ball geometry
+  const beachBallGeo = (() => {
+    const geo = new THREE.SphereGeometry(0.175, 24, 18);
+    const pos = geo.attributes.position;
+    const colors = new Float32Array(pos.count * 3);
+    const panelColors = [
+      new THREE.Color(0xef4444),
+      new THREE.Color(0xffffff),
+      new THREE.Color(0x3b82f6),
+      new THREE.Color(0xffffff),
+      new THREE.Color(0xfacc15),
+      new THREE.Color(0xffffff)
+    ];
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      let ang = Math.atan2(z, x);
+      if (ang < 0) ang += Math.PI * 2;
+      const sector = Math.min(5, Math.floor((ang / (Math.PI * 2)) * 6));
+      const c = panelColors[sector];
+      colors[i * 3] = c.r;
+      colors[i * 3 + 1] = c.g;
+      colors[i * 3 + 2] = c.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    return geo;
+  })();
+  const beachBallMat = new THREE.MeshPhysicalMaterial({
+    vertexColors: true,
+    roughness: 0.16,
+    clearcoat: 0.85
+  });
+
+  function createBeachBallMesh() {
+    const g = new THREE.Group();
+    const ball = new THREE.Mesh(beachBallGeo, beachBallMat);
+    ball.position.y = 0.10;
+    ball.castShadow = true;
+    g.add(ball);
+    return g;
+  }
+
+  const toyMeshMap = new Map();
+  function ensureToyMeshes() {
+    for (const toy of sim.toys) {
+      if (!toyMeshMap.has(toy.id)) {
+        let mesh;
+        if (toy.type === 'duck') mesh = createRubberDuckMesh();
+        else if (toy.type === 'boat') mesh = createToyBoatMesh(toy.id);
+        else mesh = createBeachBallMesh();
+        mesh.userData.toyId = toy.id;
+        scene.add(mesh);
+        toyMeshMap.set(toy.id, mesh);
+      }
+    }
+  }
+  ensureToyMeshes();
+
+  function syncToyMeshes(time) {
+    ensureToyMeshes();
+    for (const toy of sim.toys) {
+      const mesh = toyMeshMap.get(toy.id);
+      if (!mesh) continue;
+      if (toy.state === 'SUBMERGED_IDLE') {
+        const bob = Math.sin(time * 2.1 + toy.bobPhase) * 0.04;
+        mesh.position.set(toy.x, toy.y + bob, toy.z);
+        mesh.rotation.set(
+          Math.sin(time * 1.4 + toy.bobPhase) * 0.12,
+          toy.rotY,
+          Math.cos(time * 1.6 + toy.bobPhase) * 0.12
+        );
+      } else if (toy.state === 'BUBBLE_LIFTED') {
+        mesh.position.set(toy.x, toy.y, toy.z);
+        mesh.rotation.set(0.18, toy.rotY, Math.sin(time * 10 + toy.bobPhase) * 0.25);
+      } else {
+        const waveY = Math.sin(toy.x * 1.9 + time * 2.3) * 0.018 + Math.cos(toy.z * 2.3 + time * 1.9) * 0.016;
+        mesh.position.set(toy.x, waveY + toy.jumpOffsetY - 0.02, toy.z);
+        const tiltWaveX = Math.cos(toy.z * 2.3 + time * 1.9) * 0.10;
+        const tiltWaveZ = -Math.cos(toy.x * 1.9 + time * 2.3) * 0.10;
+        mesh.rotation.set(tiltWaveX, toy.rotY, tiltWaveZ);
+      }
+    }
+  }
+
+  /* ==========================================================================
+   * 11. TAP & DRAG INPUT HANDLING (タップとドラッグのみ・状態別操作分岐)
+   * ========================================================================== */
+  const raycaster = new THREE.Raycaster();
+  const pointerNDC = new THREE.Vector2();
+
+  const liveInput = {
+    isPressing: false,
+    pointerId: null,
+    downX: 0,
+    downY: 0,
+    curX: 0,
+    curY: 0,
+    offsetX: 0,
+    offsetZ: 0,
+    dragRatio: 0,
+    swipingCapsize: false
+  };
+
+  function screenToNDC(clientX, clientY) {
+    pointerNDC.x = (clientX / window.innerWidth) * 2 - 1;
+    pointerNDC.y = -(clientY / window.innerHeight) * 2 + 1;
+  }
+
+  function updatePressOffsetsFromPointer(clientX, clientY, isInitialDown = false) {
+    // Project basin 3D center and rim edge onto screen so left/right tilt matches visual screen position accurately!
+    const basinWorldCenter = new THREE.Vector3(sim.basin.x, -sim.basin.depth, sim.basin.z);
+    const basinScreen = basinWorldCenter.clone().project(camera);
+    const basinRightScreen = basinWorldCenter.clone().add(new THREE.Vector3(QUANTITY_SPEC.BASIN_RADIUS, 0, 0)).project(camera);
+
+    const cxPx = (basinScreen.x * 0.5 + 0.5) * window.innerWidth;
+    const cyPx = (-basinScreen.y * 0.5 + 0.5) * window.innerHeight;
+    const rxPx = (basinRightScreen.x * 0.5 + 0.5) * window.innerWidth;
+    const screenRadiusPx = Math.max(48, Math.abs(rxPx - cxPx));
+
+    liveInput.offsetX = Math.max(-1.15, Math.min(1.15, (clientX - cxPx) / screenRadiusPx));
+    if (isInitialDown) {
+      liveInput.offsetZ = Math.max(-0.35, Math.min(0.35, ((clientY - cyPx) / screenRadiusPx) * 0.24));
+    }
+
+    const dragDownPx = Math.max(0, clientY - liveInput.downY);
+    const belowBasinPx = Math.max(0, clientY - cyPx);
+    const effectiveStrokePx = Math.max(dragDownPx, belowBasinPx * 0.55);
+    liveInput.dragRatio = Math.max(0.0, Math.min(1.0, effectiveStrokePx / (window.innerHeight * 0.36)));
+  }
+
+  function tryTapFloatingToy(clientX, clientY) {
+    screenToNDC(clientX, clientY);
+    raycaster.setFromCamera(pointerNDC, camera);
+    const floatMeshes = [];
+    for (const toy of sim.toys) {
+      if (toy.state === 'SURFACE_ACCUMULATED') {
+        const m = toyMeshMap.get(toy.id);
+        if (m) floatMeshes.push(m);
+      }
+    }
+    const hits = raycaster.intersectObjects(floatMeshes, true);
+    if (hits.length > 0) {
+      let obj = hits[0].object;
+      while (obj && obj.userData.toyId === undefined) obj = obj.parent;
+      if (obj && obj.userData.toyId !== undefined) {
+        const toy = sim.toys.find(t => t.id === obj.userData.toyId);
+        if (toy) {
+          toy.jumpVelY = 3.6;
+          toy.rotY += 1.2;
+          spawnWaterRipple(toy.x, toy.z, 0.11, 3.0);
+          addPersistentSurfaceFoam(toy.x + (Math.random() - 0.5) * 0.3, toy.z + (Math.random() - 0.5) * 0.3, 0.10);
+          sound.playDuckSqueak(toy.type);
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function isPointerNearBasin(clientX, clientY) {
+    const basinWorldCenter = new THREE.Vector3(sim.basin.x, -sim.basin.depth + sim.basin.jumpY, sim.basin.z);
+    const proj = basinWorldCenter.clone().project(camera);
+    const edgeProj = basinWorldCenter.clone().add(new THREE.Vector3(QUANTITY_SPEC.BASIN_RADIUS, 0, 0)).project(camera);
+    const cx = (proj.x * 0.5 + 0.5) * window.innerWidth;
+    const cy = (-proj.y * 0.5 + 0.5) * window.innerHeight;
+    const radPx = Math.max(70, Math.abs(((edgeProj.x * 0.5 + 0.5) * window.innerWidth) - cx));
+    const dist = Math.hypot(clientX - cx, clientY - cy);
+    return dist <= radPx * 1.75; // Generous hit area ("正確な操作は要求せず")
+  }
+
+  renderer.domElement.addEventListener('pointerdown', (e) => {
+    sound.init();
+    if (liveInput.pointerId !== null) return;
+
+    // 1) If in GOAL floating states: allowed actions are tapping floating toys or reload icon button
+    if (sim.terminalState === TERMINAL_STATES.GOAL_BOTTOM_ERUPTION ||
+        sim.terminalState === TERMINAL_STATES.GOAL_MID_POPOUT) {
+      tryTapFloatingToy(e.clientX, e.clientY);
+      return;
+    }
+
+    // 2) If in FAIL_CAPSIZED_BLOWOUT: normal downward press is LOCKED; only horizontal swipe flip is enabled!
+    if (sim.terminalState === TERMINAL_STATES.FAIL_CAPSIZED_BLOWOUT) {
+      liveInput.pointerId = e.pointerId;
+      liveInput.downX = e.clientX;
+      liveInput.downY = e.clientY;
+      liveInput.curX = e.clientX;
+      liveInput.curY = e.clientY;
+      liveInput.swipingCapsize = true;
+      renderer.domElement.setPointerCapture(e.pointerId);
+      return;
+    }
+
+    // 3) If in FAIL_SHALLOW_WHIFF: direct press & deep downward drag on basin resumes dive immediately!
+    if (sim.terminalState === TERMINAL_STATES.FAIL_SHALLOW_WHIFF) {
+      if (isPointerNearBasin(e.clientX, e.clientY)) {
+        sim.resumeFromShallowWhiff();
+      } else {
+        return;
+      }
+    }
+
+    // 4) Active diving or READY state: tap/drag on or near basin pushes it down
+    if (isPointerNearBasin(e.clientX, e.clientY)) {
+      liveInput.pointerId = e.pointerId;
+      liveInput.isPressing = true;
+      liveInput.downX = e.clientX;
+      liveInput.downY = e.clientY;
+      liveInput.curX = e.clientX;
+      liveInput.curY = e.clientY;
+      updatePressOffsetsFromPointer(e.clientX, e.clientY, true);
+      spawnWaterRipple(sim.basin.x, sim.basin.z, 0.08, 2.6);
+      renderer.domElement.setPointerCapture(e.pointerId);
+    }
+  });
+
+  renderer.domElement.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== liveInput.pointerId) return;
+    liveInput.curX = e.clientX;
+    liveInput.curY = e.clientY;
+
+    if (liveInput.swipingCapsize && sim.terminalState === TERMINAL_STATES.FAIL_CAPSIZED_BLOWOUT) {
+      const dx = e.clientX - liveInput.downX;
+      if (Math.abs(dx) >= 48) {
+        if (sim.flipRecoverFromCapsize(dx)) {
+          sound.playFlipRecover();
+          spawnWaterRipple(0, 0, 0.12, 3.1);
+          liveInput.swipingCapsize = false;
+          liveInput.pointerId = null;
+        }
+      }
+      return;
+    }
+
+    if (liveInput.isPressing) {
+      updatePressOffsetsFromPointer(e.clientX, e.clientY, false);
+    }
+  });
+
+  function endPointer(e) {
+    if (e.pointerId !== liveInput.pointerId) return;
+    liveInput.isPressing = false;
+    liveInput.swipingCapsize = false;
+    liveInput.pointerId = null;
+    liveInput.dragRatio = 0;
+  }
+  renderer.domElement.addEventListener('pointerup', endPointer);
+  renderer.domElement.addEventListener('pointercancel', endPointer);
+
+  /* --- Non-verbal UI Icon Buttons --- */
+  const reloadBtn = document.getElementById('reload-btn');
+  reloadBtn.addEventListener('click', () => {
+    sound.init();
+    sound.playFlipRecover();
+    sim.resetForNextPlay(false);
+    spawnWaterRipple(0, 0, 0.10, 2.8);
+  });
+
+  const soundBtn = document.getElementById('sound-btn');
+  const iconOn = document.getElementById('icon-sound-on');
+  const iconOff = document.getElementById('icon-sound-off');
+  soundBtn.addEventListener('click', () => {
+    sound.init();
+    const muted = sound.toggleMute();
+    iconOn.style.display = muted ? 'none' : 'block';
+    iconOff.style.display = muted ? 'block' : 'none';
+  });
+
+  /* --- Depth Gauge Visual Sync (Zero Text) --- */
+  const pipS1 = document.getElementById('pip-s1');
+  const pipS2 = document.getElementById('pip-s2');
+  const pipS3 = document.getElementById('pip-s3');
+  const gaugeStar = document.getElementById('gauge-star');
+  const gaugeMarker = document.getElementById('gauge-basin-marker');
+
+  function syncDepthGaugeUI() {
+    const ratio = Math.max(0, Math.min(1, sim.basin.depth / QUANTITY_SPEC.BOTTOM_DEPTH));
+    const topPx = 36 + ratio * (234 - 36);
+    gaugeMarker.style.top = `${topPx}px`;
+
+    pipS1.classList.toggle('active', sim.basin.depth >= 0);
+    pipS2.classList.toggle('active', sim.basin.depth >= QUANTITY_SPEC.STAGE_1_MAX_DEPTH);
+    pipS3.classList.toggle('active', sim.basin.depth >= QUANTITY_SPEC.STAGE_2_MAX_DEPTH);
+    gaugeStar.classList.toggle('lit', sim.terminalState === TERMINAL_STATES.GOAL_BOTTOM_ERUPTION);
+
+    reloadBtn.classList.toggle('visible', Boolean(sim.uiStructure.showReloadButton));
+  }
+
+  /* ==========================================================================
+   * 12. DYNAMIC PERSPECTIVE CAMERA & MAIN ANIMATION LOOP
+   * ========================================================================== */
+  const clock = new THREE.Clock();
+
+  function updateDynamicPerspectiveCamera(dt) {
+    const b = sim.basin;
+    const depthRatio = Math.max(0, Math.min(1, b.depth / QUANTITY_SPEC.BOTTOM_DEPTH));
+    const targetPos = new THREE.Vector3();
+    const targetLook = new THREE.Vector3();
+
+    if (sim.terminalState === TERMINAL_STATES.GOAL_BOTTOM_ERUPTION ||
+        sim.terminalState === TERMINAL_STATES.GOAL_MID_POPOUT) {
+      // Pull back & up dynamically to frame the airborne pop-out climax and cheering surface toys!
+      targetPos.set(b.x * 0.35, 4.45 + b.jumpY * 0.32, 6.55);
+      targetLook.set(b.x * 0.3, Math.max(-0.3, b.jumpY * 0.45), 0.0);
+    } else if (sim.terminalState === TERMINAL_STATES.FAIL_CAPSIZED_BLOWOUT) {
+      // Orbit & focus into underwater capsized basin and its horizontal flip recovery ring
+      targetPos.set(b.x * 0.6, 1.45, 4.85);
+      targetLook.set(b.x, -b.depth * 0.85, b.z);
+    } else {
+      // Real-time perspective shift driven directly by depth, drag press position, and basin tilt!
+      const orbitX = (liveInput.isPressing ? liveInput.offsetX * 1.05 : 0) - b.tiltZ * 0.78 + b.x * 0.55;
+      const camY = 4.15 - depthRatio * 3.30;
+      const camZ = 6.05 - depthRatio * 1.38;
+      targetPos.set(orbitX, camY, camZ);
+      targetLook.set(b.x * 0.7, -0.45 - b.depth * 0.82, b.z * 0.5 - 0.1);
+    }
+
+    const lerpSpeed = Math.min(1, dt * 5.2);
+    camCurrentPos.lerp(targetPos, lerpSpeed);
+    camCurrentLook.lerp(targetLook, lerpSpeed);
+    camera.position.copy(camCurrentPos);
+    camera.lookAt(camCurrentLook);
+  }
+
+  function animate() {
+    requestAnimationFrame(animate);
+    const dt = Math.min(0.033, clock.getDelta());
+
+    // Keep drag offsets updated continuously while finger/mouse holds down as camera perspective shifts
+    if (liveInput.isPressing && liveInput.pointerId !== null) {
+      updatePressOffsetsFromPointer(liveInput.curX, liveInput.curY, false);
+    }
+
+    // Step simulation core
+    const events = sim.step(dt, liveInput);
+
+    // Trigger sound & 3D particle/ripple effects from state propagation events
+    if (events.pressImpulse) {
+      sound.playPressSink();
+    }
+    if (events.spawnedBubbles.length > 0 && !events.megaEruption) {
+      sound.playBubble(events.spawnedBubbles[0].radius);
+    }
+    if (events.newlyLiftedToys.length > 0 && !events.megaEruption) {
+      sound.playDuckSqueak(events.newlyLiftedToys[0].type);
+    }
+    for (const sf of events.newlySurfaceFoam) {
+      addPersistentSurfaceFoam(sf.x, sf.z, sf.radius);
+      spawnWaterRipple(sf.x, sf.z, 0.035, 2.2);
+    }
+    for (const st of events.newlySurfaceToys) {
+      spawnWaterRipple(st.x, st.z, 0.09, 2.7);
+    }
+    if (events.terminalEntered) {
+      if (events.terminalEntered === TERMINAL_STATES.GOAL_BOTTOM_ERUPTION) {
+        sound.playMegaEruption();
+        setTimeout(() => sound.playPopoutJump(), 180);
+        spawnWaterRipple(sim.basin.x, sim.basin.z, 0.22, 3.6);
+        triggerVictorySplashAndStars(sim.basin.x, sim.basin.z, true);
+      } else if (events.terminalEntered === TERMINAL_STATES.GOAL_MID_POPOUT) {
+        sound.playPopoutJump();
+        spawnWaterRipple(sim.basin.x, sim.basin.z, 0.16, 3.2);
+        triggerVictorySplashAndStars(sim.basin.x, sim.basin.z, false);
+      } else if (events.terminalEntered === TERMINAL_STATES.FAIL_CAPSIZED_BLOWOUT) {
+        sound.playCapsizeFail();
+        spawnWaterRipple(sim.basin.x, sim.basin.z, 0.11, 2.4);
+      } else if (events.terminalEntered === TERMINAL_STATES.FAIL_SHALLOW_WHIFF) {
+        sound.playWhiffBounce();
+        spawnWaterRipple(sim.basin.x, sim.basin.z, 0.12, 2.5);
+        whiffRingMesh.userData.pulse = 1.0;
+      }
+    }
+
+    const t = sim.time;
+    const b = sim.basin;
+
+    // Update Basin 3D transform + comical water-pressure tremor in Stages 2 & 3
+    const pressureTremor = (sim.terminalState === TERMINAL_STATES.NONE && b.depth >= QUANTITY_SPEC.STAGE_1_MAX_DEPTH)
+      ? Math.sin(t * 36.0) * 0.016 * (b.depth / QUANTITY_SPEC.BOTTOM_DEPTH)
+      : 0;
+    const idleFloatY = (!sim.pressStarted && sim.terminalState === TERMINAL_STATES.NONE)
+      ? Math.sin(t * 2.4) * 0.035
+      : 0;
+
+    basinGroup.position.set(
+      b.x + pressureTremor,
+      -b.depth + b.jumpY + idleFloatY + 0.05,
+      b.z
+    );
+    basinGroup.rotation.set(b.tiltX, 0, -b.tiltZ);
+
+    // Update Internal Trapped Air Pocket 3D Mesh (visibly compresses & shifts toward raised rim!)
+    if (b.airVolume > 0.01 && b.isInverted) {
+      airPocketMesh.visible = true;
+      const volScale = Math.cbrt(b.airVolume) * (0.72 + 0.28 * b.airCompression);
+      const pulse = 1.0 + Math.sin(t * 22.0) * 0.025 * (b.depth / QUANTITY_SPEC.BOTTOM_DEPTH);
+      airPocketMesh.scale.set(volScale * pulse, volScale * b.airCompression, volScale * pulse);
+      // Shift air dome slightly toward the highest tilted rim edge
+      const shiftX = Math.max(-0.22, Math.min(0.22, -b.tiltZ * 0.26));
+      const shiftZ = Math.max(-0.22, Math.min(0.22, -b.tiltX * 0.26));
+      airPocketMesh.position.set(shiftX, -0.18 + (1 - volScale) * 0.22, shiftZ);
+    } else {
+      airPocketMesh.visible = false;
+    }
+
+    // Update Underwater PointLight to follow action
+    underwaterGlow.position.set(b.x, Math.min(-0.4, -b.depth + 0.5), b.z + 0.5);
+
+    // Non-verbal 3D Hand Press Guide
+    handGuideGroup.visible = Boolean(sim.uiStructure.showHandDeepGuide);
+    if (handGuideGroup.visible) {
+      const pressCycle = Math.sin(t * 4.2);
+      const extraStroke = (sim.terminalState === TERMINAL_STATES.FAIL_SHALLOW_WHIFF) ? 0.26 : 0.16;
+      handGuideGroup.position.set(b.x, 0.72 - Math.max(0, pressCycle) * extraStroke, b.z);
+      downCone2.visible = (sim.terminalState === TERMINAL_STATES.FAIL_SHALLOW_WHIFF);
+    }
+
+    // Non-verbal Raised-Edge Balance Hint Marker during active dive
+    if (sim.terminalState === TERMINAL_STATES.NONE && b.depth > 0.2 && b.tiltAngle >= 0.20) {
+      tiltHintMarker.visible = true;
+      const highDirX = -b.tiltZ / (b.tiltAngle || 1);
+      const highDirZ = -b.tiltX / (b.tiltAngle || 1);
+      const bounce = Math.abs(Math.sin(t * 7.5)) * 0.14;
+      tiltHintMarker.position.set(
+        b.x + highDirX * QUANTITY_SPEC.BASIN_RADIUS * 0.88,
+        -b.depth + 0.58 + bounce,
+        b.z + highDirZ * QUANTITY_SPEC.BASIN_RADIUS * 0.88
+      );
+    } else {
+      tiltHintMarker.visible = false;
+    }
+
+    // Non-verbal Capsize Horizontal Flip Ring
+    capsizeFlipGroup.visible = Boolean(sim.uiStructure.showCapsizeFlipRing);
+    if (capsizeFlipGroup.visible) {
+      capsizeFlipGroup.position.set(b.x, -b.depth + 0.25, b.z);
+      capsizeFlipGroup.rotation.y = t * 1.8;
+      swipeHandOrb.position.set(Math.sin(t * 3.8) * 0.75, 0.48, 0);
+    }
+
+    // Whiff Surface Ring Pulse
+    if (whiffRingMesh.userData.pulse > 0) {
+      whiffRingMesh.userData.pulse = Math.max(0, whiffRingMesh.userData.pulse - dt * 1.1);
+      const p = 1.0 - whiffRingMesh.userData.pulse;
+      whiffRingMesh.position.set(b.x, 0.03, b.z);
+      whiffRingMesh.scale.setScalar(0.85 + p * 0.85);
+      whiffRingMesh.material.opacity = whiffRingMesh.userData.pulse * 0.75;
+    } else {
+      whiffRingMesh.material.opacity = 0;
+    }
+
+    // Victory Splash Crown & Gold Confetti Stars
+    if (splashCrownGroup.userData.active) {
+      splashCrownGroup.userData.age += dt;
+      const age = splashCrownGroup.userData.age;
+      if (age < 1.1) {
+        for (const cd of crownDrops) {
+          const r = 0.55 + age * 1.55;
+          const h = Math.sin(Math.min(Math.PI, age * Math.PI * 1.1)) * 0.95;
+          cd.mesh.position.set(Math.cos(cd.angle) * r, h, Math.sin(cd.angle) * r);
+          cd.mesh.scale.setScalar(Math.max(0.01, 1.0 - age * 0.85));
+        }
+      } else {
+        splashCrownGroup.visible = false;
+        splashCrownGroup.userData.active = false;
+      }
+    }
+    for (const sp of starParticles) {
+      if (sp.life > 0) {
+        sp.life -= dt;
+        sp.vy -= 6.5 * dt;
+        sp.mesh.position.x += sp.vx * dt;
+        sp.mesh.position.y += sp.vy * dt;
+        sp.mesh.position.z += sp.vz * dt;
+        sp.mesh.rotation.y += dt * 5.0;
+        sp.mesh.rotation.z += dt * 3.5;
+        if (sp.life <= 0 || sp.mesh.position.y < -0.2) {
+          sp.life = 0;
+          sp.mesh.visible = false;
+        }
+      }
+    }
+
+    // Sync Bubbles, Persistent Surface Foam, 3D Bath Toys, Dynamic Water & Camera
+    syncActiveBubbles(t);
+    updateSurfaceFoam(t, dt);
+    syncToyMeshes(t);
+    updateWaterSurfaceVertices(t, dt);
+    updateDynamicPerspectiveCamera(dt);
+    syncDepthGaugeUI();
+
+    renderer.render(scene, camera);
+  }
+
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  animate();
+})();
+
+/* ============================================================================
+ * 【インタラクティブ実装の完了条件4：3件の具体的入力値・発火条件式・到達状態ID・構造変化の対応明記】
+ * (起動時に上記 verifyInteractiveCompletionConditions() にて console.assert 自動検証済み)
+ *
+ * 1. [最小域ストローク／早期リリース入力]
+ *    - 具体的入力値: { offsetX: 0.00, offsetZ: 0.00, dragRatio: 0.18, holdDurationSec: 0.35 }
+ *    - 発火条件式: !isPressing && pressStarted && basin.depth <= 0.04 && maxReachedDepth >= 0.08 && basin.airVolume > 0.25
+ *    - 到達状態ID: 'STATE_FAIL_SHALLOW_WHIFF' (目標不成立状態：押下不足による浅層空振りバウンス・自動補正なし)
+ *    - 発生する構造変化:
+ *        ・おもちゃ浮上数 0個、特大メガバブル未発生、洗面器は逆さ姿勢 (isInverted = true) かつ内部空気ドームを残したまま (airVolume > 0.25) 水面で空振り反発。
+ *        ・水面に青白い空振り波紋リングと、洗面器真上に深押しを促す3Dハンド＋2段下向きシェブロン矢印メッシュが出現（緑リロードボタン・赤フリップリングは非表示）。
+ *        ・次に実行可能な操作は「洗面器への直接タップ＆下ロングドラッグによる再潜水 (DIRECT_LONG_PRESS_DIVE)」のみに限定される。
+ *
+ * 2. [範囲中央オフセット・最大ストローク押下入力]
+ *    - 具体的入力値: { offsetX: 0.02, offsetZ: -0.01, dragRatio: 1.00, holdDurationSec: 3.50 }
+ *    - 発火条件式: basin.depth >= 3.20 && basin.tiltAngle < 1.15 && basin.airVolume >= 0.15
+ *    - 到達状態ID: 'STATE_GOAL_BOTTOM_ERUPTION' (目標成立状態：湯船の底到達・特大泡噴出＆水面大飛び出し)
+ *    - 発生する構造変化:
+ *        ・湯船の底 (depth = 3.20m) で特大メガバブル1個＋随伴泡24個が噴出し、水中待機おもちゃ8個が一斉に 'BUBBLE_LIFTED' → 'SURFACE_ACCUMULATED' へ連鎖遷移し水面へ永続蓄積。
+ *        ・洗面器は内部空気が抜けて (airVolume = 0) 水面高く大ジャンプ飛び出し、立体王冠スプラッシュメッシュ・金色スター紙吹雪・右下エメラルドグリーンのリロードSVGボタンが出現。
+ *        ・次に実行可能な操作は「水面に蓄積したおもちゃをタップして跳ねさせる操作 (TAP_FLOATING_TOYS)」および「リロードアイコンタップによる次プレイ空気充填 (TAP_RELOAD_ICON)」へ切り替わる。
+ *
+ * 3. [最大域偏心オフセット（右端強押し）入力]
+ *    - 具体的入力値: { offsetX: 0.92, offsetZ: 0.00, dragRatio: 0.75, holdDurationSec: 2.50 }
+ *    - 発火条件式: basin.tiltAngle >= 1.15 (CAPSIZE_TILT_RAD 超過による過傾斜破綻)
+ *    - 到達状態ID: 'STATE_FAIL_CAPSIZED_BLOWOUT' (目標不成立状態：過傾斜による水中転覆破綻・自動補正なし)
+ *    - 発生する構造変化:
+ *        ・洗面器が水中で180度裏返り開口部が上向きに転覆 (isInverted = false)、内部空気ドームメッシュが消滅し、水面飛び出し推進力を失って水底付近 (depth ≈ 2.55m) へ沈下静止。
+ *        ・沈んだ洗面器の周囲に赤い3D横回転フリップ誘導リング＆横スワイプ誘導ハンドメッシュが出現（王冠スプラッシュ・特大泡ボーナス・緑リロードボタンは非表示）。
+ *        ・通常の押し下げ潜水操作は論理的にロック（無効化）され、「沈んだ洗面器を左右へ横ドラッグ（スワイプ >= 48px）してひっくり返すフリップ復帰操作 (HORIZONTAL_SWIPE_FLIP)」のみが実行可能になる。
+ * ============================================================================ */
+</script>
+</body>
+</html>
