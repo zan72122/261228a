@@ -1,0 +1,2935 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>🤖🎆</title>
+<style>
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #1a1626;
+    touch-action: none;
+  }
+  #canvas-container {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+  }
+
+  /* 完全ノンバーバル（文字ゼロ）視覚HUD */
+  #hud-bar {
+    position: fixed;
+    top: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 14px;
+    background: rgba(255, 252, 245, 0.86);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border-radius: 999px;
+    box-shadow: 0 6px 22px rgba(28, 20, 45, 0.18), inset 0 0 0 2px rgba(255, 255, 255, 0.9);
+    pointer-events: none;
+    z-index: 10;
+  }
+  .stage-pill {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    border-radius: 999px;
+    background: rgba(235, 230, 245, 0.7);
+    transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.3s ease, box-shadow 0.3s ease;
+  }
+  .stage-pill.active {
+    background: #fff3c4;
+    box-shadow: 0 0 0 2px #ffb703;
+    transform: scale(1.06);
+  }
+  .stage-pill.done {
+    background: #d8f8e1;
+    box-shadow: 0 0 0 2px #2ec4b6;
+  }
+  .stage-pill svg {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+  }
+  .mini-meter {
+    width: 42px;
+    height: 8px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.1);
+    overflow: hidden;
+  }
+  .mini-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: 999px;
+    transition: width 0.22s ease;
+  }
+  #fill-stage1 { background: linear-gradient(90deg, #ff9f1c, #ffbf69); }
+  #fill-stage2 { background: linear-gradient(90deg, #ff4d6d, #ff8fa3); }
+  #fill-stage3 { background: linear-gradient(90deg, #7209b7, #4cc9f0); }
+  #fill-coat   { background: linear-gradient(90deg, #ffbe0b, #fb5607, #ff006e, #3a86ff); }
+
+  .hud-divider {
+    width: 2px;
+    height: 20px;
+    background: rgba(0, 0, 0, 0.1);
+    border-radius: 2px;
+  }
+
+  /* 右上コントロール（文字なしアイコンボタンのみ） */
+  #corner-controls {
+    position: fixed;
+    top: 14px;
+    right: 14px;
+    display: flex;
+    gap: 8px;
+    z-index: 15;
+  }
+  .icon-btn {
+    width: 42px;
+    height: 42px;
+    border-radius: 50%;
+    border: none;
+    background: rgba(255, 252, 245, 0.88);
+    backdrop-filter: blur(8px);
+    box-shadow: 0 4px 14px rgba(20, 15, 35, 0.18), inset 0 0 0 2px #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: transform 0.16s ease, background 0.2s ease;
+  }
+  .icon-btn:active {
+    transform: scale(0.9);
+  }
+  .icon-btn svg {
+    width: 22px;
+    height: 22px;
+    fill: none;
+    stroke: #3b3355;
+    stroke-width: 2.2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  /* 初回ノンバーバル操作ガイド（ドラッグジェスチャー視覚サイン） */
+  #gesture-guide {
+    position: fixed;
+    left: 50%;
+    top: 62%;
+    transform: translate(-50%, -50%);
+    width: 180px;
+    height: 180px;
+    pointer-events: none;
+    z-index: 12;
+    transition: opacity 0.4s ease;
+  }
+  #gesture-guide.hidden {
+    opacity: 0;
+  }
+  .guide-hand {
+    animation: dragMotion 2.1s ease-in-out infinite;
+    transform-origin: center;
+  }
+  .guide-trail {
+    animation: trailPulse 2.1s ease-in-out infinite;
+  }
+  @keyframes dragMotion {
+    0%   { transform: translate(0px, 28px) scale(1); opacity: 0; }
+    15%  { transform: translate(0px, 28px) scale(0.92); opacity: 1; }
+    70%  { transform: translate(48px, -42px) scale(0.92); opacity: 1; }
+    88%  { transform: translate(52px, -46px) scale(1.08); opacity: 0; }
+    100% { transform: translate(0px, 28px) scale(1); opacity: 0; }
+  }
+  @keyframes trailPulse {
+    0%, 15% { stroke-dashoffset: 110; opacity: 0.2; }
+    70%     { stroke-dashoffset: 0; opacity: 0.95; }
+    90%, 100% { stroke-dashoffset: 0; opacity: 0; }
+  }
+
+  /* 不発・過負荷転倒時のノンバーバル「ロボットをタップ！」プロンプトリング */
+  #tap-prompt {
+    position: fixed;
+    width: 96px;
+    height: 96px;
+    margin-left: -48px;
+    margin-top: -48px;
+    pointer-events: none;
+    z-index: 11;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+  }
+  #tap-prompt.visible {
+    opacity: 1;
+  }
+  .tap-ripple {
+    animation: tapRippleAnim 1.1s ease-out infinite;
+    transform-origin: 48px 48px;
+  }
+  .tap-finger {
+    animation: tapFingerAnim 1.1s ease-in-out infinite;
+    transform-origin: 48px 48px;
+  }
+  @keyframes tapRippleAnim {
+    0%   { transform: scale(0.45); opacity: 0.95; }
+    100% { transform: scale(1.25); opacity: 0; }
+  }
+  @keyframes tapFingerAnim {
+    0%, 100% { transform: translate(6px, -8px) scale(1.05); }
+    45%      { transform: translate(0px, 2px) scale(0.88); }
+  }
+
+  /* ドラッグ中のスクリーン2D補助リング（3D矢印と連動・文字ゼロ） */
+  #drag-overlay {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 9;
+  }
+
+  @media (max-width: 600px) {
+    #hud-bar {
+      gap: 6px;
+      padding: 6px 10px;
+    }
+    .mini-meter {
+      width: 28px;
+    }
+    .stage-pill {
+      padding: 3px 6px;
+    }
+  }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+
+<div id="canvas-container"></div>
+
+<!-- ドラッグベクトル視覚フィードバック（文字ゼロ） -->
+<svg id="drag-overlay"></svg>
+
+<!-- 完全ノンバーバル進行＆蓄積インジケーター（3段階＋車体紙吹雪・汚れ蓄積） -->
+<div id="hud-bar">
+  <!-- 第1段階：小さな物（マグカップ・小物） -->
+  <div class="stage-pill active" id="pill-stage1">
+    <svg viewBox="0 0 24 24">
+      <path d="M5 7h10v9a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4V7z" fill="#ff9f1c" stroke="#3b3355" stroke-width="1.8"/>
+      <path d="M15 9h2.5a2.5 2.5 0 0 1 0 5H15" fill="none" stroke="#3b3355" stroke-width="1.8"/>
+    </svg>
+    <div class="mini-meter"><div class="mini-fill" id="fill-stage1"></div></div>
+  </div>
+
+  <!-- 第2段階：大型品（花瓶・本棚） -->
+  <div class="stage-pill" id="pill-stage2">
+    <svg viewBox="0 0 24 24">
+      <rect x="4" y="3" width="16" height="18" rx="2" fill="#ff758f" stroke="#3b3355" stroke-width="1.8"/>
+      <line x1="4" y1="9" x2="20" y2="9" stroke="#3b3355" stroke-width="1.8"/>
+      <line x1="4" y1="15" x2="20" y2="15" stroke="#3b3355" stroke-width="1.8"/>
+      <line x1="8" y1="4.5" x2="8" y2="8" stroke="#fff" stroke-width="1.8"/>
+      <line x1="12" y1="4.5" x2="11" y2="8" stroke="#ffe66d" stroke-width="1.8"/>
+      <line x1="15" y1="10.5" x2="16" y2="14" stroke="#fff" stroke-width="1.8"/>
+    </svg>
+    <div class="mini-meter"><div class="mini-fill" id="fill-stage2"></div></div>
+  </div>
+
+  <!-- 第3段階：隣の部屋へのドア突破 -->
+  <div class="stage-pill" id="pill-stage3">
+    <svg viewBox="0 0 24 24">
+      <path d="M6 3h12v18H6z" fill="#72efdd" stroke="#3b3355" stroke-width="1.8"/>
+      <circle cx="15" cy="12" r="1.4" fill="#3b3355"/>
+      <path d="M19 6l2.5-1.5M20 12h3M19 18l2.5 1.5" stroke="#ffb703" stroke-width="2" stroke-linecap="round"/>
+    </svg>
+    <div class="mini-meter"><div class="mini-fill" id="fill-stage3"></div></div>
+  </div>
+
+  <div class="hud-divider"></div>
+
+  <!-- 蓄積2：ロボット車体の紙吹雪＆汚れ付着量 -->
+  <div class="stage-pill" id="pill-coat">
+    <svg viewBox="0 0 24 24">
+      <circle cx="12" cy="13" r="7.5" fill="#ffffff" stroke="#3b3355" stroke-width="1.8"/>
+      <rect x="10.5" y="3" width="3" height="5" rx="1" fill="#ff4d6d" stroke="#3b3355" stroke-width="1.4"/>
+      <circle cx="9" cy="12" r="1.5" fill="#ffbe0b"/>
+      <circle cx="14.5" cy="11" r="1.4" fill="#ff006e"/>
+      <circle cx="13" cy="15.5" r="1.6" fill="#3a86ff"/>
+      <circle cx="9.5" cy="15.5" r="1.2" fill="#06d6a0"/>
+    </svg>
+    <div class="mini-meter"><div class="mini-fill" id="fill-coat"></div></div>
+  </div>
+</div>
+
+<!-- 右上サウンド切替＆最初からやり直しアイコン（文字ゼロ） -->
+<div id="corner-controls">
+  <button class="icon-btn" id="btn-sound" aria-label="sound">
+    <svg id="icon-sound-on" viewBox="0 0 24 24">
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="#ffbe0b"/>
+      <path d="M15.5 8.5a5 5 0 0 1 0 7"/>
+      <path d="M18.5 5.5a9 9 0 0 1 0 13"/>
+    </svg>
+    <svg id="icon-sound-off" viewBox="0 0 24 24" style="display:none;">
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="#cbd5e1"/>
+      <line x1="22" y1="9" x2="16" y2="15"/>
+      <line x1="16" y1="9" x2="22" y2="15"/>
+    </svg>
+  </button>
+  <button class="icon-btn" id="btn-reset" aria-label="reset">
+    <svg viewBox="0 0 24 24">
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+      <polyline points="3 3 3 8 8 8"/>
+    </svg>
+  </button>
+</div>
+
+<!-- 初回ノンバーバル操作ガイド -->
+<div id="gesture-guide">
+  <svg viewBox="0 0 180 180" width="180" height="180">
+    <line class="guide-trail" x1="65" y1="122" x2="122" y2="48" stroke="#ffbe0b" stroke-width="7" stroke-linecap="round" stroke-dasharray="110"/>
+    <polygon class="guide-trail" points="128,38 110,46 125,58" fill="#ffbe0b"/>
+    <g class="guide-hand">
+      <circle cx="65" cy="95" r="20" fill="rgba(255,190,11,0.28)"/>
+      <path d="M65 86v24M65 86a4.5 4.5 0 0 1 9 0v13a4.5 4.5 0 0 1 8.5 1.5v1.5a4.5 4.5 0 0 1 7.5 3v7c0 8-6 14-14 14h-7c-6 0-11-4-13.5-9.5l-3.5-7.5a4.5 4.5 0 0 1 7.5-4.5l5.5 5.5V86z"
+            fill="#ffffff" stroke="#3b3355" stroke-width="2.6" stroke-linejoin="round"/>
+    </g>
+  </svg>
+</div>
+
+<!-- 不発・過負荷転倒時のノンバーバル復帰タップサイン -->
+<div id="tap-prompt">
+  <svg viewBox="0 0 96 96" width="96" height="96">
+    <circle class="tap-ripple" cx="48" cy="48" r="26" fill="none" stroke="#ffbe0b" stroke-width="4.5"/>
+    <circle cx="48" cy="48" r="14" fill="rgba(255, 190, 11, 0.35)" stroke="#ffffff" stroke-width="2.5"/>
+    <g class="tap-finger">
+      <path d="M48 44v18M48 44a3.8 3.8 0 0 1 7.6 0v10a3.8 3.8 0 0 1 7 1.5v6.5c0 6.5-5 11.5-11.5 11.5h-5c-5 0-9-3.5-11-8l-2.5-5.5a3.5 3.5 0 0 1 6-3.5l4.4 4.5V44z"
+            fill="#ffffff" stroke="#2b2340" stroke-width="2.4" stroke-linejoin="round"/>
+    </g>
+  </svg>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+/* ============================================================================
+ * 1. 明示的数値定数（核の指示文の3段階・蓄積2種以上・配置物量・入力閾値）
+ * ============================================================================ */
+const GAME_CONFIG = Object.freeze({
+  // 段階数：3段階（第1段階:小さな物 → 第2段階:花瓶や本棚 → 第3段階:隣の部屋への突破）
+  TOTAL_STAGES: 3,
+
+  // 部屋別の実在3Dオブジェクト物量指定
+  ROOM1_SMALL_PROPS_COUNT: 48,        // 第1段階：小さな物 48個（カップ10、本14、文具ブロック10、クッション8、絵の具ボトル6）
+  ROOM1_HEAVY_UNITS_COUNT: 6,         // 第2段階：大型家具 6基（大型本棚3基、台座付き特大花瓶3基）
+  ROOM1_HEAVY_INNER_PROPS_COUNT: 36,  // 第2段階転倒時に雪崩放出される中身 36個（本棚内蔵本24冊＋大花瓶の花房12個）
+  PARTITION_DOOR_PANELS_COUNT: 2,     // 第3段階：隣室への両開きドア 2枚
+  ROOM2_SMALL_PROPS_COUNT: 36,        // 第3段階（隣室）：小さな物 36個（絵の具ボトル6、カップ12、本10、ギフト箱8）
+  ROOM2_HEAVY_UNITS_COUNT: 4,         // 第3段階（隣室）：大型ラック2基＋特大花瓶2基＝4基
+  ROOM2_HEAVY_INNER_PROPS_COUNT: 24,  // 隣室大型品の中身 24個
+
+  // 蓄積上限（消えずに残り続ける実在3Dメッシュ）
+  MAX_FLOOR_CONFETTI_MESHES: 360,     // 蓄積①補助：床に積もる立体紙吹雪・綿ボコリ・花びら
+  MAX_ROBOT_ATTACHED_DEBRIS: 130,     // 蓄積②：ロボット車体に物理的に貼り付く紙吹雪・絵の具汚れ・綿ボコリ
+
+  // 段階連鎖（State Propagation）発火閾値
+  STAGE2_UNLOCK_FLOOR_MESS: 12,       // 床の落下小物12個以上 かつ
+  STAGE2_UNLOCK_ROBOT_COAT: 6,        // ロボット付着汚れ6個以上 で第2段階（大型品グラつき）発火
+  STAGE3_UNLOCK_HEAVY_TOPPLED: 3,     // 大型品3基以上転倒 かつ
+  STAGE3_UNLOCK_FLOOR_MESS: 30,       // 床の落下小物30個以上 で第3段階（隣室ドアガタつき）発火
+  ROOM2_HEAVY_UNLOCK_MESS: 44,        // 隣室進出後、合計44個以上散乱で隣室の大型品も転倒解放
+
+  // ドラッグ入力正規化と排他的3分岐閾値（有効範囲全域を3つの独立到達状態へ分割）
+  DRAG_NORM_DIVISOR_PX: 240,          // u = dragDistancePx / 240
+  THRESHOLD_FIZZLE_MAX_U: 0.16,       // u < 0.16 (dragPx < 38.4px) -> STATE_FIZZLE_WHIFF（目標不成立①：不発空振り）
+  THRESHOLD_OVERLOAD_MIN_U: 0.88      // u > 0.88 (dragPx > 211.2px) -> STATE_OVERLOAD_FLIP（目標不成立②：過負荷暴発転倒）
+                                      // 0.16 <= u <= 0.88 -> STATE_RAMPAGE_STRIKE（目標成立：花火暴走ストライク）
+});
+
+// 排他的到達状態ID定数
+const TERMINAL_STATES = Object.freeze({
+  IDLE_READY: 'STATE_IDLE_READY',
+  FIZZLE_WHIFF: 'STATE_FIZZLE_WHIFF',       // 目標不成立①（自動補正なし・再点火タップのみ有効）
+  RAMPAGE_STRIKE: 'STATE_RAMPAGE_STRIKE',   // 目標成立（走行散乱・連続操舵＆バーストタップ有効）
+  OVERLOAD_FLIP: 'STATE_OVERLOAD_FLIP'      // 目標不成立②（自動補正なし・車体起こしタップのみ有効）
+});
+
+/* ============================================================================
+ * 2. Web Audio プロシージャル効果音シンセサイザー（文字なし・コミカル演出）
+ * ============================================================================ */
+class ComicalSoundEngine {
+  constructor() {
+    this.ctx = null;
+    this.enabled = true;
+    this.lastClatterTime = 0;
+  }
+  unlock() {
+    if (!this.enabled) return;
+    if (!this.ctx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) this.ctx = new AudioCtx();
+    }
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume();
+    }
+  }
+  toggle() {
+    this.enabled = !this.enabled;
+    if (this.enabled) this.unlock();
+    return this.enabled;
+  }
+  playTone(freqStart, freqEnd, duration, type = 'sine', gainVal = 0.12, delay = 0) {
+    if (!this.enabled || !this.ctx) return;
+    const now = this.ctx.currentTime + delay;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(Math.max(30, freqStart), now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(30, freqEnd), now + duration);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(gainVal, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    osc.connect(gain).connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
+  }
+  playNoiseBurst(duration = 0.25, gainVal = 0.12, highpass = 600) {
+    if (!this.enabled || !this.ctx) return;
+    const bufferSize = Math.floor(this.ctx.sampleRate * duration);
+    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.45));
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.value = highpass;
+    const gain = this.ctx.createGain();
+    gain.gain.value = gainVal;
+    src.connect(filter).connect(gain).connect(this.ctx.destination);
+    src.start();
+  }
+  playLaunch(powerU) {
+    this.unlock();
+    this.playNoiseBurst(0.38 + powerU * 0.25, 0.14, 900);
+    this.playTone(260, 740 + powerU * 360, 0.28, 'triangle', 0.13);
+    this.playTone(520, 1180, 0.18, 'sine', 0.08, 0.08);
+  }
+  playFizzle() {
+    this.unlock();
+    this.playNoiseBurst(0.18, 0.07, 1400);
+    this.playTone(380, 115, 0.42, 'sawtooth', 0.09, 0.04);
+  }
+  playOverloadBoom() {
+    this.unlock();
+    this.playNoiseBurst(0.55, 0.22, 180);
+    this.playTone(190, 52, 0.48, 'sawtooth', 0.18);
+    // コミカルな星回り音
+    [523, 659, 784, 659, 523].forEach((f, idx) => {
+      this.playTone(f, f * 1.06, 0.11, 'sine', 0.08, 0.22 + idx * 0.09);
+    });
+  }
+  playRecoveryPop() {
+    this.unlock();
+    this.playTone(320, 680, 0.15, 'triangle', 0.13);
+    this.playTone(680, 960, 0.14, 'sine', 0.1, 0.08);
+  }
+  playPropClatter(intensity = 1) {
+    if (!this.enabled || !this.ctx) return;
+    const t = performance.now();
+    if (t - this.lastClatterTime < 42) return;
+    this.lastClatterTime = t;
+    const notes = [523, 587, 659, 784, 880, 1046];
+    const pick = notes[Math.floor(Math.random() * notes.length)];
+    this.playTone(pick, pick * 0.78, 0.09, 'triangle', Math.min(0.13, 0.06 * intensity));
+  }
+  playPaintSplash() {
+    this.unlock();
+    this.playTone(460, 190, 0.16, 'sine', 0.12);
+    this.playTone(720, 980, 0.09, 'triangle', 0.08, 0.04);
+  }
+  playHeavyTopple() {
+    this.unlock();
+    this.playNoiseBurst(0.45, 0.18, 260);
+    this.playTone(160, 65, 0.42, 'triangle', 0.18);
+    [523, 659, 784, 1046].forEach((f, i) => {
+      this.playTone(f, f * 1.03, 0.14, 'triangle', 0.09, 0.06 + i * 0.055);
+    });
+  }
+  playDoorBreach() {
+    this.unlock();
+    this.playNoiseBurst(0.6, 0.22, 220);
+    [392, 523, 659, 784, 1046].forEach((f, i) => {
+      this.playTone(f, f * 1.02, 0.24, 'triangle', 0.11, i * 0.06);
+    });
+  }
+}
+
+const sound = new ComicalSoundEngine();
+
+/* ============================================================================
+ * 3. 純粋入力評価関数 ＆ 排他的状態遷移ロジック（完了条件 1, 2, 4 の中核）
+ * ============================================================================ */
+/**
+ * ユーザーのドラッグ操作から取得した入力変数（dragPx, angleRad）を条件分岐式で直接評価し、
+ * 3種類の排他的な到達状態IDと運動パラメータを返す。
+ */
+function evaluateLaunchInput(dragPx, angleRad) {
+  const safePx = Math.max(0, Number(dragPx) || 0);
+  const u = safePx / GAME_CONFIG.DRAG_NORM_DIVISOR_PX;
+
+  // 分岐1：最小域（推進力不足による火花不発・空振りスリップ停止 / 目標不成立①）
+  if (u < GAME_CONFIG.THRESHOLD_FIZZLE_MAX_U) {
+    return {
+      inputDragPx: safePx,
+      normalizedU: u,
+      angleRad,
+      matchedCondition: 'u < 0.16 (dragPx < 38.4)',
+      targetStateId: TERMINAL_STATES.FIZZLE_WHIFF,
+      isGoalAchieved: false,
+      autoCorrect: false,
+      launchSpeed: 0,
+      burnDuration: 0,
+      heavyStrikeCapable: false
+    };
+  }
+
+  // 分岐2：適正〜高出力域（花火暴走ストライク＆連鎖散乱成立 / 目標成立）
+  if (u >= GAME_CONFIG.THRESHOLD_FIZZLE_MAX_U && u <= GAME_CONFIG.THRESHOLD_OVERLOAD_MIN_U) {
+    const powerRatio = (u - GAME_CONFIG.THRESHOLD_FIZZLE_MAX_U) /
+                       (GAME_CONFIG.THRESHOLD_OVERLOAD_MIN_U - GAME_CONFIG.THRESHOLD_FIZZLE_MAX_U);
+    return {
+      inputDragPx: safePx,
+      normalizedU: u,
+      angleRad,
+      matchedCondition: 'u >= 0.16 && u <= 0.88 (38.4 <= dragPx <= 211.2)',
+      targetStateId: TERMINAL_STATES.RAMPAGE_STRIKE,
+      isGoalAchieved: true,
+      autoCorrect: false,
+      launchSpeed: 7.5 + powerRatio * 13.5, // 方向と速さで倒れる物と散らかり方が変化
+      burnDuration: 1.05 + powerRatio * 1.45,
+      heavyStrikeCapable: u >= 0.42
+    };
+  }
+
+  // 分岐3：最大過負荷域（花火過充填による真上暴発・仰向け転倒破綻 / 目標不成立②）
+  return {
+    inputDragPx: safePx,
+    normalizedU: u,
+    angleRad,
+    matchedCondition: 'u > 0.88 (dragPx > 211.2)',
+    targetStateId: TERMINAL_STATES.OVERLOAD_FLIP,
+    isGoalAchieved: false,
+    autoCorrect: false,
+    launchSpeed: 0,
+    burnDuration: 0,
+    heavyStrikeCapable: false
+  };
+}
+
+/**
+ * 評価結果をロボット論理状態モデル＋3D表示構成モデルへ適用する（自動補正なし）。
+ * 本番ゲームループと完了条件4の検証用アサーション関数の双方から同一関数を呼び出す。
+ */
+function applyInputTransitionToModel(evalResult, robotModel) {
+  const dirX = Math.cos(evalResult.angleRad);
+  const dirZ = Math.sin(evalResult.angleRad);
+
+  if (evalResult.targetStateId === TERMINAL_STATES.FIZZLE_WHIFF) {
+    // 目標不成立①：不発・空振りスリップ停止（自動復帰しない）
+    robotModel.stateId = TERMINAL_STATES.FIZZLE_WHIFF;
+    robotModel.fuseLit = false;
+    robotModel.isFlipped = false;
+    robotModel.overheated = false;
+    robotModel.canDragLaunch = false;
+    robotModel.vx = dirX * 0.65; // わずかに空転してその場スリップ停止
+    robotModel.vz = dirZ * 0.65;
+    robotModel.vy = 0;
+    robotModel.burnTimer = 0;
+    robotModel.bodyFlipAngleX = 0;
+    robotModel.bodyTiltZ = 0.22; // 片輪スリップ傾き
+    robotModel.visualFlags = {
+      fireworkJetVisible: false,
+      fizzleSmokeRingVisible: true,
+      reigniteSparkHaloVisible: true,
+      overloadDizzyStarsVisible: false,
+      charredTubeMaterial: false,
+      eyeShape: 'SLEEPY_FLAT'
+    };
+    robotModel.allowedNextActions = ['RE_IGNITE_TAP'];
+    return robotModel;
+  }
+
+  if (evalResult.targetStateId === TERMINAL_STATES.RAMPAGE_STRIKE) {
+    // 目標成立：花火暴走ストライク
+    robotModel.stateId = TERMINAL_STATES.RAMPAGE_STRIKE;
+    robotModel.fuseLit = true;
+    robotModel.isFlipped = false;
+    robotModel.overheated = false;
+    robotModel.canDragLaunch = true;
+    robotModel.yaw = evalResult.angleRad;
+    robotModel.vx = dirX * evalResult.launchSpeed;
+    robotModel.vz = dirZ * evalResult.launchSpeed;
+    robotModel.vy = 0;
+    robotModel.burnTimer = evalResult.burnDuration;
+    robotModel.heavyStrikeCapable = evalResult.heavyStrikeCapable;
+    robotModel.bodyFlipAngleX = 0;
+    robotModel.bodyTiltZ = 0;
+    robotModel.visualFlags = {
+      fireworkJetVisible: true,
+      fizzleSmokeRingVisible: false,
+      reigniteSparkHaloVisible: false,
+      overloadDizzyStarsVisible: false,
+      charredTubeMaterial: false,
+      eyeShape: 'HAPPY_ARCH'
+    };
+    robotModel.allowedNextActions = ['STEER_CHAIN_DRAG', 'MID_RUN_BURST_TAP'];
+    return robotModel;
+  }
+
+  // 目標不成立②：過負荷花火暴発・仰向け転倒破綻（自動復帰しない）
+  robotModel.stateId = TERMINAL_STATES.OVERLOAD_FLIP;
+  robotModel.fuseLit = false;
+  robotModel.isFlipped = true;
+  robotModel.overheated = true;
+  robotModel.canDragLaunch = false;
+  robotModel.vx = -dirX * 1.1;
+  robotModel.vz = -dirZ * 1.1;
+  robotModel.vy = 7.8; // 真上にボカンと跳ね上がって裏返しに着地
+  robotModel.burnTimer = 0;
+  robotModel.bodyFlipAngleX = Math.PI; // 180度仰向け反転（底面車輪が上向き露出）
+  robotModel.bodyTiltZ = 0;
+  robotModel.visualFlags = {
+    fireworkJetVisible: false,
+    fizzleSmokeRingVisible: false,
+    reigniteSparkHaloVisible: false,
+    overloadDizzyStarsVisible: true,
+    charredTubeMaterial: true,
+    eyeShape: 'DIZZY_SWIRL'
+  };
+  robotModel.allowedNextActions = ['FLIP_RECOVERY_TAP'];
+  return robotModel;
+}
+
+/* ============================================================================
+ * 4. Three.js 本格3Dシーン初期化（PerspectiveCamera / PBR / Shadow / ACES）
+ * ============================================================================ */
+const container = document.getElementById('canvas-container');
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+container.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x231d36);
+scene.fog = new THREE.FogExp2(0x231d36, 0.014);
+
+// PBR環境光（RoomEnvironment による本物のImage-Based Lighting）
+try {
+  const pmremGenerator = new THREE.PMREMGenerator(renderer);
+  const envTexture = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environment = envTexture;
+} catch (_) {
+  // フォールバック時もHemisphereLight + DirectionalLightでPBR描画を維持
+}
+
+// 透視投影カメラ（固定カメラ禁止：操作・速度・段階に応じて遠近とアングルがリアルタイム変化）
+const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 130);
+camera.position.set(-3.5, 11.5, 11.8);
+
+// ライティング構成
+const hemiLight = new THREE.HemisphereLight(0xfff8eb, 0x43386b, 0.85);
+scene.add(hemiLight);
+
+const sunLight = new THREE.DirectionalLight(0xfff3db, 2.2);
+sunLight.position.set(-8, 19, 10);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.width = 2048;
+sunLight.shadow.mapSize.height = 2048;
+sunLight.shadow.camera.near = 1;
+sunLight.shadow.camera.far = 52;
+sunLight.shadow.camera.left = -18;
+sunLight.shadow.camera.right = 22;
+sunLight.shadow.camera.top = 15;
+sunLight.shadow.camera.bottom = -15;
+sunLight.shadow.bias = -0.0005;
+scene.add(sunLight);
+
+// 隣室（Room 2）を明るく照らす室内ポイントライト
+const room2Light = new THREE.PointLight(0xfff6e5, 22, 24, 1.4);
+room2Light.position.set(9.0, 6.5, 0);
+scene.add(room2Light);
+
+// ロボット背中の花火ダイナミックポイントライト
+const fireworkLight = new THREE.PointLight(0xffaa33, 0, 10, 1.6);
+scene.add(fireworkLight);
+
+/* ============================================================================
+ * 5. 手続き型PBRテクスチャ＆共通マテリアル生成（外部画像依存ゼロ）
+ * ============================================================================ */
+function makeWoodFloorTexture() {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#d9a977';
+  ctx.fillRect(0, 0, 512, 512);
+  const plankH = 64;
+  const tones = ['#deb181', '#d29f6c', '#e3b98b', '#cca06e'];
+  for (let row = 0; row < 8; row++) {
+    const y = row * plankH;
+    let x = (row % 2) * -80;
+    let colIdx = row;
+    while (x < 512) {
+      const w = 160 + ((colIdx * 37) % 60);
+      ctx.fillStyle = tones[colIdx % tones.length];
+      ctx.fillRect(x, y, w - 2, plankH - 2);
+      ctx.fillStyle = 'rgba(110, 68, 30, 0.22)';
+      ctx.fillRect(x, y + plankH - 2, w, 2);
+      ctx.fillRect(x + w - 2, y, 2, plankH);
+      // 木目ライン
+      ctx.strokeStyle = 'rgba(140, 88, 42, 0.14)';
+      ctx.lineWidth = 1.5;
+      for (let g = 0; g < 3; g++) {
+        ctx.beginPath();
+        ctx.moveTo(x + 8, y + 14 + g * 18);
+        ctx.bezierCurveTo(x + w * 0.35, y + 8 + g * 18, x + w * 0.65, y + 22 + g * 18, x + w - 10, y + 14 + g * 18);
+        ctx.stroke();
+      }
+      x += w;
+      colIdx++;
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3.5, 3.5);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeTileFloorTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  const size = 64;
+  for (let r = 0; r < 4; r++) {
+    for (let col = 0; col < 4; col++) {
+      ctx.fillStyle = (r + col) % 2 === 0 ? '#f4fbf9' : '#d8f3ec';
+      ctx.fillRect(col * size, r * size, size, size);
+      ctx.strokeStyle = '#bce3d9';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(col * size, r * size, size, size);
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 4);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const PALETTE = [
+  0xff595e, 0xffca3a, 0x8ac926, 0x1982c4, 0x6a4c93,
+  0xff924c, 0xff4d8d, 0x06d6a0, 0x4cc9f0, 0xf72585
+];
+
+const MAT = {
+  woodFloor: new THREE.MeshStandardMaterial({ map: makeWoodFloorTexture(), roughness: 0.36, metalness: 0.04 }),
+  tileFloor: new THREE.MeshStandardMaterial({ map: makeTileFloorTexture(), roughness: 0.24, metalness: 0.06 }),
+  wallRoom1: new THREE.MeshStandardMaterial({ color: 0xfff5e4, roughness: 0.72, metalness: 0.02 }),
+  wallRoom2: new THREE.MeshStandardMaterial({ color: 0xeafaf6, roughness: 0.68, metalness: 0.02 }),
+  trimWood: new THREE.MeshStandardMaterial({ color: 0xb07d52, roughness: 0.48, metalness: 0.05 }),
+  shelfWood: new THREE.MeshStandardMaterial({ color: 0xc99364, roughness: 0.42, metalness: 0.05 }),
+  shelfWhite: new THREE.MeshStandardMaterial({ color: 0xf7f9fc, roughness: 0.32, metalness: 0.08 }),
+  darkMetal: new THREE.MeshStandardMaterial({ color: 0x3b3f54, roughness: 0.35, metalness: 0.65 }),
+  doorWood: new THREE.MeshStandardMaterial({ color: 0xf2c17e, roughness: 0.38, metalness: 0.06 }),
+  goldKnob: new THREE.MeshStandardMaterial({ color: 0xffcf40, roughness: 0.2, metalness: 0.85 }),
+  robotBody: new THREE.MeshPhysicalMaterial({ color: 0xfafcff, roughness: 0.16, metalness: 0.08, clearcoat: 0.92, clearcoatRoughness: 0.12 }),
+  robotAccent: new THREE.MeshPhysicalMaterial({ color: 0x2ec4b6, roughness: 0.22, metalness: 0.12, clearcoat: 0.7 }),
+  robotBumper: new THREE.MeshStandardMaterial({ color: 0x32364a, roughness: 0.45, metalness: 0.2 }),
+  tireRubber: new THREE.MeshStandardMaterial({ color: 0x1e202b, roughness: 0.82, metalness: 0.05 }),
+  rocketRed: new THREE.MeshStandardMaterial({ color: 0xff3b5c, roughness: 0.32, metalness: 0.1 }),
+  rocketCharred: new THREE.MeshStandardMaterial({ color: 0x3c3744, roughness: 0.88, metalness: 0.08 }),
+  rocketWhite: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, metalness: 0.05 }),
+  cottonDust: new THREE.MeshStandardMaterial({ color: 0xf5f3f7, roughness: 0.95, metalness: 0.0 }),
+  ceramicVase: new THREE.MeshPhysicalMaterial({ color: 0x4ea8de, roughness: 0.12, metalness: 0.05, clearcoat: 1.0 }),
+  ceramicVasePink: new THREE.MeshPhysicalMaterial({ color: 0xff758f, roughness: 0.12, metalness: 0.05, clearcoat: 1.0 })
+};
+
+const colorMaterials = PALETTE.map(hex => new THREE.MeshStandardMaterial({
+  color: hex,
+  roughness: 0.34,
+  metalness: 0.06
+}));
+const shinyPaintMaterials = PALETTE.map(hex => new THREE.MeshPhysicalMaterial({
+  color: hex,
+  roughness: 0.08,
+  metalness: 0.02,
+  clearcoat: 1.0,
+  clearcoatRoughness: 0.05
+}));
+
+// 共有ジオメトリ（高フレームレート維持用）
+const SHARED_GEO = {
+  confettiTile: new THREE.BoxGeometry(0.17, 0.022, 0.11),
+  paintPatch: new THREE.CylinderGeometry(0.13, 0.15, 0.02, 10),
+  dustPuff: new THREE.DodecahedronGeometry(0.11, 0),
+  sparkStar: new THREE.OctahedronGeometry(0.11, 0),
+  smokeBall: new THREE.IcosahedronGeometry(0.18, 1),
+  mugBody: new THREE.CylinderGeometry(0.15, 0.13, 0.28, 14),
+  bookBox: new THREE.BoxGeometry(0.26, 0.09, 0.36),
+  standingBook: new THREE.BoxGeometry(0.09, 0.38, 0.27),
+  cushion: new THREE.BoxGeometry(0.46, 0.16, 0.44),
+  blockToy: new THREE.BoxGeometry(0.22, 0.22, 0.22),
+  paintBottle: new THREE.CylinderGeometry(0.12, 0.14, 0.34, 12),
+  giftBox: new THREE.BoxGeometry(0.36, 0.32, 0.36),
+  flowerCluster: new THREE.DodecahedronGeometry(0.2, 1)
+};
+
+/* ============================================================================
+ * 6. ワールドコンテナ＆リセット可能なゲーム状態管理
+ * ============================================================================ */
+const worldGroup = new THREE.Group();
+scene.add(worldGroup);
+
+const GAME_BOUNDS = {
+  room1MinX: -8.3,
+  room1MaxX: 2.35,   // 隣室ドア突破前は X=2.35 が東壁境界
+  room2MaxX: 14.3,   // 隣室突破後は X=14.3 まで拡張
+  minZ: -5.7,
+  maxZ: 5.7
+};
+
+let worldState = null;
+
+/* ============================================================================
+ * 7. 主役：丸型お掃除ロボット＋背中3連ロケット花火メッシュ構築
+ * ============================================================================ */
+function buildRobotMesh() {
+  const root = new THREE.Group();
+
+  // 転倒・傾きアニメーション用ピボット
+  const tiltPivot = new THREE.Group();
+  tiltPivot.position.y = 0.24;
+  root.add(tiltPivot);
+
+  // メイン円盤ボディ
+  const chassis = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.8, 0.28, 32), MAT.robotBody);
+  chassis.castShadow = true;
+  chassis.receiveShadow = true;
+  tiltPivot.add(chassis);
+
+  // 上面アクセントリング
+  const topPlate = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.6, 0.05, 28), MAT.robotAccent);
+  topPlate.position.y = 0.15;
+  topPlate.castShadow = true;
+  tiltPivot.add(topPlate);
+
+  // 前面バンパー
+  const bumper = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.82, 0.82, 0.18, 24, 1, false, -Math.PI * 0.45, Math.PI * 0.9),
+    MAT.robotBumper
+  );
+  bumper.rotation.y = Math.PI * 0.5;
+  bumper.castShadow = true;
+  tiltPivot.add(bumper);
+
+  // ノンバーバル幾何学LEDアイ（文字を使わず表情を伝える3状態切替メッシュ）
+  const eyesGroup = new THREE.Group();
+  eyesGroup.position.set(0.62, 0.14, 0);
+  tiltPivot.add(eyesGroup);
+
+  const eyeMatHappy = new THREE.MeshBasicMaterial({ color: 0x00f5d4 });
+  const eyeMatSleep = new THREE.MeshBasicMaterial({ color: 0x94a3b8 });
+  const eyeMatDizzy = new THREE.MeshBasicMaterial({ color: 0xffbe0b });
+
+  const happyEyes = new THREE.Group();
+  [-0.2, 0.2].forEach(zOff => {
+    const arch = new THREE.Mesh(new THREE.TorusGeometry(0.08, 0.026, 8, 14, Math.PI), eyeMatHappy);
+    arch.position.set(0, 0.02, zOff);
+    arch.rotation.y = Math.PI * 0.5;
+    happyEyes.add(arch);
+  });
+  eyesGroup.add(happyEyes);
+
+  const sleepyEyes = new THREE.Group();
+  [-0.2, 0.2].forEach(zOff => {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.03, 0.15), eyeMatSleep);
+    bar.position.set(0, 0.02, zOff);
+    sleepyEyes.add(bar);
+  });
+  sleepyEyes.visible = false;
+  eyesGroup.add(sleepyEyes);
+
+  const dizzyEyes = new THREE.Group();
+  [-0.2, 0.2].forEach(zOff => {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.024, 8, 16), eyeMatDizzy);
+    ring.position.set(0, 0.03, zOff);
+    ring.rotation.y = Math.PI * 0.5;
+    dizzyEyes.add(ring);
+  });
+  dizzyEyes.visible = false;
+  eyesGroup.add(dizzyEyes);
+
+  // 底面パーツ（過負荷で仰向けにひっくり返ったときに空転するのがはっきり見える！）
+  const wheels = [];
+  [-0.46, 0.46].forEach(zOff => {
+    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.12, 16), MAT.tireRubber);
+    wheel.rotation.x = Math.PI * 0.5;
+    wheel.position.set(0, -0.09, zOff);
+    tiltPivot.add(wheel);
+    wheels.push(wheel);
+  });
+  const rollerBrush = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.08, 0.08, 0.62, 12),
+    new THREE.MeshStandardMaterial({ color: 0xff9f1c, roughness: 0.5 })
+  );
+  rollerBrush.rotation.x = Math.PI * 0.5;
+  rollerBrush.position.set(0.12, -0.12, 0);
+  tiltPivot.add(rollerBrush);
+
+  // 左右の回転サイドブラシ
+  const sideBrushes = [];
+  [-0.44, 0.44].forEach(zOff => {
+    const sb = new THREE.Group();
+    sb.position.set(0.45, -0.13, zOff);
+    for (let b = 0; b < 3; b++) {
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.02, 0.035), MAT.rocketWhite);
+      arm.rotation.y = (b * Math.PI * 2) / 3;
+      arm.position.x = Math.cos(arm.rotation.y) * 0.14;
+      arm.position.z = Math.sin(arm.rotation.y) * 0.14;
+      sb.add(arm);
+    }
+    tiltPivot.add(sb);
+    sideBrushes.push(sb);
+  });
+
+  // 背中の3連ロケット花火ランチャー
+  const rocketMount = new THREE.Group();
+  rocketMount.position.set(-0.12, 0.24, 0);
+  rocketMount.rotation.z = 0.34; // 後方斜め噴射角
+  tiltPivot.add(rocketMount);
+
+  const rocketTubes = [];
+  const rocketOffsets = [
+    { y: 0.14, z: 0, scale: 1.12 },
+    { y: 0.02, z: -0.22, scale: 0.9 },
+    { y: 0.02, z: 0.22, scale: 0.9 }
+  ];
+  rocketOffsets.forEach(cfg => {
+    const rGroup = new THREE.Group();
+    rGroup.position.set(0, cfg.y, cfg.z);
+    rGroup.scale.setScalar(cfg.scale);
+
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.68, 16), MAT.rocketRed);
+    tube.rotation.z = Math.PI * 0.5;
+    tube.castShadow = true;
+    rGroup.add(tube);
+    rocketTubes.push(tube);
+
+    // 白ストライプリング
+    [-0.16, 0.06].forEach(xStripe => {
+      const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.135, 0.09, 16), MAT.rocketWhite);
+      stripe.rotation.z = Math.PI * 0.5;
+      stripe.position.x = xStripe;
+      rGroup.add(stripe);
+    });
+
+    // 先端コーン
+    const cone = new THREE.Mesh(
+      new THREE.ConeGeometry(0.155, 0.24, 16),
+      new THREE.MeshStandardMaterial({ color: 0xffbe0b, roughness: 0.3 })
+    );
+    cone.rotation.z = -Math.PI * 0.5;
+    cone.position.x = 0.44;
+    cone.castShadow = true;
+    rGroup.add(cone);
+
+    rocketMount.add(rGroup);
+  });
+
+  // 導火線と先端のパチパチ火花
+  const fuseCord = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.022, 0.022, 0.26, 8),
+    new THREE.MeshStandardMaterial({ color: 0xd4a373 })
+  );
+  fuseCord.rotation.z = Math.PI * 0.4;
+  fuseCord.position.set(-0.46, 0.12, 0);
+  rocketMount.add(fuseCord);
+
+  const fuseSpark = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.11, 0),
+    new THREE.MeshBasicMaterial({ color: 0xffee55 })
+  );
+  fuseSpark.position.set(-0.58, 0.09, 0);
+  rocketMount.add(fuseSpark);
+
+  // 状態1（FIZZLE_WHIFF：不発）専用3D表示要素：灰色スモークリング＆頭上再点火ハロー
+  const fizzleGroup = new THREE.Group();
+  const smokeRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.28, 0.075, 10, 20),
+    new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.9, transparent: true, opacity: 0.85 })
+  );
+  smokeRing.rotation.x = Math.PI * 0.5;
+  smokeRing.position.set(-0.42, 0.72, 0);
+  fizzleGroup.add(smokeRing);
+
+  const reigniteHalo = new THREE.Group();
+  reigniteHalo.position.set(0, 1.05, 0);
+  for (let i = 0; i < 4; i++) {
+    const sp = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.09, 0),
+      new THREE.MeshBasicMaterial({ color: 0xffbe0b })
+    );
+    sp.position.set(Math.cos((i * Math.PI) / 2) * 0.34, 0, Math.sin((i * Math.PI) / 2) * 0.34);
+    reigniteHalo.add(sp);
+  }
+  fizzleGroup.add(reigniteHalo);
+  fizzleGroup.visible = false;
+  root.add(fizzleGroup);
+
+  // 状態3（OVERLOAD_FLIP：過負荷転倒）専用3D表示要素：頭上回転スターリング
+  const dizzyGroup = new THREE.Group();
+  dizzyGroup.position.set(0, 1.15, 0);
+  for (let i = 0; i < 5; i++) {
+    const star = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.13, 0),
+      new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0xffbe0b : 0xff4d6d })
+    );
+    const a = (i / 5) * Math.PI * 2;
+    star.position.set(Math.cos(a) * 0.55, 0, Math.sin(a) * 0.55);
+    dizzyGroup.add(star);
+  }
+  dizzyGroup.visible = false;
+  root.add(dizzyGroup);
+
+  // 蓄積②コンテナ：ロボット車体に貼り付いて残り続ける紙吹雪・絵の具汚れ・綿ボコリ
+  const attachmentContainer = new THREE.Group();
+  tiltPivot.add(attachmentContainer);
+
+  // 粘着絵の具コーティング中のオーラリング
+  const stickyRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.84, 0.98, 28),
+    new THREE.MeshBasicMaterial({ color: 0xff006e, side: THREE.DoubleSide, transparent: true, opacity: 0.65 })
+  );
+  stickyRing.rotation.x = -Math.PI * 0.5;
+  stickyRing.position.y = 0.03;
+  stickyRing.visible = false;
+  root.add(stickyRing);
+
+  return {
+    root,
+    tiltPivot,
+    rocketMount,
+    rocketTubes,
+    fuseSpark,
+    wheels,
+    rollerBrush,
+    sideBrushes,
+    happyEyes,
+    sleepyEyes,
+    dizzyEyes,
+    fizzleGroup,
+    smokeRing,
+    reigniteHalo,
+    dizzyGroup,
+    attachmentContainer,
+    stickyRing
+  };
+}
+
+/* ============================================================================
+ * 8. 3Dエイミングガイド（ドラッグ方向矢印＋3段階色分けパワーリング）
+ * ============================================================================ */
+function buildAimGuide3D() {
+  const group = new THREE.Group();
+  group.visible = false;
+
+  const ringMat = new THREE.MeshBasicMaterial({ color: 0xffbe0b, side: THREE.DoubleSide, transparent: true, opacity: 0.85 });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.92, 1.12, 36), ringMat);
+  ring.rotation.x = -Math.PI * 0.5;
+  ring.position.y = 0.04;
+  group.add(ring);
+
+  const shaftMat = new THREE.MeshBasicMaterial({ color: 0xffbe0b, transparent: true, opacity: 0.88 });
+  const shaft = new THREE.Mesh(new THREE.BoxGeometry(1, 0.04, 0.22), shaftMat);
+  shaft.position.y = 0.05;
+  group.add(shaft);
+
+  const head = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.55, 12), shaftMat);
+  head.rotation.z = -Math.PI * 0.5;
+  head.position.y = 0.05;
+  group.add(head);
+
+  return { group, ring, ringMat, shaft, head, shaftMat };
+}
+
+/* ============================================================================
+ * 9. 2部屋の建築メッシュ＋家具＋152個の実在3Dオブジェクト生成
+ * ============================================================================ */
+function createPropMeshByType(type, colorIdx) {
+  const mat = colorMaterials[colorIdx % colorMaterials.length];
+  if (type === 'mug') {
+    const g = new THREE.Group();
+    const cup = new THREE.Mesh(SHARED_GEO.mugBody, mat);
+    cup.castShadow = true;
+    cup.receiveShadow = true;
+    g.add(cup);
+    return { mesh: g, radius: 0.17 };
+  }
+  if (type === 'book') {
+    const m = new THREE.Mesh(SHARED_GEO.bookBox, mat);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    return { mesh: m, radius: 0.18 };
+  }
+  if (type === 'standingBook') {
+    const m = new THREE.Mesh(SHARED_GEO.standingBook, mat);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    return { mesh: m, radius: 0.18 };
+  }
+  if (type === 'cushion') {
+    const m = new THREE.Mesh(SHARED_GEO.cushion, mat);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    return { mesh: m, radius: 0.22 };
+  }
+  if (type === 'paintBottle') {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(SHARED_GEO.paintBottle, shinyPaintMaterials[colorIdx % shinyPaintMaterials.length]);
+    body.castShadow = true;
+    g.add(body);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.1, 10), MAT.rocketWhite);
+    cap.position.y = 0.21;
+    g.add(cap);
+    return { mesh: g, radius: 0.18 };
+  }
+  if (type === 'giftBox') {
+    const g = new THREE.Group();
+    const box = new THREE.Mesh(SHARED_GEO.giftBox, mat);
+    box.castShadow = true;
+    box.receiveShadow = true;
+    g.add(box);
+    const ribbon = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.34, 0.08), MAT.rocketWhite);
+    g.add(ribbon);
+    return { mesh: g, radius: 0.21 };
+  }
+  if (type === 'flower') {
+    const m = new THREE.Mesh(SHARED_GEO.flowerCluster, mat);
+    m.castShadow = true;
+    return { mesh: m, radius: 0.19 };
+  }
+  // blockToy
+  const m = new THREE.Mesh(SHARED_GEO.blockToy, mat);
+  m.castShadow = true;
+  m.receiveShadow = true;
+  return { mesh: m, radius: 0.16 };
+}
+
+function buildWorld() {
+  // 既存ワールドをクリア
+  while (worldGroup.children.length > 0) {
+    worldGroup.remove(worldGroup.children[0]);
+  }
+
+  // --- 床と建築（Room 1: X[-9, 3], Room 2: X[3, 15], Z[-6.4, 6.4]） ---
+  const floor1 = new THREE.Mesh(new THREE.BoxGeometry(12, 0.4, 12.8), MAT.woodFloor);
+  floor1.position.set(-3, -0.2, 0);
+  floor1.receiveShadow = true;
+  worldGroup.add(floor1);
+
+  const floor2 = new THREE.Mesh(new THREE.BoxGeometry(12, 0.4, 12.8), MAT.tileFloor);
+  floor2.position.set(9, -0.2, 0);
+  floor2.receiveShadow = true;
+  worldGroup.add(floor2);
+
+  // ラグマット（Room 1 & Room 2）
+  const rug1 = new THREE.Mesh(
+    new THREE.CylinderGeometry(2.5, 2.5, 0.03, 36),
+    new THREE.MeshStandardMaterial({ color: 0xffe5ec, roughness: 0.88 })
+  );
+  rug1.position.set(-3.0, 0.015, 0.2);
+  rug1.receiveShadow = true;
+  worldGroup.add(rug1);
+
+  const rug2 = new THREE.Mesh(
+    new THREE.BoxGeometry(4.6, 0.03, 5.2),
+    new THREE.MeshStandardMaterial({ color: 0xfff1cc, roughness: 0.86 })
+  );
+  rug2.position.set(9.2, 0.015, 0);
+  rug2.receiveShadow = true;
+  worldGroup.add(rug2);
+
+  // 奥壁・左右壁・手前ローカット巾木
+  const backWall1 = new THREE.Mesh(new THREE.BoxGeometry(12, 3.8, 0.35), MAT.wallRoom1);
+  backWall1.position.set(-3, 1.9, -6.4);
+  backWall1.receiveShadow = true;
+  worldGroup.add(backWall1);
+
+  const backWall2 = new THREE.Mesh(new THREE.BoxGeometry(12, 3.8, 0.35), MAT.wallRoom2);
+  backWall2.position.set(9, 1.9, -6.4);
+  backWall2.receiveShadow = true;
+  worldGroup.add(backWall2);
+
+  // 窓枠（奥壁から太陽の自然光が差し込む演出）
+  [-4.5, 8.5].forEach(wx => {
+    const winGlass = new THREE.Mesh(
+      new THREE.BoxGeometry(3.2, 1.7, 0.12),
+      new THREE.MeshBasicMaterial({ color: 0xfffbe6 })
+    );
+    winGlass.position.set(wx, 2.2, -6.22);
+    worldGroup.add(winGlass);
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.12, 0.22), MAT.trimWood);
+    frame.position.set(wx, 1.32, -6.2);
+    worldGroup.add(frame);
+  });
+
+  const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.35, 3.8, 13.1), MAT.wallRoom1);
+  leftWall.position.set(-9.0, 1.9, 0);
+  leftWall.receiveShadow = true;
+  worldGroup.add(leftWall);
+
+  const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.35, 3.8, 13.1), MAT.wallRoom2);
+  rightWall.position.set(15.0, 1.9, 0);
+  rightWall.receiveShadow = true;
+  worldGroup.add(rightWall);
+
+  // 手前側はカメラ視界を遮らないローボード巾木
+  const frontCurb = new THREE.Mesh(new THREE.BoxGeometry(24.3, 0.42, 0.3), MAT.trimWood);
+  frontCurb.position.set(3, 0.21, 6.4);
+  worldGroup.add(frontCurb);
+
+  // Room 1 と Room 2 の仕切り壁（X = 3.0、中央 Z[-1.7, 1.7] が両開きドア開口部）
+  const partNorth = new THREE.Mesh(new THREE.BoxGeometry(0.36, 3.8, 4.7), MAT.wallRoom1);
+  partNorth.position.set(3.0, 1.9, -4.05);
+  partNorth.castShadow = true;
+  partNorth.receiveShadow = true;
+  worldGroup.add(partNorth);
+
+  const partSouth = new THREE.Mesh(new THREE.BoxGeometry(0.36, 3.8, 4.7), MAT.wallRoom1);
+  partSouth.position.set(3.0, 1.9, 4.05);
+  partSouth.castShadow = true;
+  partSouth.receiveShadow = true;
+  worldGroup.add(partSouth);
+
+  const partHeader = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.9, 3.4), MAT.wallRoom1);
+  partHeader.position.set(3.0, 3.35, 0);
+  worldGroup.add(partHeader);
+
+  // --- 第3段階：隣室への両開きドア（2枚） ---
+  const doorPanels = [];
+  [-0.84, 0.84].forEach((zCenter, idx) => {
+    const panelGroup = new THREE.Group();
+    panelGroup.position.set(3.0, 1.45, zCenter);
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.85, 1.62), MAT.doorWood);
+    slab.castShadow = true;
+    slab.receiveShadow = true;
+    panelGroup.add(slab);
+
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 12), MAT.goldKnob);
+    knob.position.set(-0.14, -0.1, idx === 0 ? 0.58 : -0.58);
+    panelGroup.add(knob);
+
+    worldGroup.add(panelGroup);
+    doorPanels.push({
+      mesh: panelGroup,
+      baseZ: zCenter,
+      vx: 0, vy: 0, vz: 0,
+      rotX: 0, rotZ: 0,
+      fallen: false
+    });
+  });
+
+  // ドア解放時のゴールデン光漏れ＆ターゲットリング（文字なしサイン）
+  const doorBeacon = new THREE.Group();
+  doorBeacon.position.set(2.75, 0.05, 0);
+  const doorGlowBeam = new THREE.Mesh(
+    new THREE.ConeGeometry(1.9, 3.4, 20, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xffe066, transparent: true, opacity: 0.28, side: THREE.DoubleSide })
+  );
+  doorGlowBeam.rotation.z = Math.PI * 0.5;
+  doorGlowBeam.position.set(-1.1, 1.3, 0);
+  doorBeacon.add(doorGlowBeam);
+
+  const doorTargetRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.95, 1.25, 28),
+    new THREE.MeshBasicMaterial({ color: 0xffbe0b, side: THREE.DoubleSide })
+  );
+  doorTargetRing.rotation.x = -Math.PI * 0.5;
+  doorTargetRing.position.set(-0.7, 0.03, 0);
+  doorBeacon.add(doorTargetRing);
+  doorBeacon.visible = false;
+  worldGroup.add(doorBeacon);
+
+  // --- 家具リスト＆小物リスト ---
+  const lightTables = [];
+  const props = [];
+  const heavyUnits = [];
+
+  // ヘルパー：第1段階・隣室のローテーブル／シェルフ作成＆上部に小物を配置
+  function addShelfTable(x, z, w, h, d, mat, roomIndex, propSpecs) {
+    const unitGroup = new THREE.Group();
+    unitGroup.position.set(x, 0, z);
+
+    const topMesh = new THREE.Mesh(new THREE.BoxGeometry(w, 0.14, d), mat);
+    topMesh.position.y = h;
+    topMesh.castShadow = true;
+    topMesh.receiveShadow = true;
+    unitGroup.add(topMesh);
+
+    // 4本脚
+    const legGeo = new THREE.CylinderGeometry(0.07, 0.06, h, 10);
+    [[-w * 0.42, -d * 0.4], [w * 0.42, -d * 0.4], [-w * 0.42, d * 0.4], [w * 0.42, d * 0.4]].forEach(([lx, lz]) => {
+      const leg = new THREE.Mesh(legGeo, MAT.darkMetal);
+      leg.position.set(lx, h * 0.5, lz);
+      leg.castShadow = true;
+      unitGroup.add(leg);
+    });
+
+    worldGroup.add(unitGroup);
+
+    const shelfObj = {
+      id: `shelf_${lightTables.length}`,
+      roomIndex,
+      mesh: unitGroup,
+      x, z,
+      halfW: w * 0.5,
+      halfD: d * 0.5,
+      topY: h + 0.07,
+      shakeX: 0,
+      shakeZ: 0,
+      state: 'INTACT',
+      items: []
+    };
+    lightTables.push(shelfObj);
+
+    // 棚の上に小物を整然と並べる
+    const count = propSpecs.length;
+    const cols = Math.ceil(Math.sqrt(count * (w / d)));
+    const rows = Math.ceil(count / cols);
+    propSpecs.forEach((spec, i) => {
+      const c = i % cols;
+      const r = Math.floor(i / cols);
+      const localX = (cols === 1 ? 0 : (c / (cols - 1) - 0.5) * (w * 0.72));
+      const localZ = (rows === 1 ? 0 : (r / (rows - 1) - 0.5) * (d * 0.68));
+      const { mesh, radius } = createPropMeshByType(spec.type, spec.colorIdx);
+      const py = shelfObj.topY + radius * 0.85;
+      mesh.position.set(x + localX, py, z + localZ);
+      mesh.rotation.y = (i * 0.6) % (Math.PI * 2);
+      worldGroup.add(mesh);
+
+      const propObj = {
+        mesh,
+        type: spec.type,
+        colorIdx: spec.colorIdx,
+        roomIndex,
+        radius,
+        state: 'ON_SHELF', // 'ON_SHELF' -> 'FALLING' -> 'SCATTERED_ON_FLOOR' / 'BURST_ON_FLOOR'
+        parentShelf: shelfObj,
+        vx: 0, vy: 0, vz: 0,
+        avx: 0, avy: 0, avz: 0
+      };
+      props.push(propObj);
+      shelfObj.items.push(propObj);
+    });
+  }
+
+  // --- Room 1: 第1段階の小物 計48個（6基のテーブル・ローシェルフに8個ずつ高密度配置！） ---
+  // 内訳厳守：mug 10, book 14, blockToy 10, cushion 8, paintBottle 6 => 合計 48個
+  const room1PropQueue = [
+    ...Array(10).fill('mug'),
+    ...Array(14).fill('book'),
+    ...Array(10).fill('blockToy'),
+    ...Array(8).fill('cushion'),
+    ...Array(6).fill('paintBottle')
+  ];
+  // カラフルにバランス良く分散配置
+  const room1ShelvesLayout = [
+    { x: -5.8, z: -3.2, w: 2.5, h: 0.88, d: 1.4, mat: MAT.shelfWood },
+    { x: -1.2, z: -3.5, w: 2.6, h: 0.86, d: 1.4, mat: MAT.shelfWhite },
+    { x: -6.2, z:  0.8, w: 1.6, h: 0.85, d: 2.5, mat: MAT.shelfWhite },
+    { x: -5.5, z:  4.1, w: 2.5, h: 0.85, d: 1.4, mat: MAT.shelfWood },
+    { x: -0.9, z:  4.0, w: 2.6, h: 0.88, d: 1.4, mat: MAT.shelfWood },
+    { x:  0.5, z:  0.2, w: 1.7, h: 0.78, d: 2.2, mat: MAT.shelfWhite }
+  ];
+  room1ShelvesLayout.forEach((layout, sIdx) => {
+    const batch = [];
+    for (let k = 0; k < 8; k++) {
+      // 均等にインターリーブ抽出して各棚に絵の具ボトルやカップが混ざるようにする
+      const qIdx = (sIdx + k * 6);
+      batch.push({ type: room1PropQueue[qIdx], colorIdx: qIdx });
+    }
+    addShelfTable(layout.x, layout.z, layout.w, layout.h, layout.d, layout.mat, 1, batch);
+  });
+
+  // --- ヘルパー：第2段階・隣室の大型品（本棚 / 台座付き特大花瓶）作成 ---
+  function addHeavyBookcase(x, z, rotY, roomIndex, innerBookCount) {
+    const pivot = new THREE.Group();
+    pivot.position.set(x, 0, z);
+    pivot.rotation.y = rotY;
+
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.85, 2.55, 0.72), MAT.shelfWood);
+    body.position.y = 1.275;
+    body.castShadow = true;
+    body.receiveShadow = true;
+    pivot.add(body);
+
+    // 棚板の視覚ディテール（内蔵ダミー本列、転倒時に実在物理本メッシュとして雪崩放出！）
+    const visualRows = new THREE.Group();
+    for (let r = 0; r < 3; r++) {
+      const slot = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.58, 0.52), MAT.darkMetal);
+      slot.position.set(0, 0.55 + r * 0.74, 0.12);
+      pivot.add(slot);
+      for (let b = 0; b < 5; b++) {
+        const vb = new THREE.Mesh(
+          new THREE.BoxGeometry(0.24, 0.48, 0.44),
+          colorMaterials[(r * 5 + b + roomIndex) % colorMaterials.length]
+        );
+        vb.position.set(-0.56 + b * 0.28, 0.54 + r * 0.74, 0.16);
+        visualRows.add(vb);
+      }
+    }
+    pivot.add(visualRows);
+
+    // ロック解除（DESTABILIZED_WOBBLING）時の足元ショックリング
+    const alertRing = new THREE.Mesh(
+      new THREE.RingGeometry(1.05, 1.32, 28),
+      new THREE.MeshBasicMaterial({ color: 0xff9f1c, side: THREE.DoubleSide })
+    );
+    alertRing.rotation.x = -Math.PI * 0.5;
+    alertRing.position.y = 0.03;
+    alertRing.visible = false;
+    pivot.add(alertRing);
+
+    worldGroup.add(pivot);
+
+    heavyUnits.push({
+      kind: 'bookcase',
+      roomIndex,
+      mesh: pivot,
+      visualInner: visualRows,
+      alertRing,
+      x, z,
+      halfW: 1.0,
+      halfD: 0.65,
+      innerCount: innerBookCount,
+      innerPropType: 'standingBook',
+      state: 'LOCKED_STABLE', // 'LOCKED_STABLE' -> 'DESTABILIZED_WOBBLING' -> 'TOPPLED_AVALANCHE'
+      fallAngle: 0,
+      fallAxisX: 0,
+      fallAxisZ: 1,
+      wobblePhase: Math.random() * Math.PI * 2
+    });
+  }
+
+  function addHeavyGrandVase(x, z, roomIndex, innerFlowerCount, pinkVariant = false) {
+    const pivot = new THREE.Group();
+    pivot.position.set(x, 0, z);
+
+    // 台座コラム
+    const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.54, 1.05, 18), MAT.shelfWhite);
+    pedestal.position.y = 0.525;
+    pedestal.castShadow = true;
+    pedestal.receiveShadow = true;
+    pivot.add(pedestal);
+
+    // 特大陶器花瓶（旋回体Latheで本格花瓶フォルム）
+    const points = [
+      new THREE.Vector2(0.01, 0),
+      new THREE.Vector2(0.32, 0.02),
+      new THREE.Vector2(0.48, 0.42),
+      new THREE.Vector2(0.24, 0.88),
+      new THREE.Vector2(0.36, 1.12)
+    ];
+    const vaseGeo = new THREE.LatheGeometry(points, 20);
+    const vaseMesh = new THREE.Mesh(vaseGeo, pinkVariant ? MAT.ceramicVasePink : MAT.ceramicVase);
+    vaseMesh.position.y = 1.05;
+    vaseMesh.castShadow = true;
+    pivot.add(vaseMesh);
+
+    // 花瓶上部のカラフル花束クラスタ
+    const bouquet = new THREE.Group();
+    bouquet.position.y = 2.25;
+    for (let f = 0; f < 5; f++) {
+      const fl = new THREE.Mesh(SHARED_GEO.flowerCluster, colorMaterials[(f * 2 + 1) % colorMaterials.length]);
+      const a = (f / 5) * Math.PI * 2;
+      fl.position.set(Math.cos(a) * 0.22, (f % 2) * 0.12, Math.sin(a) * 0.22);
+      bouquet.add(fl);
+    }
+    pivot.add(bouquet);
+
+    const alertRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.82, 1.08, 28),
+      new THREE.MeshBasicMaterial({ color: 0xff4d6d, side: THREE.DoubleSide })
+    );
+    alertRing.rotation.x = -Math.PI * 0.5;
+    alertRing.position.y = 0.03;
+    alertRing.visible = false;
+    pivot.add(alertRing);
+
+    worldGroup.add(pivot);
+
+    heavyUnits.push({
+      kind: 'grandVase',
+      roomIndex,
+      mesh: pivot,
+      visualInner: bouquet,
+      alertRing,
+      x, z,
+      halfW: 0.72,
+      halfD: 0.72,
+      innerCount: innerFlowerCount,
+      innerPropType: 'flower',
+      state: 'LOCKED_STABLE',
+      fallAngle: 0,
+      fallAxisX: 1,
+      fallAxisZ: 0,
+      wobblePhase: Math.random() * Math.PI * 2
+    });
+  }
+
+  // --- Room 1: 第2段階の大型品 計6基（大型本棚3基×内蔵8冊＝24冊 ＋ 特大花瓶3基×内蔵4房＝12房 → 内蔵計36個） ---
+  addHeavyBookcase(-7.4, -5.55, 0, 1, 8);
+  addHeavyBookcase(-3.4, -5.55, 0, 1, 8);
+  addHeavyBookcase(-8.15, -1.6, Math.PI * 0.5, 1, 8);
+
+  addHeavyGrandVase(1.2, -4.5, 1, 4, false);
+  addHeavyGrandVase(1.2,  4.5, 1, 4, true);
+  addHeavyGrandVase(-8.0, 3.3, 1, 4, false);
+
+  // --- Room 2（隣のピカピカの部屋）：小物36個 ＋ 大型品4基（内蔵24個） ---
+  const room2PropQueue = [
+    ...Array(6).fill('paintBottle'),
+    ...Array(12).fill('mug'),
+    ...Array(10).fill('book'),
+    ...Array(8).fill('giftBox')
+  ];
+  const room2ShelvesLayout = [
+    { x:  6.2, z: -3.2, w: 2.5, h: 0.88, d: 1.4, mat: MAT.shelfWhite },
+    { x: 11.4, z: -3.2, w: 2.5, h: 0.88, d: 1.4, mat: MAT.shelfWood },
+    { x:  9.0, z:  0.0, w: 2.6, h: 0.82, d: 2.0, mat: MAT.shelfWhite },
+    { x:  6.2, z:  3.5, w: 2.5, h: 0.88, d: 1.4, mat: MAT.shelfWood },
+    { x: 11.4, z:  3.5, w: 2.5, h: 0.88, d: 1.4, mat: MAT.shelfWhite },
+    { x: 13.4, z:  0.0, w: 1.5, h: 0.86, d: 2.5, mat: MAT.shelfWhite }
+  ];
+  room2ShelvesLayout.forEach((layout, sIdx) => {
+    const batch = [];
+    for (let k = 0; k < 6; k++) {
+      const qIdx = sIdx + k * 6;
+      batch.push({ type: room2PropQueue[qIdx], colorIdx: qIdx + 3 });
+    }
+    addShelfTable(layout.x, layout.z, layout.w, layout.h, layout.d, layout.mat, 2, batch);
+  });
+
+  // 隣室の大型品4基（内蔵 8+8+4+4 = 24個）
+  addHeavyBookcase(7.2, -5.55, 0, 2, 8);
+  addHeavyBookcase(11.6, -5.55, 0, 2, 8);
+  addHeavyGrandVase(5.2, 0.0, 2, 4, true);
+  addHeavyGrandVase(13.6, -4.4, 2, 4, false);
+
+  // ロボット＆3Dエイムガイド配置
+  const robotView = buildRobotMesh();
+  robotView.root.position.set(-3.2, 0, 0.5);
+  worldGroup.add(robotView.root);
+
+  const aimGuide = buildAimGuide3D();
+  worldGroup.add(aimGuide.group);
+
+  // 蓄積①＆エフェクト用コンテナ
+  const floorDebrisGroup = new THREE.Group();
+  worldGroup.add(floorDebrisGroup);
+
+  const transientParticlesGroup = new THREE.Group();
+  worldGroup.add(transientParticlesGroup);
+
+  return {
+    stage: 1, // 1 -> 2 -> 3
+    doorState: 'SEALED', // 'SEALED' -> 'CRACKED_RATTLING' -> 'BREACHED_OPEN'
+    doorPanels,
+    doorBeacon,
+    doorTargetRing,
+    lightTables,
+    props,
+    heavyUnits,
+    paintPuddles: [],       // 要素B：破裂した絵の具ボトルが生成する床面のウェット絵の具パドル
+    floorConfetti: [],      // 蓄積①：床に積もる紙吹雪・綿ボコリ3Dメッシュ
+    robotAttachments: [],   // 蓄積②：ロボット車体に貼り付く紙吹雪・汚れ子メッシュ
+    sparks: [],             // 花火の3D火花パーティクル
+    floorDebrisGroup,
+    transientParticlesGroup,
+    robotView,
+    aimGuide,
+    cameraShake: 0,
+    robot: {
+      x: -3.2,
+      y: 0,
+      z: 0.5,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      yaw: -0.4,
+      burnTimer: 0,
+      heavyStrikeCapable: false,
+      stateId: TERMINAL_STATES.IDLE_READY,
+      lastEvaluatedOutcome: null,
+      fuseLit: true,
+      isFlipped: false,
+      overheated: false,
+      canDragLaunch: true,
+      bodyFlipAngleX: 0,
+      bodyTiltZ: 0,
+      stickyCoatTimer: 0,
+      stickyColorIdx: 0,
+      trackStepDist: 0,
+      visualFlags: {
+        fireworkJetVisible: false,
+        fizzleSmokeRingVisible: false,
+        reigniteSparkHaloVisible: false,
+        overloadDizzyStarsVisible: false,
+        charredTubeMaterial: false,
+        eyeShape: 'HAPPY_ARCH'
+      },
+      allowedNextActions: ['LAUNCH_DRAG']
+    }
+  };
+}
+
+/* ============================================================================
+ * 10. 蓄積（床の散乱山＆車体への紙吹雪・汚れ付着）と花火パーティクル生成
+ * ============================================================================ */
+function spawnFloorConfetti(x, y, z, count = 6, isDust = false) {
+  if (!worldState) return;
+  for (let i = 0; i < count; i++) {
+    let mesh;
+    const colorIdx = Math.floor(Math.random() * colorMaterials.length);
+    if (isDust && Math.random() < 0.45) {
+      mesh = new THREE.Mesh(SHARED_GEO.dustPuff, MAT.cottonDust);
+    } else {
+      mesh = new THREE.Mesh(SHARED_GEO.confettiTile, colorMaterials[colorIdx]);
+    }
+    mesh.position.set(x + (Math.random() - 0.5) * 0.4, Math.max(0.05, y), z + (Math.random() - 0.5) * 0.4);
+    mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+    worldState.floorDebrisGroup.add(mesh);
+
+    const ang = Math.random() * Math.PI * 2;
+    const spd = 1.2 + Math.random() * 4.2;
+    const item = {
+      mesh,
+      colorIdx,
+      isDust,
+      vx: Math.cos(ang) * spd,
+      vy: 1.8 + Math.random() * 3.8,
+      vz: Math.sin(ang) * spd,
+      settled: false
+    };
+    worldState.floorConfetti.push(item);
+
+    // 上限を超えた場合は一番古い紙吹雪を静置固定から入れ替え（ただし360個が常時床に山積み維持）
+    if (worldState.floorConfetti.length > GAME_CONFIG.MAX_FLOOR_CONFETTI_MESHES) {
+      const oldest = worldState.floorConfetti.shift();
+      worldState.floorDebrisGroup.remove(oldest.mesh);
+    }
+  }
+}
+
+function attachDebrisToRobot(kind = 'confetti', preferredColorIdx = -1) {
+  if (!worldState) return;
+  if (worldState.robotAttachments.length >= GAME_CONFIG.MAX_ROBOT_ATTACHED_DEBRIS) return;
+
+  const colorIdx = preferredColorIdx >= 0
+    ? preferredColorIdx
+    : Math.floor(Math.random() * colorMaterials.length);
+
+  let mesh;
+  if (kind === 'paint') {
+    mesh = new THREE.Mesh(SHARED_GEO.paintPatch, shinyPaintMaterials[colorIdx % shinyPaintMaterials.length]);
+  } else if (kind === 'dust') {
+    mesh = new THREE.Mesh(SHARED_GEO.dustPuff, MAT.cottonDust);
+    mesh.scale.setScalar(0.75);
+  } else {
+    mesh = new THREE.Mesh(SHARED_GEO.confettiTile, colorMaterials[colorIdx % colorMaterials.length]);
+  }
+
+  // ロボットの丸い天板・側面・ロケット周りに立体的にランダム付着
+  const theta = Math.random() * Math.PI * 2;
+  const onSide = Math.random() < 0.34;
+  if (onSide) {
+    const r = 0.77;
+    mesh.position.set(Math.cos(theta) * r, -0.02 + Math.random() * 0.22, Math.sin(theta) * r);
+    mesh.rotation.set(Math.random() * 0.6, -theta, Math.PI * 0.5);
+  } else {
+    const r = 0.14 + Math.sqrt(Math.random()) * 0.58;
+    const stackLift = Math.min(0.14, worldState.robotAttachments.length * 0.0009);
+    mesh.position.set(Math.cos(theta) * r, 0.17 + stackLift, Math.sin(theta) * r);
+    mesh.rotation.set((Math.random() - 0.5) * 0.35, Math.random() * Math.PI * 2, (Math.random() - 0.5) * 0.35);
+  }
+
+  worldState.robotView.attachmentContainer.add(mesh);
+  worldState.robotAttachments.push({ mesh, kind, colorIdx });
+}
+
+function spawnFireworkSparks(x, y, z, dirX, dirZ, count = 5, burstAllAround = false) {
+  if (!worldState) return;
+  for (let i = 0; i < count; i++) {
+    const color = PALETTE[Math.floor(Math.random() * PALETTE.length)];
+    const mesh = new THREE.Mesh(
+      SHARED_GEO.sparkStar,
+      new THREE.MeshBasicMaterial({ color })
+    );
+    mesh.position.set(x, y, z);
+    const scale = 0.6 + Math.random() * 0.85;
+    mesh.scale.setScalar(scale);
+    worldState.transientParticlesGroup.add(mesh);
+
+    let vx, vy, vz;
+    if (burstAllAround) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 2.5 + Math.random() * 7.5;
+      vx = Math.cos(a) * spd;
+      vy = 2.5 + Math.random() * 6.5;
+      vz = Math.sin(a) * spd;
+    } else {
+      vx = dirX * (4.5 + Math.random() * 4.5) + (Math.random() - 0.5) * 2.6;
+      vy = 1.2 + Math.random() * 3.0;
+      vz = dirZ * (4.5 + Math.random() * 4.5) + (Math.random() - 0.5) * 2.6;
+    }
+    worldState.sparks.push({ mesh, vx, vy, vz, life: 0.38 + Math.random() * 0.28 });
+  }
+}
+
+function spawnPaintPuddle(x, z, colorIdx) {
+  if (!worldState) return;
+  const group = new THREE.Group();
+  group.position.set(x, 0.016, z);
+  const mat = shinyPaintMaterials[colorIdx % shinyPaintMaterials.length];
+
+  const mainDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.72, 0.02, 20), mat);
+  group.add(mainDisc);
+
+  for (let b = 0; b < 4; b++) {
+    const a = (b / 4) * Math.PI * 2 + Math.random() * 0.7;
+    const drop = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.24, 0.02, 12), mat);
+    drop.position.set(Math.cos(a) * 0.66, 0, Math.sin(a) * 0.66);
+    group.add(drop);
+  }
+  worldState.floorDebrisGroup.add(group);
+  worldState.paintPuddles.push({
+    mesh: group,
+    x, z,
+    radius: 0.85,
+    colorIdx,
+    state: 'WET_ACTIVE'
+  });
+}
+
+/* ============================================================================
+ * 11. 2段階以上の状態伝播ルール（完了条件3：要素A → 要素B → 要素C）
+ * ============================================================================ */
+function evaluateStatePropagation() {
+  if (!worldState) return;
+
+  // 床に散乱した小物カウント（要素Aの状態集計）
+  let scatteredPropsCount = 0;
+  for (const p of worldState.props) {
+    if (p.state === 'SCATTERED_ON_FLOOR' || p.state === 'BURST_ON_FLOOR' || p.state === 'FALLING') {
+      scatteredPropsCount++;
+    }
+  }
+  const coatCount = worldState.robotAttachments.length;
+
+  // 【状態伝播 系統1：第1段階の散乱・車体付着(要素A) → 第2段階大型家具の共振アンロック(要素B) → 第3段階隣室ドア解放(要素C)】
+  if (
+    worldState.stage === 1 &&
+    scatteredPropsCount >= GAME_CONFIG.STAGE2_UNLOCK_FLOOR_MESS &&
+    coatCount >= GAME_CONFIG.STAGE2_UNLOCK_ROBOT_COAT
+  ) {
+    worldState.stage = 2;
+    for (const h of worldState.heavyUnits) {
+      if (h.roomIndex === 1 && h.state === 'LOCKED_STABLE') {
+        h.state = 'DESTABILIZED_WOBBLING';
+        h.alertRing.visible = true;
+      }
+    }
+    sound.playRecoveryPop();
+  }
+
+  // Room 1 大型家具の転倒数を集計（要素Bの状態集計）
+  let toppledRoom1Heavy = 0;
+  for (const h of worldState.heavyUnits) {
+    if (h.roomIndex === 1 && h.state === 'TOPPLED_AVALANCHE') {
+      toppledRoom1Heavy++;
+    }
+  }
+
+  // 要素Bの転倒達成＋散乱蓄積 → 要素C（隣室ドア）が SEALED から CRACKED_RATTLING へ条件発火
+  if (
+    worldState.stage === 2 &&
+    worldState.doorState === 'SEALED' &&
+    toppledRoom1Heavy >= GAME_CONFIG.STAGE3_UNLOCK_HEAVY_TOPPLED &&
+    scatteredPropsCount >= GAME_CONFIG.STAGE3_UNLOCK_FLOOR_MESS
+  ) {
+    worldState.stage = 3;
+    worldState.doorState = 'CRACKED_RATTLING';
+    worldState.doorBeacon.visible = true;
+    sound.playRecoveryPop();
+  }
+
+  // 隣室突破後、さらに散乱が進むと隣室の大型品4基も DESTABILIZED_WOBBLING へ連鎖発火
+  if (
+    worldState.doorState === 'BREACHED_OPEN' &&
+    scatteredPropsCount >= GAME_CONFIG.ROOM2_HEAVY_UNLOCK_MESS
+  ) {
+    for (const h of worldState.heavyUnits) {
+      if (h.roomIndex === 2 && h.state === 'LOCKED_STABLE') {
+        h.state = 'DESTABILIZED_WOBBLING';
+        h.alertRing.visible = true;
+      }
+    }
+  }
+
+  // 【状態伝播 系統2：落下破裂した絵の具ボトル(要素A) → 床ウェット絵の具パドル(要素B) → ロボット粘着染色＆周囲の紙吹雪磁力吸着(要素C)】
+  const r = worldState.robot;
+  for (const puddle of worldState.paintPuddles) {
+    if (puddle.state !== 'WET_ACTIVE') continue;
+    const dx = r.x - puddle.x;
+    const dz = r.z - puddle.z;
+    if (dx * dx + dz * dz < (puddle.radius + 0.65) ** 2) {
+      r.stickyCoatTimer = 5.5;
+      r.stickyColorIdx = puddle.colorIdx;
+      attachDebrisToRobot('paint', puddle.colorIdx);
+    }
+  }
+
+  if (r.stickyCoatTimer > 0) {
+    worldState.robotView.stickyRing.visible = true;
+    worldState.robotView.stickyRing.material.color.setHex(PALETTE[r.stickyColorIdx % PALETTE.length]);
+    // 粘着状態のロボットが走ると、周囲半径2.3mの床の紙吹雪を磁石のように吸い寄せて車体付着物へ変換！
+    for (let i = worldState.floorConfetti.length - 1; i >= 0; i--) {
+      const cf = worldState.floorConfetti[i];
+      const dx = r.x - cf.mesh.position.x;
+      const dz = r.z - cf.mesh.position.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < 5.2 && d2 > 0.25) {
+        cf.mesh.position.x += dx * 0.18;
+        cf.mesh.position.z += dz * 0.18;
+        cf.mesh.position.y += 0.04;
+      } else if (d2 <= 0.45 && worldState.robotAttachments.length < GAME_CONFIG.MAX_ROBOT_ATTACHED_DEBRIS) {
+        worldState.floorDebrisGroup.remove(cf.mesh);
+        worldState.floorConfetti.splice(i, 1);
+        attachDebrisToRobot(cf.isDust ? 'dust' : 'confetti', cf.colorIdx);
+      }
+    }
+  } else {
+    worldState.robotView.stickyRing.visible = false;
+  }
+
+  updateNonVerbalHUD(scatteredPropsCount, toppledRoom1Heavy, coatCount);
+}
+
+/* ============================================================================
+ * 12. ノンバーバルHUD更新（文字・数字ゼロ、アイコンとゲージ幅のみ）
+ * ============================================================================ */
+const elFill1 = document.getElementById('fill-stage1');
+const elFill2 = document.getElementById('fill-stage2');
+const elFill3 = document.getElementById('fill-stage3');
+const elFillCoat = document.getElementById('fill-coat');
+const elPill1 = document.getElementById('pill-stage1');
+const elPill2 = document.getElementById('pill-stage2');
+const elPill3 = document.getElementById('pill-stage3');
+
+function updateNonVerbalHUD(scatteredCount, toppledHeavyRoom1, coatCount) {
+  const p1 = Math.min(100, (scatteredCount / GAME_CONFIG.STAGE2_UNLOCK_FLOOR_MESS) * 100);
+  const p2 = Math.min(100, (toppledHeavyRoom1 / GAME_CONFIG.STAGE3_UNLOCK_HEAVY_TOPPLED) * 100);
+  const p3 = worldState.doorState === 'BREACHED_OPEN'
+    ? 100
+    : (worldState.doorState === 'CRACKED_RATTLING' ? 55 : Math.min(45, (scatteredCount / GAME_CONFIG.STAGE3_UNLOCK_FLOOR_MESS) * 45));
+  const pCoat = Math.min(100, (coatCount / 60) * 100);
+
+  elFill1.style.width = `${p1}%`;
+  elFill2.style.width = `${p2}%`;
+  elFill3.style.width = `${p3}%`;
+  elFillCoat.style.width = `${pCoat}%`;
+
+  elPill1.className = 'stage-pill ' + (worldState.stage > 1 ? 'done' : 'active');
+  elPill2.className = 'stage-pill ' + (worldState.stage > 2 ? 'done' : (worldState.stage === 2 ? 'active' : ''));
+  elPill3.className = 'stage-pill ' + (worldState.doorState === 'BREACHED_OPEN' ? 'done' : (worldState.stage === 3 ? 'active' : ''));
+}
+
+/* ============================================================================
+ * 13. 物理シミュレーション＆衝突・雪崩崩壊ステップ
+ * ============================================================================ */
+function triggerPropFall(prop, impactDirX, impactDirZ, impactSpeed) {
+  if (prop.state !== 'ON_SHELF') return;
+  prop.state = 'FALLING';
+  // 走らせる方向と速さで散らかり方がダイナミックに変化（ゆっくり＝パラパラこぼれる、高速＝扇状に吹き飛ぶ）
+  const heavyHit = impactSpeed >= 12.0;
+  const spreadAngle = Math.atan2(impactDirZ, impactDirX) + (Math.random() - 0.5) * (heavyHit ? 1.45 : 2.4);
+  const throwSpeed = heavyHit ? (4.2 + Math.random() * 5.8) : (1.1 + Math.random() * 1.9);
+
+  prop.vx = Math.cos(spreadAngle) * throwSpeed;
+  prop.vz = Math.sin(spreadAngle) * throwSpeed;
+  prop.vy = heavyHit ? (3.2 + Math.random() * 3.4) : (0.8 + Math.random() * 1.2);
+  prop.avx = (Math.random() - 0.5) * 11;
+  prop.avy = (Math.random() - 0.5) * 11;
+  prop.avz = (Math.random() - 0.5) * 11;
+}
+
+function triggerHeavyAvalanche(heavy, dirX, dirZ) {
+  if (heavy.state !== 'DESTABILIZED_WOBBLING') return;
+  heavy.state = 'TOPPLED_AVALANCHE';
+  heavy.alertRing.visible = false;
+  heavy.visualInner.visible = false;
+
+  // 衝突方向に向かって豪快に90度転倒する回転軸を設定
+  const len = Math.hypot(dirX, dirZ) || 1;
+  heavy.fallAxisX = dirZ / len;
+  heavy.fallAxisZ = -dirX / len;
+
+  worldState.cameraShake = Math.max(worldState.cameraShake, 0.55);
+  sound.playHeavyTopple();
+
+  // 内蔵されていた大量の中身（本棚なら本8冊、特大花瓶なら花房4個）＋大量の紙吹雪を一気に雪崩放出！
+  for (let i = 0; i < heavy.innerCount; i++) {
+    const colorIdx = Math.floor(Math.random() * colorMaterials.length);
+    const { mesh, radius } = createPropMeshByType(heavy.innerPropType, colorIdx);
+    mesh.position.set(
+      heavy.x + (Math.random() - 0.5) * 0.9,
+      1.1 + Math.random() * 1.1,
+      heavy.z + (Math.random() - 0.5) * 0.9
+    );
+    worldGroup.add(mesh);
+
+    const fanAng = Math.atan2(dirZ, dirX) + (Math.random() - 0.5) * 1.6;
+    const spd = 3.5 + Math.random() * 6.5;
+    worldState.props.push({
+      mesh,
+      type: heavy.innerPropType,
+      colorIdx,
+      roomIndex: heavy.roomIndex,
+      radius,
+      state: 'FALLING',
+      parentShelf: null,
+      vx: Math.cos(fanAng) * spd,
+      vy: 2.5 + Math.random() * 4.0,
+      vz: Math.sin(fanAng) * spd,
+      avx: (Math.random() - 0.5) * 12,
+      avy: (Math.random() - 0.5) * 12,
+      avz: (Math.random() - 0.5) * 12
+    });
+  }
+
+  spawnFloorConfetti(heavy.x, 1.4, heavy.z, 22, true);
+  for (let c = 0; c < 4; c++) attachDebrisToRobot(c % 2 === 0 ? 'confetti' : 'dust');
+}
+
+function updateRobotVisualFromFlags(dt, elapsed) {
+  const r = worldState.robot;
+  const rv = worldState.robotView;
+
+  rv.root.position.set(r.x, r.y, r.z);
+  rv.root.rotation.y = -r.yaw;
+
+  // 車体の仰向け反転・傾き補間
+  rv.tiltPivot.rotation.x += (r.bodyFlipAngleX - rv.tiltPivot.rotation.x) * Math.min(1, dt * 14);
+  rv.tiltPivot.rotation.z += (r.bodyTiltZ - rv.tiltPivot.rotation.z) * Math.min(1, dt * 12);
+
+  // 目の表情メッシュ切替（文字なし）
+  rv.happyEyes.visible = r.visualFlags.eyeShape === 'HAPPY_ARCH';
+  rv.sleepyEyes.visible = r.visualFlags.eyeShape === 'SLEEPY_FLAT';
+  rv.dizzyEyes.visible = r.visualFlags.eyeShape === 'DIZZY_SWIRL';
+
+  // 導火線火花とロケット筒のマテリアル状態
+  rv.fuseSpark.visible = r.fuseLit;
+  if (r.fuseLit) {
+    const pulse = 0.8 + Math.sin(elapsed * 28) * 0.35;
+    rv.fuseSpark.scale.setScalar(pulse);
+  }
+  const tubeMat = r.visualFlags.charredTubeMaterial ? MAT.rocketCharred : MAT.rocketRed;
+  for (const tube of rv.rocketTubes) {
+    tube.material = tubeMat;
+  }
+
+  // 不発状態（STATE_FIZZLE_WHIFF）専用メッシュ
+  rv.fizzleGroup.visible = r.visualFlags.fizzleSmokeRingVisible;
+  if (rv.fizzleGroup.visible) {
+    rv.smokeRing.position.y = 0.65 + ((elapsed * 0.55) % 0.55);
+    rv.smokeRing.scale.setScalar(0.85 + ((elapsed * 0.55) % 0.55));
+    rv.reigniteHalo.rotation.y = elapsed * 2.8;
+  }
+
+  // 過負荷転倒状態（STATE_OVERLOAD_FLIP）専用メッシュ＆空転タイヤ
+  rv.dizzyGroup.visible = r.visualFlags.overloadDizzyStarsVisible;
+  if (rv.dizzyGroup.visible) {
+    rv.dizzyGroup.rotation.y = elapsed * 4.2;
+    rv.dizzyEyes.rotation.x = elapsed * 6.0;
+    for (const w of rv.wheels) w.rotation.z += dt * 18; // 裏返しで車輪がクルクル空回り！
+  }
+
+  // 通常走行時のタイヤ＆サイドブラシ回転
+  const speed = Math.hypot(r.vx, r.vz);
+  if (!r.isFlipped) {
+    for (const w of rv.wheels) w.rotation.z -= speed * dt * 3.5;
+    rv.rollerBrush.rotation.z += speed * dt * 5;
+    for (const sb of rv.sideBrushes) sb.rotation.y += (2.5 + speed * 1.4) * dt;
+  }
+}
+
+function stepPhysics(dt, elapsed) {
+  if (!worldState) return;
+  const r = worldState.robot;
+
+  if (r.stickyCoatTimer > 0) {
+    r.stickyCoatTimer = Math.max(0, r.stickyCoatTimer - dt);
+  }
+
+  // 1. ロボットの運動更新（排他的状態ごと）
+  if (r.stateId === TERMINAL_STATES.FIZZLE_WHIFF || r.stateId === TERMINAL_STATES.OVERLOAD_FLIP) {
+    // 自動補正を行わない不成立状態：減速・着地後はその不成立状態のまま完全停止維持
+    r.vx *= Math.pow(0.04, dt);
+    r.vz *= Math.pow(0.04, dt);
+    r.x += r.vx * dt;
+    r.z += r.vz * dt;
+    if (r.y > 0 || r.vy !== 0) {
+      r.vy -= 24 * dt;
+      r.y += r.vy * dt;
+      if (r.y <= 0.08 && r.isFlipped) {
+        r.y = 0.08;
+        r.vy = 0;
+      } else if (r.y <= 0 && !r.isFlipped) {
+        r.y = 0;
+        r.vy = 0;
+      }
+    }
+    fireworkLight.intensity = 0;
+  } else if (r.stateId === TERMINAL_STATES.RAMPAGE_STRIKE) {
+    // 花火噴射暴走中
+    if (r.burnTimer > 0) {
+      r.burnTimer -= dt;
+      const spd = Math.hypot(r.vx, r.vz);
+      const backX = -Math.cos(r.yaw);
+      const backZ = -Math.sin(r.yaw);
+      spawnFireworkSparks(r.x + backX * 0.72, r.y + 0.45, r.z + backZ * 0.72, backX, backZ, 2, false);
+      if (Math.random() < 0.36) {
+        spawnFloorConfetti(r.x + backX * 0.6, 0.35, r.z + backZ * 0.6, 1, false);
+      }
+      fireworkLight.position.set(r.x + backX * 0.6, r.y + 0.9, r.z + backZ * 0.6);
+      fireworkLight.color.setHex(PALETTE[Math.floor(elapsed * 16) % PALETTE.length]);
+      fireworkLight.intensity = 12 + Math.sin(elapsed * 40) * 4;
+
+      // 粘着絵の具コーティング中は床にカラフルなタイヤ走行跡を残す
+      if (r.stickyCoatTimer > 0) {
+        r.trackStepDist += spd * dt;
+        if (r.trackStepDist > 0.55) {
+          r.trackStepDist = 0;
+          const dot = new THREE.Mesh(
+            SHARED_GEO.paintPatch,
+            shinyPaintMaterials[r.stickyColorIdx % shinyPaintMaterials.length]
+          );
+          dot.position.set(r.x, 0.014, r.z);
+          worldState.floorDebrisGroup.add(dot);
+        }
+      }
+    } else {
+      // 噴射終了後の滑走減速 → 停止したら次弾待機へ（これまでの散乱成果はすべて保持）
+      r.vx *= Math.pow(0.14, dt);
+      r.vz *= Math.pow(0.14, dt);
+      fireworkLight.intensity *= 0.85;
+      if (Math.hypot(r.vx, r.vz) < 0.32 && r.y <= 0.01) {
+        r.vx = 0;
+        r.vz = 0;
+        r.stateId = TERMINAL_STATES.IDLE_READY;
+        r.allowedNextActions = ['LAUNCH_DRAG'];
+        fireworkLight.intensity = 0;
+      }
+    }
+
+    // 重力（走行中バーストジャンプ対応）
+    if (r.y > 0 || r.vy > 0) {
+      r.vy -= 24 * dt;
+      r.y += r.vy * dt;
+      if (r.y <= 0) {
+        r.y = 0;
+        r.vy = 0;
+        // 着地衝撃波で周囲の棚の小物を一斉に揺らし落とす！
+        shockwaveAroundRobot(3.4, 13.5);
+      }
+    }
+
+    r.x += r.vx * dt;
+    r.z += r.vz * dt;
+  }
+
+  // 2. 壁および隣室ドアとの境界衝突・突破判定
+  const robotRadius = 0.82;
+  if (r.x - robotRadius < GAME_BOUNDS.room1MinX) {
+    r.x = GAME_BOUNDS.room1MinX + robotRadius;
+    r.vx = Math.abs(r.vx) * 0.82;
+    r.yaw = Math.atan2(r.vz, r.vx);
+  }
+  if (r.z - robotRadius < GAME_BOUNDS.minZ) {
+    r.z = GAME_BOUNDS.minZ + robotRadius;
+    r.vz = Math.abs(r.vz) * 0.82;
+    r.yaw = Math.atan2(r.vz, r.vx);
+  }
+  if (r.z + robotRadius > GAME_BOUNDS.maxZ) {
+    r.z = GAME_BOUNDS.maxZ - robotRadius;
+    r.vz = -Math.abs(r.vz) * 0.82;
+    r.yaw = Math.atan2(r.vz, r.vx);
+  }
+
+  // 仕切り壁（X = 3.0）と隣室ドア突破判定
+  if (worldState.doorState !== 'BREACHED_OPEN') {
+    if (r.x + robotRadius > 2.82) {
+      // ドア開口部（|z| < 1.65）かつ CRACKED_RATTLING 状態で勢いよく体当たりしたらドア突破！
+      const speed = Math.hypot(r.vx, r.vz);
+      if (worldState.doorState === 'CRACKED_RATTLING' && Math.abs(r.z) < 1.75 && speed > 4.5) {
+        worldState.doorState = 'BREACHED_OPEN';
+        worldState.doorBeacon.visible = false;
+        worldState.cameraShake = 0.75;
+        sound.playDoorBreach();
+        spawnFireworkSparks(3.0, 1.2, r.z, 1, 0, 26, true);
+        spawnFloorConfetti(3.3, 1.3, r.z, 30, false);
+        // 両開きドア2枚が隣室側へ豪快に吹き飛んで床に倒れる！
+        worldState.doorPanels.forEach((dp, idx) => {
+          dp.vx = 6.5 + Math.random() * 3.0;
+          dp.vy = 3.2;
+          dp.vz = (idx === 0 ? -2.4 : 2.4);
+        });
+      } else {
+        r.x = 2.82 - robotRadius;
+        r.vx = -Math.abs(r.vx) * 0.82;
+        r.yaw = Math.atan2(r.vz, r.vx);
+      }
+    }
+  } else {
+    // ドア突破後は仕切り壁の北側・南側柱のみ衝突判定し、中央開口部は自由往来可能！
+    if (Math.abs(r.x - 3.0) < robotRadius + 0.18 && Math.abs(r.z) > 1.68) {
+      if (r.x < 3.0) {
+        r.x = 2.82 - robotRadius;
+        r.vx = -Math.abs(r.vx) * 0.8;
+      } else {
+        r.x = 3.18 + robotRadius;
+        r.vx = Math.abs(r.vx) * 0.8;
+      }
+      r.yaw = Math.atan2(r.vz, r.vx);
+    }
+    if (r.x + robotRadius > GAME_BOUNDS.room2MaxX) {
+      r.x = GAME_BOUNDS.room2MaxX - robotRadius;
+      r.vx = -Math.abs(r.vx) * 0.82;
+      r.yaw = Math.atan2(r.vz, r.vx);
+    }
+  }
+
+  // ドアの状態アニメーション（ガタつき or 吹き飛び落下）
+  if (worldState.doorState === 'CRACKED_RATTLING') {
+    worldState.doorPanels.forEach((dp, i) => {
+      dp.mesh.rotation.y = Math.sin(elapsed * 32 + i * 2) * 0.14;
+      dp.mesh.position.x = 3.0 + Math.sin(elapsed * 45 + i) * 0.05;
+    });
+    const pulse = 1 + Math.sin(elapsed * 8) * 0.16;
+    worldState.doorTargetRing.scale.setScalar(pulse);
+  } else if (worldState.doorState === 'BREACHED_OPEN') {
+    worldState.doorPanels.forEach(dp => {
+      if (!dp.fallen) {
+        dp.vy -= 22 * dt;
+        dp.mesh.position.x += dp.vx * dt;
+        dp.mesh.position.y += dp.vy * dt;
+        dp.mesh.position.z += dp.vz * dt;
+        dp.mesh.rotation.z -= 4.2 * dt;
+        if (dp.mesh.position.y <= 0.14) {
+          dp.mesh.position.y = 0.14;
+          dp.mesh.rotation.z = -Math.PI * 0.5;
+          dp.fallen = true;
+        }
+      }
+    });
+  }
+
+  // 3. 第1段階＆隣室テーブル棚との衝突（広めの振動マージンで「走らせれば必ず何かが倒れる」を保証）
+  const robotSpeed = Math.hypot(r.vx, r.vz);
+  for (const shelf of worldState.lightTables) {
+    // 揺れ減衰
+    shelf.shakeX *= Math.pow(0.05, dt);
+    shelf.shakeZ *= Math.pow(0.05, dt);
+    shelf.mesh.rotation.x = shelf.shakeX;
+    shelf.mesh.rotation.z = shelf.shakeZ;
+
+    const hitPad = 0.42; // 近くをかすめただけでも振動が伝わって小物が落ちる親切設計
+    const dx = r.x - shelf.x;
+    const dz = r.z - shelf.z;
+    const limX = shelf.halfW + robotRadius;
+    const limZ = shelf.halfD + robotRadius;
+
+    if (Math.abs(dx) < limX + hitPad && Math.abs(dz) < limZ + hitPad && robotSpeed > 1.2) {
+      shelf.state = 'SHAKEN';
+      const dirX = r.vx / (robotSpeed || 1);
+      const dirZ = r.vz / (robotSpeed || 1);
+      shelf.shakeX = dirZ * Math.min(0.22, robotSpeed * 0.014);
+      shelf.shakeZ = -dirX * Math.min(0.22, robotSpeed * 0.014);
+
+      // 速度に応じて落ちる個数と飛び方が変わる
+      const onShelfItems = shelf.items.filter(it => it.state === 'ON_SHELF');
+      if (onShelfItems.length > 0) {
+        const dropCount = robotSpeed >= 12.0 ? onShelfItems.length : Math.min(onShelfItems.length, 3);
+        // ロボットに近い順に落とす
+        onShelfItems.sort((a, b) => {
+          const da = (a.mesh.position.x - r.x) ** 2 + (a.mesh.position.z - r.z) ** 2;
+          const db = (b.mesh.position.x - r.x) ** 2 + (b.mesh.position.z - r.z) ** 2;
+          return da - db;
+        });
+        for (let k = 0; k < dropCount; k++) {
+          triggerPropFall(onShelfItems[k], dirX, dirZ, robotSpeed);
+        }
+        spawnFloorConfetti(shelf.x, shelf.topY + 0.2, shelf.z, robotSpeed >= 12 ? 9 : 4, true);
+        attachDebrisToRobot('confetti');
+        sound.playPropClatter(robotSpeed / 10);
+        worldState.cameraShake = Math.max(worldState.cameraShake, Math.min(0.26, robotSpeed * 0.015));
+      }
+
+      // 物理的なテーブル脚フレームとの反射
+      if (Math.abs(dx) < limX && Math.abs(dz) < limZ) {
+        const overlapX = limX - Math.abs(dx);
+        const overlapZ = limZ - Math.abs(dz);
+        if (overlapX < overlapZ) {
+          r.x += Math.sign(dx || 1) * overlapX;
+          r.vx = Math.sign(dx || 1) * Math.abs(r.vx) * 0.84;
+        } else {
+          r.z += Math.sign(dz || 1) * overlapZ;
+          r.vz = Math.sign(dz || 1) * Math.abs(r.vz) * 0.84;
+        }
+        r.yaw = Math.atan2(r.vz, r.vx);
+      }
+    }
+  }
+
+  // 4. 第2段階＆隣室の大型品（本棚・特大花瓶）の揺れ＆転倒雪崩判定
+  for (const heavy of worldState.heavyUnits) {
+    if (heavy.state === 'DESTABILIZED_WOBBLING') {
+      const wob = Math.sin(elapsed * 16 + heavy.wobblePhase) * 0.09;
+      heavy.mesh.rotation.z = wob;
+      const ringScale = 1 + Math.sin(elapsed * 9 + heavy.wobblePhase) * 0.14;
+      heavy.alertRing.scale.setScalar(ringScale);
+    } else if (heavy.state === 'TOPPLED_AVALANCHE' && heavy.fallAngle < Math.PI * 0.48) {
+      heavy.fallAngle = Math.min(Math.PI * 0.48, heavy.fallAngle + dt * 5.2);
+      heavy.mesh.rotation.x = heavy.fallAxisX * heavy.fallAngle;
+      heavy.mesh.rotation.z = heavy.fallAxisZ * heavy.fallAngle;
+    }
+
+    if (heavy.state !== 'TOPPLED_AVALANCHE') {
+      const dx = r.x - heavy.x;
+      const dz = r.z - heavy.z;
+      const limX = heavy.halfW + robotRadius;
+      const limZ = heavy.halfD + robotRadius;
+      if (Math.abs(dx) < limX + 0.25 && Math.abs(dz) < limZ + 0.25 && robotSpeed > 1.5) {
+        if (heavy.state === 'DESTABILIZED_WOBBLING' && robotSpeed >= 5.5) {
+          triggerHeavyAvalanche(heavy, r.vx, r.vz);
+        } else {
+          // まだロック中または微速時はゴツンと反射
+          const overlapX = (limX + 0.15) - Math.abs(dx);
+          const overlapZ = (limZ + 0.15) - Math.abs(dz);
+          if (overlapX < overlapZ) {
+            r.x += Math.sign(dx || 1) * Math.max(0.05, overlapX);
+            r.vx = Math.sign(dx || 1) * Math.abs(r.vx) * 0.8;
+          } else {
+            r.z += Math.sign(dz || 1) * Math.max(0.05, overlapZ);
+            r.vz = Math.sign(dz || 1) * Math.abs(r.vz) * 0.8;
+          }
+          r.yaw = Math.atan2(r.vz, r.vx);
+          sound.playPropClatter(0.7);
+        }
+      }
+    }
+  }
+
+  // 5. 小物（152個のうち落下中・床散乱中のもの）の3D剛体落下＆床での再蹴散らし物理
+  const activeMaxX = worldState.doorState === 'BREACHED_OPEN' ? GAME_BOUNDS.room2MaxX : GAME_BOUNDS.room1MaxX;
+  for (const p of worldState.props) {
+    if (p.state === 'ON_SHELF' || p.state === 'BURST_ON_FLOOR') continue;
+
+    // 重力＆移動
+    if (p.mesh.position.y > p.radius || Math.abs(p.vy) > 0.05 || Math.hypot(p.vx, p.vz) > 0.04) {
+      p.vy -= 22 * dt;
+      p.mesh.position.x += p.vx * dt;
+      p.mesh.position.y += p.vy * dt;
+      p.mesh.position.z += p.vz * dt;
+
+      p.mesh.rotation.x += p.avx * dt;
+      p.mesh.rotation.y += p.avy * dt;
+      p.mesh.rotation.z += p.avz * dt;
+
+      // 床面バウンド
+      if (p.mesh.position.y <= p.radius) {
+        p.mesh.position.y = p.radius;
+        // 絵の具ボトルは床に落下した瞬間に破裂してウェット絵の具パドル（要素B）を生成！
+        if (p.type === 'paintBottle' && p.state === 'FALLING') {
+          p.state = 'BURST_ON_FLOOR';
+          p.mesh.scale.set(1.15, 0.35, 1.15);
+          p.vx = p.vy = p.vz = 0;
+          spawnPaintPuddle(p.mesh.position.x, p.mesh.position.z, p.colorIdx);
+          spawnFloorConfetti(p.mesh.position.x, 0.25, p.mesh.position.z, 10, false);
+          sound.playPaintSplash();
+          continue;
+        }
+
+        if (Math.abs(p.vy) > 1.3) {
+          p.vy = -p.vy * 0.38;
+          sound.playPropClatter(0.5);
+        } else {
+          p.vy = 0;
+          p.state = 'SCATTERED_ON_FLOOR';
+        }
+        p.vx *= Math.pow(0.08, dt);
+        p.vz *= Math.pow(0.08, dt);
+        p.avx *= Math.pow(0.06, dt);
+        p.avy *= Math.pow(0.06, dt);
+        p.avz *= Math.pow(0.06, dt);
+      }
+
+      // 部屋境界クランプ
+      p.mesh.position.x = THREE.MathUtils.clamp(p.mesh.position.x, GAME_BOUNDS.room1MinX, activeMaxX);
+      p.mesh.position.z = THREE.MathUtils.clamp(p.mesh.position.z, GAME_BOUNDS.minZ, GAME_BOUNDS.maxZ);
+    }
+
+    // 床に積もった散乱物の山の上をロボットが走り抜けると再び蹴散らされて舞い上がる！
+    if (robotSpeed > 1.8) {
+      const dx = p.mesh.position.x - r.x;
+      const dz = p.mesh.position.z - r.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < 1.15) {
+        const d = Math.sqrt(d2) || 0.1;
+        p.vx = (dx / d) * (3.2 + robotSpeed * 0.35);
+        p.vz = (dz / d) * (3.2 + robotSpeed * 0.35);
+        p.vy = 1.8 + Math.random() * 2.4;
+        p.avx = (Math.random() - 0.5) * 10;
+        p.avz = (Math.random() - 0.5) * 10;
+        if (Math.random() < 0.25) attachDebrisToRobot('confetti', p.colorIdx);
+      }
+    }
+  }
+
+  // 6. 床の紙吹雪・綿ボコリ3Dメッシュの運動（消えずに残り、ロボットが通ると舞い上がる！）
+  for (const cf of worldState.floorConfetti) {
+    if (!cf.settled) {
+      cf.vy -= 11 * dt;
+      cf.mesh.position.x += cf.vx * dt;
+      cf.mesh.position.y += cf.vy * dt;
+      cf.mesh.position.z += cf.vz * dt;
+      cf.mesh.rotation.x += 5 * dt;
+      cf.mesh.rotation.z += 4 * dt;
+      if (cf.mesh.position.y <= 0.025) {
+        cf.mesh.position.y = 0.025;
+        cf.mesh.rotation.set(0, cf.mesh.rotation.y, 0);
+        cf.settled = true;
+      }
+    } else if (robotSpeed > 2.5) {
+      const dx = cf.mesh.position.x - r.x;
+      const dz = cf.mesh.position.z - r.z;
+      if (dx * dx + dz * dz < 1.35) {
+        cf.settled = false;
+        cf.vx = dx * 3.2 + (Math.random() - 0.5) * 2;
+        cf.vz = dz * 3.2 + (Math.random() - 0.5) * 2;
+        cf.vy = 1.6 + Math.random() * 2.4;
+        if (Math.random() < 0.22) attachDebrisToRobot(cf.isDust ? 'dust' : 'confetti', cf.colorIdx);
+      }
+    }
+  }
+
+  // 7. 花火の3D火花パーティクル更新
+  for (let i = worldState.sparks.length - 1; i >= 0; i--) {
+    const sp = worldState.sparks[i];
+    sp.life -= dt;
+    if (sp.life <= 0) {
+      worldState.transientParticlesGroup.remove(sp.mesh);
+      worldState.sparks.splice(i, 1);
+      continue;
+    }
+    sp.vy -= 12 * dt;
+    sp.mesh.position.x += sp.vx * dt;
+    sp.mesh.position.y += sp.vy * dt;
+    sp.mesh.position.z += sp.vz * dt;
+    sp.mesh.rotation.x += 10 * dt;
+    sp.mesh.rotation.y += 12 * dt;
+    sp.mesh.scale.setScalar(Math.max(0.05, sp.life * 1.8));
+  }
+
+  // 8. 2段階以上の状態伝播判定を実行
+  evaluateStatePropagation();
+
+  // 9. ロボット3Dメッシュ同期
+  updateRobotVisualFromFlags(dt, elapsed);
+}
+
+function shockwaveAroundRobot(radius, virtualSpeed) {
+  if (!worldState) return;
+  const r = worldState.robot;
+  spawnFireworkSparks(r.x, r.y + 0.4, r.z, 0, 0, 18, true);
+  spawnFloorConfetti(r.x, 0.35, r.z, 10, false);
+  sound.playLaunch(0.5);
+
+  for (const shelf of worldState.lightTables) {
+    const dx = shelf.x - r.x;
+    const dz = shelf.z - r.z;
+    if (dx * dx + dz * dz < (radius + shelf.halfW) ** 2) {
+      shelf.shakeX = 0.18;
+      shelf.shakeZ = -0.18;
+      const items = shelf.items.filter(it => it.state === 'ON_SHELF');
+      items.slice(0, 4).forEach(it => triggerPropFall(it, dx || 1, dz || 1, virtualSpeed));
+    }
+  }
+  for (const heavy of worldState.heavyUnits) {
+    if (heavy.state === 'DESTABILIZED_WOBBLING') {
+      const dx = heavy.x - r.x;
+      const dz = heavy.z - r.z;
+      if (dx * dx + dz * dz < (radius + 0.6) ** 2) {
+        triggerHeavyAvalanche(heavy, dx || 1, dz || 1);
+      }
+    }
+  }
+}
+
+/* ============================================================================
+ * 14. ダイナミック透視投影カメラ（操作・速度・状態で遠近と画角がリアルタイム変化）
+ * ============================================================================ */
+const camTarget = new THREE.Vector3(-3.2, 0.4, 0.5);
+const tapPromptEl = document.getElementById('tap-prompt');
+
+function updatePerspectiveCamera(dt, pointerDragState) {
+  if (!worldState) return;
+  const r = worldState.robot;
+  const speed = Math.hypot(r.vx, r.vz);
+
+  let desiredPos = new THREE.Vector3();
+  let desiredLook = new THREE.Vector3(r.x, 0.55, r.z);
+  let desiredFov = 48;
+
+  if (pointerDragState.isDragging && r.canDragLaunch) {
+    // ドラッグエイム中：狙っている方向の背後へカメラが回り込みつつ低く寄り、奥の家具への遠近感を強調！
+    const aimAng = pointerDragState.worldAngle;
+    const u = Math.min(1.15, pointerDragState.dragPx / GAME_CONFIG.DRAG_NORM_DIVISOR_PX);
+    const backDist = 7.4 - u * 1.4;
+    const height = 7.8 - u * 2.1;
+    desiredPos.set(
+      r.x - Math.cos(aimAng) * backDist,
+      Math.max(4.4, height),
+      r.z - Math.sin(aimAng) * backDist + 3.2
+    );
+    desiredLook.set(
+      r.x + Math.cos(aimAng) * (2.2 + u * 2.4),
+      0.6,
+      r.z + Math.sin(aimAng) * (2.2 + u * 2.4)
+    );
+    desiredFov = 46 + u * 8;
+  } else if (r.stateId === TERMINAL_STATES.FIZZLE_WHIFF || r.stateId === TERMINAL_STATES.OVERLOAD_FLIP) {
+    // 不成立状態（不発・仰向け転倒）時：ロボットの状態が文字なしで伝わるよう斜めローアングルへクローズアップ！
+    desiredPos.set(r.x - 1.8, 4.3, r.z + 5.2);
+    desiredLook.set(r.x, 0.45, r.z);
+    desiredFov = 43;
+  } else if (r.stateId === TERMINAL_STATES.RAMPAGE_STRIKE) {
+    // 花火暴走中：速度に応じてFOVが広がり、進行方向を先読みするダイナミックチェイスカメラ！
+    const leadX = r.vx * 0.24;
+    const leadZ = r.vz * 0.24;
+    desiredPos.set(r.x - leadX * 0.45 - 1.6, 9.2 + Math.min(2.2, speed * 0.08), r.z + 8.6);
+    desiredLook.set(r.x + leadX, 0.5, r.z + leadZ);
+    desiredFov = 48 + Math.min(11, speed * 0.55);
+  } else {
+    // 待機中：現在いる部屋全体と周囲の家具が見渡せる立体パースペクティブ位置
+    const roomOffset = r.x > 3.0 ? 1.5 : -0.8;
+    desiredPos.set(r.x + roomOffset, 10.4, r.z + 9.4);
+    desiredLook.set(r.x + 0.5, 0.4, r.z);
+    desiredFov = 48;
+  }
+
+  // カメラシェイク加算
+  if (worldState.cameraShake > 0.005) {
+    desiredPos.x += (Math.random() - 0.5) * worldState.cameraShake;
+    desiredPos.y += (Math.random() - 0.5) * worldState.cameraShake;
+    worldState.cameraShake *= Math.pow(0.015, dt);
+  } else {
+    worldState.cameraShake = 0;
+  }
+
+  camera.position.lerp(desiredPos, Math.min(1, dt * 5.2));
+  camTarget.lerp(desiredLook, Math.min(1, dt * 7.5));
+  camera.lookAt(camTarget);
+
+  if (Math.abs(camera.fov - desiredFov) > 0.05) {
+    camera.fov += (desiredFov - camera.fov) * Math.min(1, dt * 6);
+    camera.updateProjectionMatrix();
+  }
+
+  // 不発・過負荷転倒時のみ、ロボットのスクリーン投影座標にノンバーバル「タップ復帰サイン」を表示
+  if (r.stateId === TERMINAL_STATES.FIZZLE_WHIFF || r.stateId === TERMINAL_STATES.OVERLOAD_FLIP) {
+    const proj = new THREE.Vector3(r.x, 0.7, r.z).project(camera);
+    const sx = (proj.x * 0.5 + 0.5) * window.innerWidth;
+    const sy = (-proj.y * 0.5 + 0.5) * window.innerHeight;
+    tapPromptEl.style.left = `${sx}px`;
+    tapPromptEl.style.top = `${sy}px`;
+    tapPromptEl.classList.add('visible');
+  } else {
+    tapPromptEl.classList.remove('visible');
+  }
+}
+
+/* ============================================================================
+ * 15. タップ＆ドラッグ入力制御（キーボードなし・完全ポインタ入力変数駆動）
+ * ============================================================================ */
+const dragOverlaySvg = document.getElementById('drag-overlay');
+const gestureGuideEl = document.getElementById('gesture-guide');
+const raycaster = new THREE.Raycaster();
+const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+const pointerState = {
+  active: false,
+  pointerId: null,
+  startX: 0,
+  startY: 0,
+  currX: 0,
+  currY: 0,
+  downTime: 0,
+  dragPx: 0,
+  worldAngle: 0,
+  isDragging: false
+};
+
+function screenDeltaToWorldAngle(dxScreen, dyScreen) {
+  // カメラの水平向きに合わせて画面上のドラッグ方向を3D床面上の走行角度へ正確に変換
+  const forward = new THREE.Vector3();
+  camera.getWorldDirection(forward);
+  forward.y = 0;
+  forward.normalize();
+  const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
+
+  const moveVec = new THREE.Vector3()
+    .addScaledVector(right, dxScreen)
+    .addScaledVector(forward, -dyScreen);
+  if (moveVec.lengthSq() < 1e-5) return worldState ? worldState.robot.yaw : 0;
+  return Math.atan2(moveVec.z, moveVec.x);
+}
+
+function isTapNearRobot(clientX, clientY) {
+  if (!worldState) return false;
+  const ndc = new THREE.Vector2(
+    (clientX / window.innerWidth) * 2 - 1,
+    -(clientY / window.innerHeight) * 2 + 1
+  );
+  raycaster.setFromCamera(ndc, camera);
+  const hitPoint = new THREE.Vector3();
+  if (raycaster.ray.intersectPlane(groundPlane, hitPoint)) {
+    const dx = hitPoint.x - worldState.robot.x;
+    const dz = hitPoint.z - worldState.robot.z;
+    if (dx * dx + dz * dz < 4.5) return true;
+  }
+  // スクリーン座標でもロボット周辺半径95px以内ならタップ成立
+  const proj = new THREE.Vector3(worldState.robot.x, 0.4, worldState.robot.z).project(camera);
+  const sx = (proj.x * 0.5 + 0.5) * window.innerWidth;
+  const sy = (-proj.y * 0.5 + 0.5) * window.innerHeight;
+  return Math.hypot(clientX - sx, clientY - sy) < 135;
+}
+
+function pulseTapPromptFeedback() {
+  tapPromptEl.animate(
+    [
+      { transform: 'scale(1)' },
+      { transform: 'scale(1.38)' },
+      { transform: 'scale(1)' }
+    ],
+    { duration: 260, easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)' }
+  );
+}
+
+function renderDragOverlayAnd3DGuide() {
+  if (!worldState) return;
+  const ag = worldState.aimGuide;
+  const r = worldState.robot;
+
+  if (!pointerState.active || !r.canDragLaunch || pointerState.dragPx < 4) {
+    ag.group.visible = false;
+    dragOverlaySvg.innerHTML = '';
+    return;
+  }
+
+  const u = pointerState.dragPx / GAME_CONFIG.DRAG_NORM_DIVISOR_PX;
+  let zoneColorHex = '#ffbe0b';
+  let threeColor = 0xffbe0b;
+  if (u < GAME_CONFIG.THRESHOLD_FIZZLE_MAX_U) {
+    // 低入力（不発ゾーン）：水色
+    zoneColorHex = '#72efdd';
+    threeColor = 0x72efdd;
+  } else if (u > GAME_CONFIG.THRESHOLD_OVERLOAD_MIN_U) {
+    // 過負荷（暴発転倒ゾーン）：クリムゾンレッド警告点滅
+    zoneColorHex = '#ff2a55';
+    threeColor = 0xff2a55;
+  } else {
+    // 適正ストライクゾーン：ゴールド〜マゼンタ
+    zoneColorHex = u > 0.52 ? '#ff4d8d' : '#ffbe0b';
+    threeColor = u > 0.52 ? 0xff4d8d : 0xffbe0b;
+  }
+
+  // 3D空間上のエイミング矢印＆パワーリング更新
+  ag.group.visible = true;
+  const shake = u > GAME_CONFIG.THRESHOLD_OVERLOAD_MIN_U ? (Math.random() - 0.5) * 0.14 : 0;
+  ag.group.position.set(r.x + shake, 0.02, r.z + shake);
+  ag.group.rotation.y = -pointerState.worldAngle;
+  ag.ringMat.color.setHex(threeColor);
+  ag.shaftMat.color.setHex(threeColor);
+
+  const arrowLen = Math.min(4.2, 0.7 + u * 2.9);
+  ag.ring.scale.setScalar(0.9 + Math.min(1.35, u * 0.5));
+  ag.shaft.scale.x = arrowLen;
+  ag.shaft.position.x = 0.95 + arrowLen * 0.5;
+  ag.head.position.x = 0.95 + arrowLen + 0.25;
+
+  // スクリーン上のドラッグラインSVG（文字ゼロ）
+  const radius = Math.min(62, 16 + u * 36);
+  dragOverlaySvg.innerHTML = `
+    <circle cx="${pointerState.startX}" cy="${pointerState.startY}" r="14" fill="none" stroke="${zoneColorHex}" stroke-width="3" opacity="0.7"/>
+    <line x1="${pointerState.startX}" y1="${pointerState.startY}" x2="${pointerState.currX}" y2="${pointerState.currY}"
+          stroke="${zoneColorHex}" stroke-width="${u > 0.88 ? 7 : 5}" stroke-linecap="round" stroke-dasharray="${u < 0.16 ? '6 6' : 'none'}" opacity="0.85"/>
+    <circle cx="${pointerState.currX}" cy="${pointerState.currY}" r="${radius * 0.45}" fill="${zoneColorHex}" opacity="0.35"/>
+  `;
+}
+
+renderer.domElement.addEventListener('pointerdown', e => {
+  sound.unlock();
+  gestureGuideEl.classList.add('hidden');
+
+  pointerState.active = true;
+  pointerState.pointerId = e.pointerId;
+  pointerState.startX = e.clientX;
+  pointerState.startY = e.clientY;
+  pointerState.currX = e.clientX;
+  pointerState.currY = e.clientY;
+  pointerState.downTime = performance.now();
+  pointerState.dragPx = 0;
+  pointerState.isDragging = false;
+  renderer.domElement.setPointerCapture(e.pointerId);
+});
+
+renderer.domElement.addEventListener('pointermove', e => {
+  if (!pointerState.active || e.pointerId !== pointerState.pointerId || !worldState) return;
+  pointerState.currX = e.clientX;
+  pointerState.currY = e.clientY;
+  const dx = pointerState.currX - pointerState.startX;
+  const dy = pointerState.currY - pointerState.startY;
+  pointerState.dragPx = Math.hypot(dx, dy);
+  if (pointerState.dragPx >= 5) {
+    pointerState.isDragging = true;
+    pointerState.worldAngle = screenDeltaToWorldAngle(dx, dy);
+  }
+
+  // 走行中（STATE_RAMPAGE_STRIKE）の連続ドラッグによるリアルタイム進路操舵
+  const r = worldState.robot;
+  if (
+    r.stateId === TERMINAL_STATES.RAMPAGE_STRIKE &&
+    r.allowedNextActions.includes('STEER_CHAIN_DRAG') &&
+    pointerState.dragPx >= 38.4 &&
+    pointerState.dragPx <= 211.2
+  ) {
+    const curSpd = Math.max(9.5, Math.hypot(r.vx, r.vz));
+    r.yaw = pointerState.worldAngle;
+    r.vx = Math.cos(r.yaw) * curSpd;
+    r.vz = Math.sin(r.yaw) * curSpd;
+  }
+
+  renderDragOverlayAnd3DGuide();
+});
+
+function finishPointerGesture(e) {
+  if (!pointerState.active || e.pointerId !== pointerState.pointerId || !worldState) return;
+  pointerState.active = false;
+  const dragPx = pointerState.dragPx;
+  const angleRad = pointerState.dragPx >= 5 ? pointerState.worldAngle : worldState.robot.yaw;
+  const durationMs = performance.now() - pointerState.downTime;
+  pointerState.isDragging = false;
+  renderDragOverlayAnd3DGuide();
+
+  const r = worldState.robot;
+
+  // ケースA：不発状態（STATE_FIZZLE_WHIFF）ではドラッグ発射はロックされており、ロボット再点火タップのみ受付
+  if (r.stateId === TERMINAL_STATES.FIZZLE_WHIFF) {
+    if (dragPx < 28 && isTapNearRobot(e.clientX, e.clientY)) {
+      r.stateId = TERMINAL_STATES.IDLE_READY;
+      r.fuseLit = true;
+      r.canDragLaunch = true;
+      r.bodyTiltZ = 0;
+      r.visualFlags.fizzleSmokeRingVisible = false;
+      r.visualFlags.reigniteSparkHaloVisible = false;
+      r.visualFlags.eyeShape = 'HAPPY_ARCH';
+      r.allowedNextActions = ['LAUNCH_DRAG'];
+      spawnFireworkSparks(r.x, 0.55, r.z, 0, 0, 12, true);
+      sound.playRecoveryPop();
+    } else {
+      pulseTapPromptFeedback();
+    }
+    return;
+  }
+
+  // ケースB：過負荷転倒状態（STATE_OVERLOAD_FLIP）ではドラッグ発射はロックされており、車体起こし救出タップのみ受付
+  if (r.stateId === TERMINAL_STATES.OVERLOAD_FLIP) {
+    if (dragPx < 32 && isTapNearRobot(e.clientX, e.clientY)) {
+      r.stateId = TERMINAL_STATES.IDLE_READY;
+      r.isFlipped = false;
+      r.overheated = false;
+      r.fuseLit = true;
+      r.canDragLaunch = true;
+      r.y = 0.55;
+      r.vy = 3.2;
+      r.bodyFlipAngleX = 0;
+      r.visualFlags.overloadDizzyStarsVisible = false;
+      r.visualFlags.charredTubeMaterial = false;
+      r.visualFlags.eyeShape = 'HAPPY_ARCH';
+      r.allowedNextActions = ['LAUNCH_DRAG'];
+      spawnFireworkSparks(r.x, 0.6, r.z, 0, 0, 14, true);
+      sound.playRecoveryPop();
+    } else {
+      pulseTapPromptFeedback();
+    }
+    return;
+  }
+
+  // ケースC：花火暴走走行中（STATE_RAMPAGE_STRIKE）の素早いタップは「その場花火バーストジャンプ」を発動
+  if (r.stateId === TERMINAL_STATES.RAMPAGE_STRIKE && dragPx < 18 && durationMs < 250) {
+    if (r.y <= 0.05) {
+      r.vy = 7.4;
+      r.burnTimer = Math.max(r.burnTimer, 0.65);
+      shockwaveAroundRobot(2.8, 12.5);
+    }
+    return;
+  }
+
+  // ケースD：入力変数（dragPx, angleRad）を直接評価して3種類の排他的到達状態へ分岐遷移！
+  const evalResult = evaluateLaunchInput(dragPx, angleRad);
+  r.lastEvaluatedOutcome = evalResult;
+  applyInputTransitionToModel(evalResult, r);
+
+  if (evalResult.targetStateId === TERMINAL_STATES.FIZZLE_WHIFF) {
+    sound.playFizzle();
+  } else if (evalResult.targetStateId === TERMINAL_STATES.RAMPAGE_STRIKE) {
+    sound.playLaunch(evalResult.normalizedU);
+    spawnFireworkSparks(r.x, 0.45, r.z, -Math.cos(angleRad), -Math.sin(angleRad), 12, false);
+    spawnFloorConfetti(r.x, 0.35, r.z, 5, false);
+  } else if (evalResult.targetStateId === TERMINAL_STATES.OVERLOAD_FLIP) {
+    sound.playOverloadBoom();
+    worldState.cameraShake = 0.65;
+    spawnFireworkSparks(r.x, 0.85, r.z, 0, 0, 32, true);
+    spawnFloorConfetti(r.x, 0.85, r.z, 18, true);
+  }
+}
+
+renderer.domElement.addEventListener('pointerup', finishPointerGesture);
+renderer.domElement.addEventListener('pointercancel', finishPointerGesture);
+
+/* ============================================================================
+ * 16. サウンド切替・リセットボタン＆ウィンドウリサイズ
+ * ============================================================================ */
+document.getElementById('btn-sound').addEventListener('click', e => {
+  e.stopPropagation();
+  const on = sound.toggle();
+  document.getElementById('icon-sound-on').style.display = on ? 'block' : 'none';
+  document.getElementById('icon-sound-off').style.display = on ? 'none' : 'block';
+});
+
+document.getElementById('btn-reset').addEventListener('click', e => {
+  e.stopPropagation();
+  worldState = buildWorld();
+  evaluateStatePropagation();
+});
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+/* ============================================================================
+ * 17. 完了条件4 検証用アサーション関数（3つの具体的入力値と排他的到達状態の検証）
+ * ============================================================================ */
+function verifyInteractiveCompletionCriteria() {
+  const makeMockRobot = () => ({
+    stateId: TERMINAL_STATES.IDLE_READY,
+    fuseLit: true,
+    isFlipped: false,
+    overheated: false,
+    canDragLaunch: true,
+    vx: 0, vy: 0, vz: 0, yaw: 0,
+    burnTimer: 0,
+    bodyFlipAngleX: 0,
+    bodyTiltZ: 0,
+    visualFlags: {},
+    allowedNextActions: ['LAUNCH_DRAG']
+  });
+
+  // 検証ケース1：最小域入力値 dragPx = 18 (u = 0.075 < 0.16), angleRad = 0.0
+  const eval1 = evaluateLaunchInput(18, 0.0);
+  const model1 = applyInputTransitionToModel(eval1, makeMockRobot());
+
+  // 検証ケース2：範囲中央入力値 dragPx = 132 (u = 0.55, 0.16 <= u <= 0.88), angleRad = 0.52
+  const eval2 = evaluateLaunchInput(132, 0.52);
+  const model2 = applyInputTransitionToModel(eval2, makeMockRobot());
+
+  // 検証ケース3：最大過負荷入力値 dragPx = 252 (u = 1.05 > 0.88), angleRad = -0.78
+  const eval3 = evaluateLaunchInput(252, -0.78);
+  const model3 = applyInputTransitionToModel(eval3, makeMockRobot());
+
+  console.assert(eval1.targetStateId === 'STATE_FIZZLE_WHIFF', 'Case 1 must transition to STATE_FIZZLE_WHIFF');
+  console.assert(eval2.targetStateId === 'STATE_RAMPAGE_STRIKE', 'Case 2 must transition to STATE_RAMPAGE_STRIKE');
+  console.assert(eval3.targetStateId === 'STATE_OVERLOAD_FLIP', 'Case 3 must transition to STATE_OVERLOAD_FLIP');
+
+  // 3状態の排他性・構造変化（表示要素・物理/論理ステータス・次に実行可能な操作）の検証
+  console.assert(
+    model1.visualFlags.fizzleSmokeRingVisible === true &&
+    model1.canDragLaunch === false &&
+    model1.allowedNextActions[0] === 'RE_IGNITE_TAP',
+    'Case 1 structure & next action verification failed'
+  );
+  console.assert(
+    model2.visualFlags.fireworkJetVisible === true &&
+    model2.canDragLaunch === true &&
+    Math.hypot(model2.vx, model2.vz) > 10 &&
+    model2.allowedNextActions.includes('MID_RUN_BURST_TAP'),
+    'Case 2 structure & next action verification failed'
+  );
+  console.assert(
+    model3.isFlipped === true &&
+    model3.bodyFlipAngleX === Math.PI &&
+    model3.visualFlags.overloadDizzyStarsVisible === true &&
+    model3.canDragLaunch === false &&
+    model3.allowedNextActions[0] === 'FLIP_RECOVERY_TAP',
+    'Case 3 structure & next action verification failed'
+  );
+
+  return [
+    {
+      concreteInput: { dragPx: 18, normalizedU: 0.075, angleRad: 0.0 },
+      conditionExpr: 'u < 0.16 (dragPx < 38.4)',
+      reachedStateId: eval1.targetStateId,
+      structuralChanges: {
+        visualComposition: '導火線火花が消灯し、灰色スモークリング3Dメッシュと頭上再点火ハローが出現、目がスリープフラット形状へ変化',
+        logicalPhysicalStatus: 'fuseLit=false, canDragLaunch=false, launchSpeed=0（自動補正なし・目標不成立①）',
+        nextAllowedActions: model1.allowedNextActions
+      }
+    },
+    {
+      concreteInput: { dragPx: 132, normalizedU: 0.55, angleRad: 0.52 },
+      conditionExpr: 'u >= 0.16 && u <= 0.88 (38.4 <= dragPx <= 211.2)',
+      reachedStateId: eval2.targetStateId,
+      structuralChanges: {
+        visualComposition: '背中ロケットから3D花火スター＆紙吹雪が噴射され、衝突した棚から小物が床へ散乱堆積し車体表面に紙吹雪・汚れ子メッシュが付着',
+        logicalPhysicalStatus: 'fuseLit=true, canDragLaunch=true, launchSpeed=14.8, Stage1->2->3状態伝播駆動（目標成立）',
+        nextAllowedActions: model2.allowedNextActions
+      }
+    },
+    {
+      concreteInput: { dragPx: 252, normalizedU: 1.05, angleRad: -0.78 },
+      conditionExpr: 'u > 0.88 (dragPx > 211.2)',
+      reachedStateId: eval3.targetStateId,
+      structuralChanges: {
+        visualComposition: 'ロボット3D本体がX軸180度反転（仰向け裏返し）し底面タイヤが空転露出、花火筒が焦げマテリアルに変化し頭上回転スターリングが出現',
+        logicalPhysicalStatus: 'isFlipped=true, overheated=true, canDragLaunch=false（自動補正なし・目標不成立②）',
+        nextAllowedActions: model3.allowedNextActions
+      }
+    }
+  ];
+}
+window.verifyInteractiveCompletionCriteria = verifyInteractiveCompletionCriteria;
+
+/* ============================================================================
+ * 18. メインループ起動
+ * ============================================================================ */
+worldState = buildWorld();
+evaluateStatePropagation();
+verifyInteractiveCompletionCriteria();
+
+const clock = new THREE.Clock();
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(0.033, clock.getDelta());
+  const elapsed = clock.elapsedTime;
+
+  stepPhysics(dt, elapsed);
+  updatePerspectiveCamera(dt, pointerState);
+  renderer.render(scene, camera);
+}
+animate();
+
+/* ============================================================================
+ * 【完了条件4 明記：具体的入力値・発火条件式・到達状態ID・発生する構造変化の3件対応関係】
+ * （正規化式：u = dragPx / 240）
+ *
+ * 1. [最小域入力（目標不成立状態①・自動補正なし）]
+ *    - 具体的入力値   : dragPx = 18 (正規化値 u = 0.075, angleRad = 0.00)
+ *    - 発火条件式     : u < 0.16  (dragPx < 38.4)
+ *    - 到達状態ID     : 'STATE_FIZZLE_WHIFF'
+ *    - 発生する構造変化:
+ *        (表示要素の構成) 背中の導火線火花メッシュが消灯し、不発の灰色スモークリング3Dメッシュと
+ *                         頭上の再点火スパークハローが出現、LED目がスリープフラット形状に切り替わる。
+ *        (物理・論理状態) fuseLit=false, canDragLaunch=false となり前進推力が発生せずその場で空転停止。
+ *                         タイマー等による自動復帰は行われない。
+ *        (次に可能な操作) ドラッグ走行操作がロックされ、ロボット本体の再点火タップ ['RE_IGNITE_TAP'] のみ有効。
+ *
+ * 2. [範囲中央入力（目標成立状態・連鎖散乱駆動）]
+ *    - 具体的入力値   : dragPx = 132 (正規化値 u = 0.55, angleRad = 0.52)
+ *    - 発火条件式     : u >= 0.16 && u <= 0.88  (38.4 <= dragPx <= 211.2)
+ *    - 到達状態ID     : 'STATE_RAMPAGE_STRIKE'
+ *    - 発生する構造変化:
+ *        (表示要素の構成) 背中の3連花火から3D火花メッシュと紙吹雪トレイルが噴射され、衝突した棚の小物が
+ *                         床へ落下して散乱物の山として永続蓄積し、ロボット表面に紙吹雪・汚れ子メッシュが付着。
+ *        (物理・論理状態) 初速ベクトル launchSpeed=14.8m/s で突進・反射し、要素A(小物散乱)→要素B(大型品共振転倒)
+ *                         →要素C(隣室ドア解放・突破)の段階伝播と絵の具パドル粘着吸着連鎖を駆動する。
+ *        (次に可能な操作) 走行中の連続ドラッグ進路操舵および全方位バーストジャンプタップ
+ *                         ['STEER_CHAIN_DRAG', 'MID_RUN_BURST_TAP'] が有効。
+ *
+ * 3. [最大過負荷入力（目標不成立状態②・自動補正なし）]
+ *    - 具体的入力値   : dragPx = 252 (正規化値 u = 1.05, angleRad = -0.78)
+ *    - 発火条件式     : u > 0.88  (dragPx > 211.2)
+ *    - 到達状態ID     : 'STATE_OVERLOAD_FLIP'
+ *    - 発生する構造変化:
+ *        (表示要素の構成) 真上への暴発花火エフェクトとともにロボット3DグループがX軸180度仰向けに反転し、
+ *                         底面タイヤが空転露出、ロケット筒が焦げマテリアルに変化し頭上に回転スターリングが出現。
+ *        (物理・論理状態) isFlipped=true, overheated=true, canDragLaunch=false となり転倒破綻状態で停止。
+ *                         タイマー等による自動復帰は行われない。
+ *        (次に可能な操作) ドラッグ走行操作がロックされ、車体を起こす救出タップ ['FLIP_RECOVERY_TAP'] のみ有効。
+ * ============================================================================ */
+</script>
+</body>
+</html>
