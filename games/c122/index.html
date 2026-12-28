@@ -1,0 +1,2806 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>3D Butter Pan Coating</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #e8cfa8;
+      touch-action: none;
+    }
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      touch-action: none;
+      cursor: grab;
+    }
+    #canvas-container:active {
+      cursor: grabbing;
+    }
+    #mute-btn {
+      position: fixed;
+      top: 16px;
+      right: 16px;
+      z-index: 20;
+      width: 54px;
+      height: 54px;
+      border-radius: 50%;
+      border: 3px solid rgba(255, 255, 255, 0.94);
+      background: rgba(217, 119, 36, 0.92);
+      box-shadow: 0 6px 18px rgba(80, 38, 8, 0.30);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      touch-action: manipulation;
+      transition: transform 0.14s ease, background 0.2s ease;
+    }
+    #mute-btn:active {
+      transform: scale(0.91);
+    }
+    #mute-btn.muted {
+      background: rgba(118, 104, 92, 0.90);
+    }
+    #mute-btn svg {
+      width: 28px;
+      height: 28px;
+      fill: none;
+      stroke: #fffdf7;
+      stroke-width: 2.4;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      pointer-events: none;
+    }
+  </style>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+  <div id="canvas-container"></div>
+  <button id="mute-btn" type="button">
+    <svg viewBox="0 0 24 24">
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="#fffdf7"></polygon>
+      <path id="sound-wave-1" d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+      <path id="sound-wave-2" d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+      <line id="sound-mute-x1" x1="22" y1="9" x2="16" y2="15" style="display:none"></line>
+      <line id="sound-mute-x2" x1="16" y1="9" x2="22" y2="15" style="display:none"></line>
+    </svg>
+  </button>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. EXACT SPEC CONSTANTS (核の指示文の物量・数値仕様そのまま)
+      // =========================================================================
+      var BURNER_COUNT = 1;                  // 1口コンロ
+      var FLAME_PETAL_COUNT = 16;            // 青い炎リング3Dメッシュ群
+      var MAIN_BUTTER_PER_STAGE = 1;         // 各段階の主役バター塊 1個
+      var MAX_MINI_BUTTER_PATS = 3;          // 脇のバター皿の予備ミニ追いバター粒 最大3粒
+      var TOTAL_STAGES = 3;                  // 全3段階（丸 → ハート → 星）
+      var RACK_CAPACITY = 3;                 // コンロ脇ラック 3枚分
+      var TARGET_COATING_RATIO = 0.85;       // 目標コーティング率 85%以上
+      var STAGE_SECTOR_COUNTS = {
+        1: 12, // 第1段階：丸いフライパン 底面12区画（内周4＋外周8）
+        2: 16, // 第2段階：ハート型フライパン 底面16区画（内周8＋外周8）
+        3: 20  // 第3段階：星型フライパン 底面20区画（中央5区画＋5方向の先端ポケット各3区画）
+      };
+      // 全3段階合計48区画 (12 + 16 + 20 = 48)
+      var MAX_TILT_ANGLE = 0.42;             // 約24度（3D傾斜で遠近が大きく変化）
+
+      // 4段階の焼き色グラデーション（蓄積②）
+      var ROAST_COLORS = [
+        new THREE.Color(0xfff1b0), // ① 溶けたての淡いミルキーホワイト (Stage 1)
+        new THREE.Color(0xffc928), // ② きめ細かく泡立つ明るいバターイエロー (Stage 2)
+        new THREE.Color(0xc96a0e), // ③ 香ばしく色づいた琥珀色の焦がしバター (Stage 3)
+        new THREE.Color(0x5e2808)  // ④ 加熱しすぎのコミカルなほろ苦キャラメルブラウン (Stage 4)
+      ];
+
+      // 排他的到達状態ID（3分岐＋全完了状態）
+      var STATE_GOLDEN_AROMA_COAT = 'STATE_GOLDEN_AROMA_COAT';
+      var STATE_SWIFT_MILKY_SPREAD = 'STATE_SWIFT_MILKY_SPREAD';
+      var STATE_COMICAL_OVERHEAT_PUFF = 'STATE_COMICAL_OVERHEAT_PUFF';
+      var STATE_ALL_PANS_COMPLETE = 'STATE_ALL_PANS_COMPLETE';
+
+      // =========================================================================
+      // 2. PROCEDURAL WEBAUDIO SYNTHESIZER (外部ファイル一切なし・文字なし音演出)
+      // =========================================================================
+      var audioCtx = null;
+      var sizzleGainNode = null;
+      var sizzleFilterNode = null;
+      var isMuted = false;
+
+      function initAudio() {
+        if (audioCtx) {
+          if (audioCtx.state === 'suspended') {
+            audioCtx.resume();
+          }
+          return;
+        }
+        var AudioCtor = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtor) return;
+        audioCtx = new AudioCtor();
+
+        var bufferSize = audioCtx.sampleRate * 2;
+        var noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+        var data = noiseBuffer.getChannelData(0);
+        var lastOut = 0;
+        for (var i = 0; i < bufferSize; i++) {
+          var white = Math.random() * 2 - 1;
+          lastOut = (lastOut + 0.06 * white) / 1.06;
+          data[i] = lastOut * 2.2;
+        }
+        var noiseSrc = audioCtx.createBufferSource();
+        noiseSrc.buffer = noiseBuffer;
+        noiseSrc.loop = true;
+
+        sizzleFilterNode = audioCtx.createBiquadFilter();
+        sizzleFilterNode.type = 'bandpass';
+        sizzleFilterNode.frequency.value = 2100;
+        sizzleFilterNode.Q.value = 1.4;
+
+        sizzleGainNode = audioCtx.createGain();
+        sizzleGainNode.gain.value = 0.0;
+
+        noiseSrc.connect(sizzleFilterNode);
+        sizzleFilterNode.connect(sizzleGainNode);
+        sizzleGainNode.connect(audioCtx.destination);
+        noiseSrc.start(0);
+      }
+
+      function updateContinuousSizzle(intensity, pitchHz) {
+        if (!audioCtx || !sizzleGainNode || isMuted) {
+          if (sizzleGainNode && audioCtx) {
+            sizzleGainNode.gain.setTargetAtTime(0.0, audioCtx.currentTime, 0.05);
+          }
+          return;
+        }
+        var targetGain = Math.min(0.11, Math.max(0.0, intensity * 0.095));
+        sizzleGainNode.gain.setTargetAtTime(targetGain, audioCtx.currentTime, 0.06);
+        sizzleFilterNode.frequency.setTargetAtTime(pitchHz || 2200, audioCtx.currentTime, 0.08);
+      }
+
+      function playTone(freqStart, freqEnd, durationSec, waveType, gainPeak, delaySec) {
+        if (!audioCtx || isMuted) return;
+        var now = audioCtx.currentTime + (delaySec || 0);
+        var osc = audioCtx.createOscillator();
+        var g = audioCtx.createGain();
+        osc.type = waveType || 'sine';
+        osc.frequency.setValueAtTime(freqStart, now);
+        if (freqEnd && freqEnd !== freqStart) {
+          osc.frequency.exponentialRampToValueAtTime(Math.max(30, freqEnd), now + durationSec);
+        }
+        g.gain.setValueAtTime(0.0001, now);
+        g.gain.linearRampToValueAtTime(gainPeak || 0.12, now + 0.018);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
+        osc.connect(g);
+        g.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + durationSec + 0.02);
+      }
+
+      function playGoldenChimeSfx() {
+        playTone(523.25, 523.25, 0.18, 'triangle', 0.08, 0.0);
+        playTone(659.25, 659.25, 0.22, 'triangle', 0.08, 0.05);
+        playTone(783.99, 783.99, 0.28, 'sine', 0.09, 0.10);
+      }
+
+      function playSwiftGlideSfx() {
+        playTone(420, 960, 0.19, 'sine', 0.075, 0.0);
+      }
+
+      function playPuffBoingSfx() {
+        playTone(230, 410, 0.13, 'sine', 0.12, 0.0);
+        playTone(390, 175, 0.24, 'triangle', 0.11, 0.11);
+      }
+
+      function playPanTossSfx() {
+        playTone(190, 340, 0.12, 'triangle', 0.13, 0.0);
+        playTone(540, 760, 0.15, 'sine', 0.08, 0.06);
+      }
+
+      function playMiniButterPlopSfx() {
+        playTone(360, 740, 0.22, 'sine', 0.09, 0.0);
+        playTone(620, 310, 0.18, 'triangle', 0.11, 0.22);
+      }
+
+      function playStageClearFanfare(isFinal) {
+        var notes = isFinal
+          ? [523.25, 659.25, 783.99, 1046.5, 1318.5]
+          : [523.25, 659.25, 783.99, 1046.5];
+        for (var i = 0; i < notes.length; i++) {
+          playTone(notes[i], notes[i] * 1.01, 0.34, 'triangle', 0.11, i * 0.085);
+        }
+      }
+
+      var muteBtn = document.getElementById('mute-btn');
+      var wave1 = document.getElementById('sound-wave-1');
+      var wave2 = document.getElementById('sound-wave-2');
+      var muteX1 = document.getElementById('sound-mute-x1');
+      var muteX2 = document.getElementById('sound-mute-x2');
+      muteBtn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        initAudio();
+        isMuted = !isMuted;
+        muteBtn.classList.toggle('muted', isMuted);
+        wave1.style.display = isMuted ? 'none' : '';
+        wave2.style.display = isMuted ? 'none' : '';
+        muteX1.style.display = isMuted ? '' : 'none';
+        muteX2.style.display = isMuted ? '' : 'none';
+        if (isMuted) updateContinuousSizzle(0, 2000);
+      });
+
+      // =========================================================================
+      // 3. POLAR SHAPE LUTs FOR ROUND (Stage 1), HEART (Stage 2), STAR (Stage 3)
+      // =========================================================================
+      var LUT_SIZE = 720;
+      var heartRadiusLUT = new Float32Array(LUT_SIZE);
+
+      (function buildHeartLUT() {
+        var samples = [];
+        var N = 1440;
+        for (var i = 0; i < N; i++) {
+          var t = -Math.PI + (2 * Math.PI * i) / N;
+          var x = 16.0 * Math.pow(Math.sin(t), 3);
+          var y = 13.0 * Math.cos(t) - 5.0 * Math.cos(2 * t) - 2.0 * Math.cos(3 * t) - Math.cos(4 * t);
+          var px = x * 0.135;
+          var pz = -(y + 2.0) * 0.135;
+          var ang = Math.atan2(pz, px);
+          var r = Math.hypot(px, pz);
+          samples.push({ ang: ang, r: r });
+        }
+        samples.sort(function (a, b) { return a.ang - b.ang; });
+
+        for (var bin = 0; bin < LUT_SIZE; bin++) {
+          var targetAng = -Math.PI + (2 * Math.PI * bin) / LUT_SIZE;
+          var idx = 0;
+          while (idx < samples.length && samples[idx].ang < targetAng) {
+            idx++;
+          }
+          var p0 = samples[(idx - 1 + samples.length) % samples.length];
+          var p1 = samples[idx % samples.length];
+          var a0 = p0.ang;
+          var a1 = p1.ang;
+          if (a1 < a0) a1 += 2 * Math.PI;
+          var ta = targetAng;
+          if (ta < a0) ta += 2 * Math.PI;
+          var span = Math.max(1e-6, a1 - a0);
+          var f = Math.min(1, Math.max(0, (ta - a0) / span));
+          heartRadiusLUT[bin] = p0.r * (1 - f) + p1.r * f;
+        }
+      })();
+
+      function normalizeAngle(theta) {
+        var a = theta;
+        while (a < -Math.PI) a += 2 * Math.PI;
+        while (a >= Math.PI) a -= 2 * Math.PI;
+        return a;
+      }
+
+      function getPanRadius(stage, theta) {
+        var a = normalizeAngle(theta);
+        if (stage === 1) {
+          return 2.12;
+        }
+        if (stage === 2) {
+          var pos = ((a + Math.PI) / (2 * Math.PI)) * LUT_SIZE;
+          var i0 = Math.floor(pos) % LUT_SIZE;
+          if (i0 < 0) i0 += LUT_SIZE;
+          var i1 = (i0 + 1) % LUT_SIZE;
+          var frac = pos - Math.floor(pos);
+          return heartRadiusLUT[i0] * (1 - frac) + heartRadiusLUT[i1] * frac;
+        }
+        // Stage 3: 五芒星（5方向の細い角ポケットと5箇所の内角くびれ）
+        var phase = (a + Math.PI * 0.5) * 5.0;
+        var s = 0.5 + 0.5 * Math.cos(phase);
+        return 1.02 + 1.44 * Math.pow(s, 1.42);
+      }
+
+      // =========================================================================
+      // 4. THREE.JS SCENE, PBR ENVIRONMENT, LIGHTING & PERSPECTIVE CAMERA
+      // =========================================================================
+      var container = document.getElementById('canvas-container');
+      var renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.outputEncoding = THREE.sRGBEncoding;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 0.88;
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      container.appendChild(renderer.domElement);
+
+      var scene = new THREE.Scene();
+      scene.background = new THREE.Color(0xe8cfa8);
+      scene.fog = new THREE.Fog(0xe8cfa8, 17, 34);
+
+      var camera = new THREE.PerspectiveCamera(43, window.innerWidth / window.innerHeight, 0.1, 60);
+
+      // コントラストの高いプロシージャルPMREM環境マップ（暗い鋳鉄とキラッと光る溶けバターの対比用）
+      var pmremGenerator = new THREE.PMREMGenerator(renderer);
+      pmremGenerator.compileEquirectangularShader();
+      (function buildStudioEnvMap() {
+        var envScene = new THREE.Scene();
+        envScene.background = new THREE.Color(0x523b28);
+
+        var skyDome = new THREE.Mesh(
+          new THREE.SphereGeometry(20, 24, 16),
+          new THREE.MeshBasicMaterial({ color: 0x6b4e35, side: THREE.BackSide })
+        );
+        envScene.add(skyDome);
+
+        // 天井ソフトボックスハイライト（傾けたバター液膜に映り込む鋭い艶光）
+        var panel1 = new THREE.Mesh(
+          new THREE.PlaneGeometry(9, 5.5),
+          new THREE.MeshBasicMaterial({ color: 0xfff8e6 })
+        );
+        panel1.position.set(-4.5, 11.5, -5.0);
+        panel1.lookAt(0, 0, 0);
+        envScene.add(panel1);
+
+        var panel2 = new THREE.Mesh(
+          new THREE.PlaneGeometry(7, 4.5),
+          new THREE.MeshBasicMaterial({ color: 0xffd28a })
+        );
+        panel2.position.set(6.5, 9.5, 3.5);
+        panel2.lookAt(0, 0, 0);
+        envScene.add(panel2);
+
+        var warmFloor = new THREE.Mesh(
+          new THREE.CircleGeometry(18, 24),
+          new THREE.MeshBasicMaterial({ color: 0x382312 })
+        );
+        warmFloor.rotation.x = -Math.PI / 2;
+        warmFloor.position.y = -6;
+        envScene.add(warmFloor);
+
+        var envRT = pmremGenerator.fromScene(envScene, 0.03);
+        scene.environment = envRT.texture;
+      })();
+
+      var hemiLight = new THREE.HemisphereLight(0xfff4de, 0x7d4e27, 0.46);
+      scene.add(hemiLight);
+
+      var dirLight = new THREE.DirectionalLight(0xfff3dc, 0.96);
+      dirLight.position.set(-5.2, 10.5, 5.8);
+      dirLight.castShadow = true;
+      dirLight.shadow.mapSize.width = 2048;
+      dirLight.shadow.mapSize.height = 2048;
+      dirLight.shadow.camera.near = 2.0;
+      dirLight.shadow.camera.far = 26.0;
+      var dCam = 7.5;
+      dirLight.shadow.camera.left = -dCam;
+      dirLight.shadow.camera.right = dCam;
+      dirLight.shadow.camera.top = dCam;
+      dirLight.shadow.camera.bottom = -dCam;
+      dirLight.shadow.bias = -0.0006;
+      scene.add(dirLight);
+
+      var rimLight = new THREE.DirectionalLight(0xffcb80, 0.36);
+      rimLight.position.set(6.5, 6.2, -5.5);
+      scene.add(rimLight);
+
+      var burnerGlowLight = new THREE.PointLight(0x1f9fff, 1.15, 6.5);
+      burnerGlowLight.position.set(0, 0.38, 0);
+      scene.add(burnerGlowLight);
+
+      // =========================================================================
+      // 5. 3D KITCHEN COUNTER, 1-BURNER GAS STOVE, BUTTER DISH (3粒), 3-PAN RACK
+      // =========================================================================
+      var worldGroup = new THREE.Group();
+      scene.add(worldGroup);
+
+      // 温かみのある木製キッチンカウンター
+      var counterMat = new THREE.MeshStandardMaterial({
+        color: 0xc2854c,
+        roughness: 0.68,
+        metalness: 0.03
+      });
+      var counterTop = new THREE.Mesh(new THREE.BoxGeometry(24, 0.8, 16), counterMat);
+      counterTop.position.set(0, -0.58, 0.4);
+      counterTop.receiveShadow = true;
+      worldGroup.add(counterTop);
+
+      var plankStripeMat = new THREE.MeshStandardMaterial({
+        color: 0x9e6432,
+        roughness: 0.74,
+        metalness: 0.02
+      });
+      for (var ps = -5; ps <= 5; ps++) {
+        var stripe = new THREE.Mesh(new THREE.BoxGeometry(23.8, 0.016, 0.075), plankStripeMat);
+        stripe.position.set(0, -0.174, ps * 1.32);
+        stripe.receiveShadow = true;
+        worldGroup.add(stripe);
+      }
+
+      // 奥のキッチン立体タイル壁
+      var wallGroup = new THREE.Group();
+      wallGroup.position.set(0, 2.8, -5.6);
+      worldGroup.add(wallGroup);
+
+      var wallBacking = new THREE.Mesh(
+        new THREE.BoxGeometry(24, 7.2, 0.4),
+        new THREE.MeshStandardMaterial({ color: 0xd9c2a3, roughness: 0.55 })
+      );
+      wallBacking.receiveShadow = true;
+      wallGroup.add(wallBacking);
+
+      var tileMatA = new THREE.MeshStandardMaterial({ color: 0x89c2ae, roughness: 0.32, metalness: 0.04 });
+      var tileMatB = new THREE.MeshStandardMaterial({ color: 0xf2e4cc, roughness: 0.32, metalness: 0.04 });
+      var tileGeo = new THREE.BoxGeometry(1.32, 0.88, 0.08);
+      for (var ty = 0; ty < 4; ty++) {
+        for (var tx = -7; tx <= 7; tx++) {
+          var tile = new THREE.Mesh(tileGeo, ((tx + ty) & 1) === 0 ? tileMatA : tileMatB);
+          tile.position.set(tx * 1.42, -2.1 + ty * 0.98, 0.22);
+          tile.receiveShadow = true;
+          wallGroup.add(tile);
+        }
+      }
+
+      // 1口ガスコンロ (BURNER_COUNT = 1)
+      var stoveGroup = new THREE.Group();
+      stoveGroup.position.set(0, -0.18, 0);
+      worldGroup.add(stoveGroup);
+
+      var stoveBodyMat = new THREE.MeshStandardMaterial({
+        color: 0x4ea38b,
+        roughness: 0.30,
+        metalness: 0.14
+      });
+      var stoveBase = new THREE.Mesh(new THREE.BoxGeometry(5.1, 0.34, 4.9), stoveBodyMat);
+      stoveBase.position.y = 0.17;
+      stoveBase.castShadow = true;
+      stoveBase.receiveShadow = true;
+      stoveGroup.add(stoveBase);
+
+      var stoveTopPlate = new THREE.Mesh(
+        new THREE.CylinderGeometry(2.22, 2.34, 0.09, 40),
+        new THREE.MeshStandardMaterial({ color: 0x1c1f25, roughness: 0.58, metalness: 0.52 })
+      );
+      stoveTopPlate.position.y = 0.36;
+      stoveTopPlate.receiveShadow = true;
+      stoveGroup.add(stoveTopPlate);
+
+      var knobMount = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.32, 0.36, 0.18, 24),
+        new THREE.MeshStandardMaterial({ color: 0xf4ead8, roughness: 0.34, metalness: 0.08 })
+      );
+      knobMount.rotation.x = Math.PI / 2;
+      knobMount.position.set(1.65, 0.18, 2.48);
+      stoveGroup.add(knobMount);
+
+      var stoveKnob = new THREE.Mesh(
+        new THREE.BoxGeometry(0.14, 0.42, 0.22),
+        new THREE.MeshStandardMaterial({ color: 0xd96b22, roughness: 0.32 })
+      );
+      stoveKnob.position.set(1.65, 0.18, 2.55);
+      stoveGroup.add(stoveKnob);
+
+      // 鋳鉄の五徳
+      var grateMat = new THREE.MeshStandardMaterial({
+        color: 0x181a1f,
+        roughness: 0.68,
+        metalness: 0.60
+      });
+      var grateRing = new THREE.Mesh(new THREE.TorusGeometry(1.88, 0.085, 12, 36), grateMat);
+      grateRing.rotation.x = Math.PI / 2;
+      grateRing.position.y = 0.46;
+      grateRing.castShadow = true;
+      stoveGroup.add(grateRing);
+
+      for (var gi = 0; gi < 6; gi++) {
+        var gAng = (gi * Math.PI) / 3 + Math.PI / 6;
+        var prong = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.15, 0.14), grateMat);
+        prong.position.set(Math.cos(gAng) * 1.56, 0.54, Math.sin(gAng) * 1.56);
+        prong.rotation.y = -gAng;
+        prong.castShadow = true;
+        stoveGroup.add(prong);
+      }
+
+      var burnerCap = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.82, 0.92, 0.14, 28),
+        new THREE.MeshStandardMaterial({ color: 0xb88232, roughness: 0.38, metalness: 0.72 })
+      );
+      burnerCap.position.y = 0.44;
+      stoveGroup.add(burnerCap);
+
+      // フライパン下から外周へちらちら覗く青い炎リング（FLAME_PETAL_COUNT = 16）
+      var flamePetals = [];
+      var flameMat = new THREE.MeshBasicMaterial({
+        color: 0x1498ff,
+        transparent: true,
+        opacity: 0.90
+      });
+      var flameCoreMat = new THREE.MeshBasicMaterial({
+        color: 0x9ef0ff,
+        transparent: true,
+        opacity: 0.95
+      });
+      for (var fi = 0; fi < FLAME_PETAL_COUNT; fi++) {
+        var fAng = (fi / FLAME_PETAL_COUNT) * Math.PI * 2;
+        var petalGroup = new THREE.Group();
+        petalGroup.position.set(Math.cos(fAng) * 1.72, 0.47, Math.sin(fAng) * 1.72);
+        petalGroup.rotation.y = -fAng;
+
+        var outerCone = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.40, 10), flameMat.clone());
+        outerCone.rotation.z = -0.78;
+        outerCone.position.set(0.12, 0.08, 0);
+        petalGroup.add(outerCone);
+
+        var innerCone = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.24, 8), flameCoreMat);
+        innerCone.rotation.z = -0.78;
+        innerCone.position.set(0.08, 0.06, 0);
+        petalGroup.add(innerCone);
+
+        stoveGroup.add(petalGroup);
+        flamePetals.push({ group: petalGroup, outer: outerCone, phase: fi * 0.75 });
+      }
+
+      // -------------------------------------------------------------------------
+      // 左脇：陶器バター皿と予備のミニ追いバター粒（最大3粒・くっきり黄金バター色）
+      // -------------------------------------------------------------------------
+      var butterDishGroup = new THREE.Group();
+      butterDishGroup.position.set(-3.85, -0.16, 0.75);
+      worldGroup.add(butterDishGroup);
+
+      var ceramicMat = new THREE.MeshStandardMaterial({
+        color: 0xf4eee1,
+        roughness: 0.20,
+        metalness: 0.04
+      });
+      var dishPlate = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 0.96, 0.16, 32), ceramicMat);
+      dishPlate.position.y = 0.08;
+      dishPlate.castShadow = true;
+      dishPlate.receiveShadow = true;
+      butterDishGroup.add(dishPlate);
+
+      var dishRim = new THREE.Mesh(
+        new THREE.TorusGeometry(1.12, 0.08, 12, 36),
+        new THREE.MeshStandardMaterial({ color: 0xc9822b, roughness: 0.28, metalness: 0.42 })
+      );
+      dishRim.rotation.x = Math.PI / 2;
+      dishRim.position.y = 0.16;
+      butterDishGroup.add(dishRim);
+
+      var dishHaloRing = new THREE.Mesh(
+        new THREE.RingGeometry(1.22, 1.38, 36),
+        new THREE.MeshBasicMaterial({
+          color: 0xffb724,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.34
+        })
+      );
+      dishHaloRing.rotation.x = -Math.PI / 2;
+      dishHaloRing.position.y = 0.03;
+      butterDishGroup.add(dishHaloRing);
+
+      var dishHitMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.52, 1.52, 1.1, 20),
+        new THREE.MeshBasicMaterial({ visible: false })
+      );
+      dishHitMesh.position.y = 0.45;
+      butterDishGroup.add(dishHitMesh);
+
+      var miniButterMeshes = [];
+      var miniButterMat = new THREE.MeshStandardMaterial({
+        color: 0xffcb2e,
+        roughness: 0.20,
+        metalness: 0.05
+      });
+      var miniOffsets = [
+        { x: -0.36, z: -0.22, rot: 0.2 },
+        { x: 0.38, z: -0.18, rot: -0.35 },
+        { x: 0.02, z: 0.34, rot: 0.12 }
+      ];
+      for (var mi = 0; mi < MAX_MINI_BUTTER_PATS; mi++) {
+        var miniGroup = new THREE.Group();
+        var miniCube = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.32, 0.42), miniButterMat);
+        miniCube.castShadow = true;
+        miniGroup.add(miniCube);
+
+        var miniTopCap = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.19, 0.23, 0.06, 16),
+          miniButterMat
+        );
+        miniTopCap.position.y = 0.17;
+        miniGroup.add(miniTopCap);
+
+        miniGroup.position.set(miniOffsets[mi].x, 0.33, miniOffsets[mi].z);
+        miniGroup.rotation.y = miniOffsets[mi].rot;
+        butterDishGroup.add(miniGroup);
+        miniButterMeshes.push(miniGroup);
+      }
+
+      // -------------------------------------------------------------------------
+      // 右脇：仕上げたフライパンがツヤと焼き色のまま並ぶ3段ラック（RACK_CAPACITY = 3）
+      // -------------------------------------------------------------------------
+      var rackGroup = new THREE.Group();
+      rackGroup.position.set(4.15, -0.16, -0.35);
+      worldGroup.add(rackGroup);
+
+      var rackIronMat = new THREE.MeshStandardMaterial({
+        color: 0x2c2520,
+        roughness: 0.46,
+        metalness: 0.62
+      });
+      var rackBase = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.14, 4.4), rackIronMat);
+      rackBase.position.y = 0.07;
+      rackBase.castShadow = true;
+      rackBase.receiveShadow = true;
+      rackGroup.add(rackBase);
+
+      var rackSlotAnchors = [];
+      var rackHitMeshes = [];
+      for (var ri = 0; ri < RACK_CAPACITY; ri++) {
+        var slotZ = -1.35 + ri * 1.35;
+        var slotY = 0.52 + (2 - ri) * 0.28;
+
+        var postL = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, slotY + 0.2, 12), rackIronMat);
+        postL.position.set(-0.72, (slotY + 0.2) * 0.5, slotZ);
+        postL.castShadow = true;
+        rackGroup.add(postL);
+
+        var postR = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, slotY + 0.2, 12), rackIronMat);
+        postR.position.set(0.72, (slotY + 0.2) * 0.5, slotZ);
+        postR.castShadow = true;
+        rackGroup.add(postR);
+
+        var cradleBar = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.08, 0.12), rackIronMat);
+        cradleBar.position.set(0, slotY, slotZ);
+        rackGroup.add(cradleBar);
+
+        var emblemPoints = [];
+        for (var ei = 0; ei <= 60; ei++) {
+          var eTheta = -Math.PI + (2 * Math.PI * ei) / 60;
+          var eRad = getPanRadius(ri + 1, eTheta) * 0.24;
+          emblemPoints.push(new THREE.Vector3(Math.cos(eTheta) * eRad, 0, Math.sin(eTheta) * eRad));
+        }
+        var emblemGeo = new THREE.BufferGeometry().setFromPoints(emblemPoints);
+        var emblemLine = new THREE.Line(
+          emblemGeo,
+          new THREE.LineBasicMaterial({ color: 0xe6ac46, transparent: true, opacity: 0.78 })
+        );
+        emblemLine.position.set(0, slotY + 0.06, slotZ);
+        emblemLine.rotation.x = 0.32;
+        emblemLine.rotation.z = 0.18;
+        rackGroup.add(emblemLine);
+
+        var anchor = new THREE.Group();
+        anchor.position.set(0, slotY + 0.18, slotZ);
+        anchor.rotation.x = 0.34;
+        anchor.rotation.z = 0.18;
+        rackGroup.add(anchor);
+        rackSlotAnchors.push(anchor);
+
+        var slotHit = new THREE.Mesh(
+          new THREE.SphereGeometry(0.78, 12, 10),
+          new THREE.MeshBasicMaterial({ visible: false })
+        );
+        slotHit.position.copy(anchor.position);
+        slotHit.userData.rackSlotIndex = ri;
+        rackGroup.add(slotHit);
+        rackHitMeshes.push(slotHit);
+      }
+
+      // 全3枚クリア後に手前に出現する3Dゴールデン・シェフベル（文字なしリプレイボタン）
+      var replayBellGroup = new THREE.Group();
+      replayBellGroup.position.set(0, -0.15, 3.35);
+      replayBellGroup.visible = false;
+      worldGroup.add(replayBellGroup);
+
+      var bellBase = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.62, 0.72, 0.14, 28),
+        new THREE.MeshStandardMaterial({ color: 0x4f3018, roughness: 0.45, metalness: 0.2 })
+      );
+      bellBase.position.y = 0.07;
+      bellBase.castShadow = true;
+      replayBellGroup.add(bellBase);
+
+      var bellDome = new THREE.Mesh(
+        new THREE.SphereGeometry(0.52, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.55),
+        new THREE.MeshStandardMaterial({ color: 0xffbf2e, roughness: 0.14, metalness: 0.85 })
+      );
+      bellDome.position.y = 0.14;
+      bellDome.castShadow = true;
+      replayBellGroup.add(bellDome);
+
+      var bellTopPin = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.14, 0.09, 0.16, 16),
+        new THREE.MeshStandardMaterial({ color: 0xffe270, roughness: 0.15, metalness: 0.88 })
+      );
+      bellTopPin.position.y = 0.68;
+      replayBellGroup.add(bellTopPin);
+
+      var bellHitMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(0.95, 14, 12),
+        new THREE.MeshBasicMaterial({ visible: false })
+      );
+      bellHitMesh.position.y = 0.38;
+      replayBellGroup.add(bellHitMesh);
+
+      // =========================================================================
+      // 6. DYNAMIC 3D FRYING PAN BUILDER (12 / 16 / 20 SECTORS + BUTTER FILMS)
+      // =========================================================================
+      var panPivotGroup = new THREE.Group();
+      panPivotGroup.position.set(0, 0.56, 0);
+      worldGroup.add(panPivotGroup);
+
+      var rescueRippleRing = new THREE.Mesh(
+        new THREE.RingGeometry(2.35, 2.65, 48),
+        new THREE.MeshBasicMaterial({
+          color: 0xffae19,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.0
+        })
+      );
+      rescueRippleRing.rotation.x = -Math.PI / 2;
+      rescueRippleRing.position.y = 0.12;
+      panPivotGroup.add(rescueRippleRing);
+
+      // 初回ドラッグ前の優しい傾けヒントオーブ（最初の操作で消える）
+      var tutorialOrbGroup = new THREE.Group();
+      var tutorialRing = new THREE.Mesh(
+        new THREE.TorusGeometry(1.32, 0.042, 10, 48, Math.PI * 1.35),
+        new THREE.MeshBasicMaterial({ color: 0xffdf73, transparent: true, opacity: 0.78 })
+      );
+      tutorialRing.rotation.x = Math.PI / 2;
+      tutorialRing.position.y = 0.58;
+      tutorialOrbGroup.add(tutorialRing);
+
+      var tutorialKnobOrb = new THREE.Mesh(
+        new THREE.SphereGeometry(0.17, 16, 16),
+        new THREE.MeshStandardMaterial({
+          color: 0xffcf36,
+          emissive: 0x8c4f00,
+          roughness: 0.16
+        })
+      );
+      tutorialKnobOrb.position.set(1.32, 0.58, 0);
+      tutorialOrbGroup.add(tutorialKnobOrb);
+      panPivotGroup.add(tutorialOrbGroup);
+
+      function getStageSectorSpecs(stage) {
+        var specs = [];
+        var i, arm, slice;
+        if (stage === 1) {
+          // 第1段階：丸いフライパン 12区画（内周4区画＋外周8区画）
+          for (i = 0; i < 4; i++) {
+            specs.push({
+              id: specs.length,
+              t0: -Math.PI + i * (Math.PI * 0.5),
+              t1: -Math.PI + (i + 1) * (Math.PI * 0.5),
+              r0: 0.0,
+              r1: 0.50,
+              zoneType: 'INNER'
+            });
+          }
+          for (i = 0; i < 8; i++) {
+            specs.push({
+              id: specs.length,
+              t0: -Math.PI + i * (Math.PI * 0.25),
+              t1: -Math.PI + (i + 1) * (Math.PI * 0.25),
+              r0: 0.50,
+              r1: 1.0,
+              zoneType: 'OUTER'
+            });
+          }
+        } else if (stage === 2) {
+          // 第2段階：ハート型フライパン 16区画（8角度スライス × 内外2リング）
+          for (slice = 0; slice < 8; slice++) {
+            var a0 = -Math.PI + slice * (Math.PI * 0.25);
+            var a1 = a0 + Math.PI * 0.25;
+            specs.push({
+              id: specs.length,
+              t0: a0,
+              t1: a1,
+              r0: 0.0,
+              r1: 0.54,
+              zoneType: 'HEART_BELLY'
+            });
+            specs.push({
+              id: specs.length,
+              t0: a0,
+              t1: a1,
+              r0: 0.54,
+              r1: 1.0,
+              zoneType: (slice <= 3) ? 'HEART_LOBE' : 'HEART_TIP'
+            });
+          }
+        } else {
+          // 第3段階：星型フライパン 20区画（中央5区画＋5方向の先端ポケット各3区画）
+          var wedgeSpan = (Math.PI * 2) / 5;
+          for (arm = 0; arm < 5; arm++) {
+            var tipCenter = -Math.PI * 0.5 + arm * wedgeSpan;
+            var w0 = tipCenter - wedgeSpan * 0.5;
+            var w1 = tipCenter + wedgeSpan * 0.5;
+            specs.push({
+              id: specs.length,
+              t0: w0,
+              t1: w1,
+              r0: 0.0,
+              r1: 0.42,
+              zoneType: 'STAR_CENTER'
+            });
+            specs.push({
+              id: specs.length,
+              t0: w0,
+              t1: w1,
+              r0: 0.42,
+              r1: 0.62,
+              zoneType: 'STAR_POCKET_BASE'
+            });
+            specs.push({
+              id: specs.length,
+              t0: w0,
+              t1: w1,
+              r0: 0.62,
+              r1: 0.81,
+              zoneType: 'STAR_POCKET_MID'
+            });
+            specs.push({
+              id: specs.length,
+              t0: w0,
+              t1: w1,
+              r0: 0.81,
+              r1: 1.0,
+              zoneType: 'STAR_POCKET_TIP'
+            });
+          }
+        }
+        return specs;
+      }
+
+      // 極座標セクターの実在3DスラブBufferGeometry生成（正しい+Y上向き法線ワインディング）
+      function createPolarSectorGeometry(stage, t0, t1, rFrac0, rFrac1, yBottom, yTop, domeBulge) {
+        var aSteps = 12;
+        var rSteps = 4;
+        var positions = [];
+        var indices = [];
+
+        var cols = aSteps + 1;
+        var rows = rSteps + 1;
+        var rIdx, aIdx;
+
+        for (var layer = 0; layer < 2; layer++) {
+          var isTop = layer === 0;
+          for (rIdx = 0; rIdx <= rSteps; rIdx++) {
+            var v = rIdx / rSteps;
+            var rf = rFrac0 + (rFrac1 - rFrac0) * v;
+            for (aIdx = 0; aIdx <= aSteps; aIdx++) {
+              var u = aIdx / aSteps;
+              var th = t0 + (t1 - t0) * u;
+              var rad = getPanRadius(stage, th) * 0.985 * rf;
+              var px = rad * Math.cos(th);
+              var pz = rad * Math.sin(th);
+              var py = isTop
+                ? yTop + (domeBulge || 0) * Math.sin(Math.PI * u) * Math.sin(Math.PI * v)
+                : yBottom;
+              positions.push(px, py, pz);
+            }
+          }
+        }
+
+        var topOffset = 0;
+        var botOffset = rows * cols;
+
+        // 上面三角形（+Y 法線：(p10 - p00) x (p01 - p00) = +Y）
+        for (rIdx = 0; rIdx < rSteps; rIdx++) {
+          for (aIdx = 0; aIdx < aSteps; aIdx++) {
+            var p00 = topOffset + rIdx * cols + aIdx;
+            var p10 = p00 + 1;
+            var p01 = p00 + cols;
+            var p11 = p01 + 1;
+            indices.push(p00, p10, p11);
+            indices.push(p00, p11, p01);
+          }
+        }
+
+        // 外周4辺の側面スカート（外向き法線）
+        for (aIdx = 0; aIdx < aSteps; aIdx++) {
+          // 外側弧 (rIdx = rSteps): normal +r
+          var to0 = topOffset + rSteps * cols + aIdx;
+          var to1 = to0 + 1;
+          var bo0 = botOffset + rSteps * cols + aIdx;
+          var bo1 = bo0 + 1;
+          indices.push(to0, bo1, bo0);
+          indices.push(to0, to1, bo1);
+
+          // 内側弧 (rIdx = 0): normal -r
+          if (rFrac0 > 0.001) {
+            var ti0 = topOffset + aIdx;
+            var ti1 = ti0 + 1;
+            var bi0 = botOffset + aIdx;
+            var bi1 = bi0 + 1;
+            indices.push(ti0, bi0, bi1);
+            indices.push(ti0, bi1, ti1);
+          }
+        }
+        for (rIdx = 0; rIdx < rSteps; rIdx++) {
+          // aIdx = 0 側壁
+          var tl0 = topOffset + rIdx * cols;
+          var tl1 = tl0 + cols;
+          var bl0 = botOffset + rIdx * cols;
+          var bl1 = bl0 + cols;
+          indices.push(tl0, tl1, bl1);
+          indices.push(tl0, bl1, bl0);
+
+          // aIdx = aSteps 側壁
+          var tr0 = topOffset + rIdx * cols + aSteps;
+          var tr1 = tr0 + cols;
+          var br0 = botOffset + rIdx * cols + aSteps;
+          var br1 = br0 + cols;
+          indices.push(tr0, br0, br1);
+          indices.push(tr0, br1, tr1);
+        }
+
+        var geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        geo.setIndex(indices);
+        geo.computeVertexNormals();
+        return geo;
+      }
+
+      // フライパンの立ち上がり3D鋳鉄リム壁＋不透明鉄底板＋木製ハンドルの生成
+      function createPanShellMeshGroup(stage) {
+        var shellGroup = new THREE.Group();
+        var segs = 160;
+        var positions = [];
+        var indices = [];
+
+        for (var i = 0; i <= segs; i++) {
+          var th = -Math.PI + (2 * Math.PI * i) / segs;
+          var rad = getPanRadius(stage, th);
+          var c = Math.cos(th);
+          var s = Math.sin(th);
+          positions.push(rad * 0.975 * c, 0.005, rad * 0.975 * s);
+          positions.push(rad * 1.065 * c, 0.46, rad * 1.065 * s);
+          positions.push(rad * 1.148 * c, 0.46, rad * 1.148 * s);
+          positions.push(rad * 1.030 * c, -0.09, rad * 1.030 * s);
+        }
+
+        // 正しい外向き法線ワインディング: (a0, b0, b1), (a0, b1, a1)
+        for (var j = 0; j < segs; j++) {
+          var baseA = j * 4;
+          var baseB = (j + 1) * 4;
+          for (var k = 0; k < 4; k++) {
+            var kNext = (k + 1) % 4;
+            var a0 = baseA + k;
+            var a1 = baseA + kNext;
+            var b0 = baseB + k;
+            var b1 = baseB + kNext;
+            indices.push(a0, b0, b1);
+            indices.push(a0, b1, a1);
+          }
+        }
+
+        var rimGeo = new THREE.BufferGeometry();
+        rimGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        rimGeo.setIndex(indices);
+        rimGeo.computeVertexNormals();
+
+        var castIronWallMat = new THREE.MeshStandardMaterial({
+          color: 0x22252c,
+          roughness: 0.52,
+          metalness: 0.56
+        });
+        var rimMesh = new THREE.Mesh(rimGeo, castIronWallMat);
+        rimMesh.castShadow = true;
+        rimMesh.receiveShadow = true;
+        shellGroup.add(rimMesh);
+
+        // 上面インナーベースプレート（セクター継ぎ目からの透けを完全遮断する+Y向き鋳鉄底板）
+        var innerFloorPos = [0, -0.012, 0];
+        var innerFloorIdx = [];
+        for (var fi = 0; fi <= segs; fi++) {
+          var fth = -Math.PI + (2 * Math.PI * fi) / segs;
+          var frad = getPanRadius(stage, fth) * 1.01;
+          innerFloorPos.push(frad * Math.cos(fth), -0.012, frad * Math.sin(fth));
+        }
+        for (var fj = 1; fj <= segs; fj++) {
+          // +Y normal: (0, fj+1, fj)
+          innerFloorIdx.push(0, fj + 1, fj);
+        }
+        var innerFloorGeo = new THREE.BufferGeometry();
+        innerFloorGeo.setAttribute('position', new THREE.Float32BufferAttribute(innerFloorPos, 3));
+        innerFloorGeo.setIndex(innerFloorIdx);
+        innerFloorGeo.computeVertexNormals();
+        var innerFloorMesh = new THREE.Mesh(innerFloorGeo, castIronWallMat);
+        innerFloorMesh.receiveShadow = true;
+        shellGroup.add(innerFloorMesh);
+
+        // 裏面アンダープレート（-Y向き、五徳へリアルな影を落とす）
+        var underPositions = [0, -0.09, 0];
+        var underIndices = [];
+        for (var ui = 0; ui <= segs; ui++) {
+          var uth = -Math.PI + (2 * Math.PI * ui) / segs;
+          var urad = getPanRadius(stage, uth) * 1.03;
+          underPositions.push(urad * Math.cos(uth), -0.09, urad * Math.sin(uth));
+        }
+        for (var uj = 1; uj <= segs; uj++) {
+          underIndices.push(0, uj, uj + 1);
+        }
+        var underGeo = new THREE.BufferGeometry();
+        underGeo.setAttribute('position', new THREE.Float32BufferAttribute(underPositions, 3));
+        underGeo.setIndex(underIndices);
+        underGeo.computeVertexNormals();
+
+        var underMesh = new THREE.Mesh(underGeo, castIronWallMat);
+        underMesh.castShadow = true;
+        shellGroup.add(underMesh);
+
+        // 木製ハンドル＋真鍮口金＋吊り下げリング
+        var handleAngle = Math.PI * 0.22;
+        var attachR = getPanRadius(stage, handleAngle) * 1.11;
+        var handleGroup = new THREE.Group();
+        handleGroup.position.set(
+          Math.cos(handleAngle) * attachR,
+          0.26,
+          Math.sin(handleAngle) * attachR
+        );
+        handleGroup.rotation.y = -handleAngle;
+        handleGroup.rotation.z = 0.16;
+
+        var ferrule = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.16, 0.19, 0.42, 18),
+          new THREE.MeshStandardMaterial({ color: 0xc99238, roughness: 0.28, metalness: 0.80 })
+        );
+        ferrule.rotation.z = -Math.PI / 2;
+        ferrule.position.x = 0.18;
+        ferrule.castShadow = true;
+        handleGroup.add(ferrule);
+
+        var woodMat = new THREE.MeshStandardMaterial({
+          color: 0x9e5927,
+          roughness: 0.52,
+          metalness: 0.04
+        });
+        var woodGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.15, 1.62, 20), woodMat);
+        woodGrip.rotation.z = -Math.PI / 2;
+        woodGrip.position.x = 1.15;
+        woodGrip.castShadow = true;
+        handleGroup.add(woodGrip);
+
+        var woodCap = new THREE.Mesh(new THREE.SphereGeometry(0.20, 16, 14), woodMat);
+        woodCap.position.x = 1.96;
+        handleGroup.add(woodCap);
+
+        var hangLoop = new THREE.Mesh(
+          new THREE.TorusGeometry(0.13, 0.028, 10, 22),
+          new THREE.MeshStandardMaterial({ color: 0xc99238, roughness: 0.3, metalness: 0.80 })
+        );
+        hangLoop.rotation.x = Math.PI / 2;
+        hangLoop.position.x = 2.12;
+        handleGroup.add(hangLoop);
+
+        shellGroup.add(handleGroup);
+        return shellGroup;
+      }
+
+      // =========================================================================
+      // 7. CUTE 3D BUTTER PAT CHARACTER (鮮やかで愛嬌のある絵本トイ表現)
+      // =========================================================================
+      var butterPatGroup = new THREE.Group();
+      panPivotGroup.add(butterPatGroup);
+
+      var puddleSkirtMat = new THREE.MeshStandardMaterial({
+        color: 0xffd84d,
+        roughness: 0.07,
+        metalness: 0.10,
+        transparent: true,
+        opacity: 0.94
+      });
+      var puddleSkirtMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.42, 0.54, 0.05, 24),
+        puddleSkirtMat
+      );
+      puddleSkirtMesh.position.y = 0.038;
+      butterPatGroup.add(puddleSkirtMesh);
+
+      var butterBodyGroup = new THREE.Group();
+      butterPatGroup.add(butterBodyGroup);
+
+      var butterBlockMat = new THREE.MeshStandardMaterial({
+        color: 0xffcf36,
+        roughness: 0.18,
+        metalness: 0.05
+      });
+      var butterCoreBox = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.34, 0.52), butterBlockMat);
+      butterCoreBox.position.y = 0.21;
+      butterCoreBox.castShadow = true;
+      butterBodyGroup.add(butterCoreBox);
+
+      var butterTopPillow = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.26, 0.32, 0.09, 20),
+        butterBlockMat
+      );
+      butterTopPillow.scale.set(1.12, 1.0, 1.0);
+      butterTopPillow.position.y = 0.39;
+      butterBodyGroup.add(butterTopPillow);
+
+      var eyeDarkMat = new THREE.MeshStandardMaterial({ color: 0x241308, roughness: 0.2 });
+      var eyeShineMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      var cheekPinkMat = new THREE.MeshStandardMaterial({
+        color: 0xff6b84,
+        roughness: 0.35,
+        emissive: 0x380a12
+      });
+
+      var normalEyesGroup = new THREE.Group();
+      for (var sgn = -1; sgn <= 1; sgn += 2) {
+        var bead = new THREE.Mesh(new THREE.SphereGeometry(0.054, 14, 12), eyeDarkMat);
+        bead.position.set(sgn * 0.14, 0.28, 0.266);
+        normalEyesGroup.add(bead);
+
+        var catchlight = new THREE.Mesh(new THREE.SphereGeometry(0.020, 8, 8), eyeShineMat);
+        catchlight.position.set(sgn * 0.14 + 0.018, 0.302, 0.310);
+        normalEyesGroup.add(catchlight);
+      }
+      butterBodyGroup.add(normalEyesGroup);
+
+      var happyEyesGroup = new THREE.Group();
+      happyEyesGroup.visible = false;
+      for (var hs = -1; hs <= 1; hs += 2) {
+        var arch = new THREE.Mesh(
+          new THREE.TorusGeometry(0.054, 0.017, 8, 16, Math.PI),
+          eyeDarkMat
+        );
+        arch.position.set(hs * 0.14, 0.265, 0.268);
+        happyEyesGroup.add(arch);
+      }
+      butterBodyGroup.add(happyEyesGroup);
+
+      var dizzyEyesGroup = new THREE.Group();
+      dizzyEyesGroup.visible = false;
+      for (var ds = -1; ds <= 1; ds += 2) {
+        var outerRing = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.014, 8, 18), eyeDarkMat);
+        outerRing.position.set(ds * 0.145, 0.28, 0.268);
+        dizzyEyesGroup.add(outerRing);
+
+        var innerDot = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 8), eyeDarkMat);
+        innerDot.position.set(ds * 0.145 + 0.016, 0.28, 0.276);
+        dizzyEyesGroup.add(innerDot);
+
+        var hotCheek = new THREE.Mesh(new THREE.SphereGeometry(0.060, 12, 10), cheekPinkMat);
+        hotCheek.scale.set(1.2, 0.85, 0.6);
+        hotCheek.position.set(ds * 0.22, 0.21, 0.260);
+        dizzyEyesGroup.add(hotCheek);
+      }
+      butterBodyGroup.add(dizzyEyesGroup);
+
+      function setButterFaceMode(mode) {
+        normalEyesGroup.visible = mode === 'NORMAL' || mode === 'FAST';
+        happyEyesGroup.visible = mode === 'HAPPY';
+        dizzyEyesGroup.visible = mode === 'DIZZY';
+      }
+
+      // =========================================================================
+      // 8. TRANSIENT & ACCUMULATED 3D EFFECTS (香り湯気リング・飛沫しずく・追いバター飛行・星紙吹雪)
+      // =========================================================================
+      var fxGroup = new THREE.Group();
+      panPivotGroup.add(fxGroup);
+
+      var worldFxGroup = new THREE.Group();
+      worldGroup.add(worldFxGroup);
+
+      var activeAromaRings = [];
+      var activeSplashDroplets = [];
+      var flyingMiniButters = [];
+      var celebrationSparkles = [];
+
+      function clearPanFx() {
+        while (fxGroup.children.length > 0) {
+          fxGroup.remove(fxGroup.children[0]);
+        }
+        activeAromaRings.length = 0;
+        activeSplashDroplets.length = 0;
+      }
+
+      function spawnAromaSteamRing(x, z, isWhiteOverheatPuff) {
+        var ringMat = new THREE.MeshBasicMaterial({
+          color: isWhiteOverheatPuff ? 0xfffaf0 : 0xffc83b,
+          transparent: true,
+          opacity: isWhiteOverheatPuff ? 0.84 : 0.76
+        });
+        var torus = new THREE.Mesh(
+          new THREE.TorusGeometry(isWhiteOverheatPuff ? 0.22 : 0.28, 0.040, 10, 26),
+          ringMat
+        );
+        torus.rotation.x = Math.PI / 2;
+        torus.position.set(x, 0.16, z);
+        fxGroup.add(torus);
+        activeAromaRings.push({
+          mesh: torus,
+          age: 0,
+          maxAge: isWhiteOverheatPuff ? 1.05 : 1.35,
+          isOverheat: !!isWhiteOverheatPuff
+        });
+      }
+
+      function spawnSplashDroplets(originX, originZ, dirX, dirZ, count) {
+        var dropMat = new THREE.MeshStandardMaterial({
+          color: 0xffe88c,
+          roughness: 0.08,
+          metalness: 0.08
+        });
+        var n = count || 5;
+        var baseAng = Math.atan2(dirZ, dirX);
+        for (var i = 0; i < n; i++) {
+          var spread = baseAng + (i - (n - 1) * 0.5) * 0.34;
+          var drop = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 10), dropMat);
+          drop.scale.set(1.2, 0.65, 1.2);
+          drop.position.set(originX, 0.14, originZ);
+          fxGroup.add(drop);
+          activeSplashDroplets.push({
+            mesh: drop,
+            vx: Math.cos(spread) * (1.25 + (i % 3) * 0.35),
+            vy: 1.15 + (i % 2) * 0.35,
+            vz: Math.sin(spread) * (1.25 + (i % 3) * 0.35),
+            age: 0,
+            maxAge: 0.62
+          });
+        }
+      }
+
+      function spawnCelebrationBurst() {
+        var colors = [0xffc429, 0xf27d24, 0xffe875, 0x52b89b];
+        for (var i = 0; i < 28; i++) {
+          var ang = (i / 28) * Math.PI * 2;
+          var starMesh = new THREE.Mesh(
+            new THREE.OctahedronGeometry(0.12, 0),
+            new THREE.MeshStandardMaterial({
+              color: colors[i % colors.length],
+              emissive: colors[i % colors.length],
+              emissiveIntensity: 0.30,
+              roughness: 0.2
+            })
+          );
+          starMesh.position.set(Math.cos(ang) * 0.6, 1.1, Math.sin(ang) * 0.6);
+          worldFxGroup.add(starMesh);
+          celebrationSparkles.push({
+            mesh: starMesh,
+            vx: Math.cos(ang) * (1.6 + (i % 4) * 0.45),
+            vy: 2.2 + (i % 3) * 0.65,
+            vz: Math.sin(ang) * (1.6 + (i % 4) * 0.45),
+            age: 0,
+            maxAge: 1.75
+          });
+        }
+      }
+
+      // =========================================================================
+      // 9. CORE GAME STATE & MULTI-STEP STATE PROPAGATION ENGINE
+      // =========================================================================
+      var activePanMeshGroup = null;
+      var panSectors = [];
+      var finishedRackPans = [];
+
+      var gameState = {
+        stage: 1,
+        miniButterLeft: MAX_MINI_BUTTER_PATS,
+        tiltX: 0,
+        tiltZ: 0,
+        targetTiltX: 0,
+        targetTiltZ: 0,
+        tiltSpeed: 0,
+        hotDwellSec: 0,
+        butterX: 0,
+        butterZ: 0,
+        butterVX: 0,
+        butterVZ: 0,
+        butterMeltScale: 1.0,
+        butterStatus: 'BUTTER_READY',
+        currentInteractiveStateId: 'STATE_READY',
+        availableActions: ['DRAG_TILT_PAN', 'TAP_TOSS_DISTRIBUTE', 'TAP_MINI_BUTTER'],
+        panTossOffsetY: 0,
+        panTossVelY: 0,
+        stageTransitionTimer: 0,
+        isStageTransitioning: false,
+        allCompleteShowcase: false,
+        hasUserInteracted: false,
+        burnerGuideHotspotActive: false
+      };
+
+      var camControl = {
+        orbitYaw: 0.0,
+        orbitPitch: 0.90,
+        targetYaw: 0.0,
+        targetPitch: 0.90
+      };
+
+      function computeRoastStage(roastHeat) {
+        if (roastHeat >= 2.95) return 4;
+        if (roastHeat >= 1.80) return 3;
+        if (roastHeat >= 0.85) return 2;
+        return 1;
+      }
+
+      var tmpColorA = new THREE.Color();
+      var tmpColorB = new THREE.Color();
+      function sampleRoastColor(roastHeat, outColor) {
+        var h = Math.max(0, Math.min(3.4, roastHeat));
+        if (h < 0.95) {
+          tmpColorA.copy(ROAST_COLORS[0]);
+          tmpColorB.copy(ROAST_COLORS[1]);
+          outColor.copy(tmpColorA.lerp(tmpColorB, h / 0.95));
+        } else if (h < 1.95) {
+          tmpColorA.copy(ROAST_COLORS[1]);
+          tmpColorB.copy(ROAST_COLORS[2]);
+          outColor.copy(tmpColorA.lerp(tmpColorB, (h - 0.95) / 1.0));
+        } else {
+          tmpColorA.copy(ROAST_COLORS[2]);
+          tmpColorB.copy(ROAST_COLORS[3]);
+          outColor.copy(tmpColorA.lerp(tmpColorB, Math.min(1, (h - 1.95) / 1.25)));
+        }
+      }
+
+      function syncSectorVisual(sec, pulseTime, guideActive) {
+        sec.roastStage = computeRoastStage(sec.roastHeat);
+        if (sec.coating < 0.04) {
+          sec.coatMesh.visible = false;
+          sec.microBubbleGroup.visible = false;
+          sec.puffDomeMesh.visible = false;
+        } else {
+          sec.coatMesh.visible = true;
+          var thickness = 0.25 + 0.75 * Math.min(1, sec.coating);
+          sec.coatMesh.scale.y = thickness;
+          sec.coatMat.roughness = 0.16 - 0.10 * Math.min(1, sec.coating);
+          sec.coatMat.metalness = 0.08 + 0.05 * Math.min(1, sec.coating);
+          sampleRoastColor(sec.roastHeat, sec.coatMat.color);
+          if (sec.roastStage === 3) {
+            sec.coatMat.emissive.setHex(0x2e1302);
+          } else if (sec.roastStage === 4) {
+            sec.coatMat.emissive.setHex(0x1c0801);
+          } else {
+            sec.coatMat.emissive.setHex(0x120d02);
+          }
+
+          if (sec.coating >= 0.35 && (sec.roastStage === 2 || sec.roastStage === 3)) {
+            sec.microBubbleGroup.visible = true;
+            var bCol = sec.roastStage === 3 ? 0xffc642 : 0xfff5c8;
+            sec.bubbleMat.color.setHex(bCol);
+            var bob = 1.0 + 0.12 * Math.sin((pulseTime || 0) * 5.0 + sec.id);
+            sec.microBubbleGroup.scale.set(1, bob, 1);
+          } else {
+            sec.microBubbleGroup.visible = false;
+          }
+
+          if (sec.roastStage === 4 && sec.overheatPuffActive) {
+            sec.puffDomeMesh.visible = true;
+            var puffScale = 1.0 + 0.18 * Math.sin((pulseTime || 0) * 9.5 + sec.id);
+            sec.puffDomeMesh.scale.set(puffScale, 0.78 * puffScale, puffScale);
+          } else {
+            sec.puffDomeMesh.visible = false;
+          }
+        }
+
+        if (guideActive && sec.coating < 0.55) {
+          var glow = 0.38 + 0.30 * Math.sin((pulseTime || 0) * 5.2 + sec.id * 0.7);
+          sec.baseMat.emissive.setRGB(0.46 * glow, 0.19 * glow, 0.03 * glow);
+        } else {
+          sec.baseMat.emissive.setRGB(0, 0, 0);
+        }
+      }
+
+      function buildStagePan(stage) {
+        if (activePanMeshGroup) {
+          panPivotGroup.remove(activePanMeshGroup);
+        }
+        clearPanFx();
+        panSectors = [];
+
+        activePanMeshGroup = new THREE.Group();
+        panPivotGroup.add(activePanMeshGroup);
+
+        var shell = createPanShellMeshGroup(stage);
+        activePanMeshGroup.add(shell);
+
+        var specs = getStageSectorSpecs(stage);
+        for (var i = 0; i < specs.length; i++) {
+          var sp = specs[i];
+          var midT = 0.5 * (sp.t0 + sp.t1);
+          var midRf = 0.5 * (sp.r0 + sp.r1);
+          var midRad = getPanRadius(stage, midT) * 0.96 * midRf;
+          var cx = midRad * Math.cos(midT);
+          var cz = midRad * Math.sin(midT);
+
+          // 乾いたマットな鉄肌セクター（未塗装底面）
+          var baseGeo = createPolarSectorGeometry(stage, sp.t0, sp.t1, sp.r0, sp.r1, -0.008, 0.016, 0.0);
+          var baseMat = new THREE.MeshStandardMaterial({
+            color: 0x262930,
+            roughness: 0.88,
+            metalness: 0.44
+          });
+          var baseMesh = new THREE.Mesh(baseGeo, baseMat);
+          baseMesh.receiveShadow = true;
+          activePanMeshGroup.add(baseMesh);
+
+          // 実在3Dバター液膜メッシュ（ツヤと4段階焼き色を蓄積）
+          var coatGeo = createPolarSectorGeometry(stage, sp.t0, sp.t1, sp.r0, sp.r1, 0.014, 0.060, 0.024);
+          var coatMat = new THREE.MeshStandardMaterial({
+            color: 0xfff1b0,
+            roughness: 0.06,
+            metalness: 0.12
+          });
+          var coatMesh = new THREE.Mesh(coatGeo, coatMat);
+          coatMesh.visible = false;
+          coatMesh.receiveShadow = true;
+          activePanMeshGroup.add(coatMesh);
+
+          var microBubbleGroup = new THREE.Group();
+          microBubbleGroup.position.set(cx, 0.066, cz);
+          microBubbleGroup.visible = false;
+          var bubbleMat = new THREE.MeshStandardMaterial({
+            color: 0xfff5c8,
+            roughness: 0.12,
+            metalness: 0.08
+          });
+          for (var bi = 0; bi < 3; bi++) {
+            var bAng = bi * 2.1 + i;
+            var bDist = 0.09 + (bi % 2) * 0.07;
+            var bSphere = new THREE.Mesh(new THREE.SphereGeometry(0.036 + bi * 0.008, 10, 8), bubbleMat);
+            bSphere.scale.y = 0.65;
+            bSphere.position.set(Math.cos(bAng) * bDist, 0, Math.sin(bAng) * bDist);
+            microBubbleGroup.add(bSphere);
+          }
+          activePanMeshGroup.add(microBubbleGroup);
+
+          var puffDomeMat = new THREE.MeshStandardMaterial({
+            color: 0x78380e,
+            roughness: 0.20,
+            metalness: 0.10,
+            emissive: 0x240b02
+          });
+          var puffDomeMesh = new THREE.Mesh(
+            new THREE.SphereGeometry(0.21, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.6),
+            puffDomeMat
+          );
+          puffDomeMesh.position.set(cx, 0.048, cz);
+          puffDomeMesh.visible = false;
+          activePanMeshGroup.add(puffDomeMesh);
+
+          panSectors.push({
+            id: i,
+            t0: sp.t0,
+            t1: sp.t1,
+            r0: sp.r0,
+            r1: sp.r1,
+            zoneType: sp.zoneType,
+            cx: cx,
+            cz: cz,
+            coating: 0.0,
+            roastHeat: 0.0,
+            roastStage: 1,
+            logicalStatus: 'DRY_MATTE_IRON',
+            overheatPuffActive: false,
+            aromaEmitted: false,
+            baseMesh: baseMesh,
+            baseMat: baseMat,
+            coatMesh: coatMesh,
+            coatMat: coatMat,
+            microBubbleGroup: microBubbleGroup,
+            bubbleMat: bubbleMat,
+            puffDomeMesh: puffDomeMesh
+          });
+        }
+
+        gameState.stage = stage;
+        gameState.miniButterLeft = MAX_MINI_BUTTER_PATS;
+        syncMiniButterDishVisual();
+
+        gameState.tiltX = 0;
+        gameState.tiltZ = 0;
+        gameState.targetTiltX = 0;
+        gameState.targetTiltZ = 0;
+        gameState.tiltSpeed = 0;
+        gameState.hotDwellSec = 0;
+        gameState.butterX = 0.0;
+        gameState.butterZ = stage === 2 ? 0.18 : 0.0;
+        gameState.butterVX = 0;
+        gameState.butterVZ = 0;
+        gameState.butterMeltScale = 1.0;
+        gameState.butterStatus = 'BUTTER_READY';
+        gameState.currentInteractiveStateId = 'STATE_READY';
+        gameState.availableActions = ['DRAG_TILT_PAN', 'TAP_TOSS_DISTRIBUTE', 'TAP_MINI_BUTTER'];
+        gameState.burnerGuideHotspotActive = false;
+
+        butterPatGroup.visible = true;
+        butterPatGroup.position.set(gameState.butterX, 0.02, gameState.butterZ);
+        setButterFaceMode('NORMAL');
+        rescueRippleRing.material.opacity = 0;
+
+        applyLocalMeltAround(gameState.butterX, gameState.butterZ, 0.58, 0.52, 0.95);
+      }
+
+      function syncMiniButterDishVisual() {
+        for (var i = 0; i < MAX_MINI_BUTTER_PATS; i++) {
+          miniButterMeshes[i].visible = i < gameState.miniButterLeft;
+        }
+      }
+
+      function getAverageCoating() {
+        if (panSectors.length === 0) return 0;
+        var sum = 0;
+        for (var i = 0; i < panSectors.length; i++) {
+          sum += Math.min(1, panSectors[i].coating);
+        }
+        return sum / panSectors.length;
+      }
+
+      function findSectorAt(stage, px, pz) {
+        var r = Math.hypot(px, pz);
+        var th = normalizeAngle(Math.atan2(pz, px));
+        var maxR = Math.max(0.05, getPanRadius(stage, th) * 0.985);
+        var rf = Math.min(0.999, r / maxR);
+        for (var i = 0; i < panSectors.length; i++) {
+          var s = panSectors[i];
+          if (th >= s.t0 - 1e-4 && th <= s.t1 + 1e-4 && rf >= s.r0 - 1e-4 && rf <= s.r1 + 1e-4) {
+            return s;
+          }
+        }
+        var best = panSectors[0];
+        var bestD = 1e9;
+        for (var j = 0; j < panSectors.length; j++) {
+          var d = Math.hypot(px - panSectors[j].cx, pz - panSectors[j].cz);
+          if (d < bestD) {
+            bestD = d;
+            best = panSectors[j];
+          }
+        }
+        return best;
+      }
+
+      function applyLocalMeltAround(px, pz, radius, coatGain, heatGain) {
+        for (var i = 0; i < panSectors.length; i++) {
+          var s = panSectors[i];
+          var d = Math.hypot(px - s.cx, pz - s.cz);
+          if (d <= radius) {
+            var w = 1.0 - (d / radius) * 0.55;
+            s.coating = Math.min(1.0, s.coating + coatGain * w);
+            s.roastHeat = Math.min(3.35, Math.max(s.roastHeat, Math.min(2.65, s.roastHeat + heatGain * w)));
+            s.roastStage = computeRoastStage(s.roastHeat);
+            s.logicalStatus = s.roastStage >= 3 ? 'GOLDEN_ROASTED' : 'NEEDS_WARM_FINISH';
+            syncSectorVisual(s, 0, gameState.burnerGuideHotspotActive);
+          }
+        }
+      }
+
+      function archiveFinishedPanToRack(stageIndex) {
+        var slotIdx = stageIndex - 1;
+        if (slotIdx < 0 || slotIdx >= RACK_CAPACITY) return;
+        var anchor = rackSlotAnchors[slotIdx];
+        while (anchor.children.length > 0) {
+          anchor.remove(anchor.children[0]);
+        }
+
+        var replicaGroup = new THREE.Group();
+        replicaGroup.scale.set(0.30, 0.30, 0.30);
+
+        var shellClone = createPanShellMeshGroup(stageIndex);
+        replicaGroup.add(shellClone);
+
+        for (var i = 0; i < panSectors.length; i++) {
+          var s = panSectors[i];
+          var bClone = new THREE.Mesh(s.baseMesh.geometry.clone(), s.baseMat.clone());
+          bClone.material.emissive.setRGB(0, 0, 0);
+          replicaGroup.add(bClone);
+
+          if (s.coating >= 0.05) {
+            var cMat = s.coatMat.clone();
+            var cClone = new THREE.Mesh(s.coatMesh.geometry.clone(), cMat);
+            cClone.scale.copy(s.coatMesh.scale);
+            replicaGroup.add(cClone);
+          }
+        }
+
+        anchor.add(replicaGroup);
+        finishedRackPans[slotIdx] = replicaGroup;
+      }
+
+      // =========================================================================
+      // 10. DETERMINISTIC 3-WAY INTERACTIVE INPUT EVALUATOR & STATE MUTATOR
+      // =========================================================================
+      function computeUncoatedShareAlongTilt(stage, sectors, bx, bz, tiltX, tiltZ) {
+        var mag = Math.hypot(tiltX, tiltZ);
+        if (mag < 1e-4) return 0.0;
+        var ux = tiltX / mag;
+        var uz = tiltZ / mag;
+
+        var reachableUncoated = 0.0;
+        var coneWeight = 0.0;
+        for (var i = 0; i < sectors.length; i++) {
+          var s = sectors[i];
+          var dx = s.cx - bx;
+          var dz = s.cz - bz;
+          var dist = Math.hypot(dx, dz);
+          if (dist < 0.04) continue;
+          var align = (dx * ux + dz * uz) / dist;
+          if (align > 0.30) {
+            var mx = (bx + s.cx) * 0.5;
+            var mz = (bz + s.cz) * 0.5;
+            var mr = Math.hypot(mx, mz);
+            var mAng = Math.atan2(mz, mx);
+            var clearPath = mr <= getPanRadius(stage, mAng) * 0.96 ? 1.0 : 0.12;
+
+            var deficit = Math.max(0, 1.0 - s.coating);
+            reachableUncoated += deficit * align * clearPath;
+            coneWeight += align;
+          }
+        }
+        return coneWeight > 0 ? reachableUncoated / coneWeight : 0.0;
+      }
+
+      function evaluateAndApplyTiltInput(input) {
+        var tiltX = Number(input.tiltX) || 0;
+        var tiltZ = Number(input.tiltZ) || 0;
+        var tiltSpeed = Math.max(0, Number(input.tiltSpeed) || 0);
+        var dwellSec = Math.max(0, Number(input.dwellSec) || 0);
+
+        var tiltMag = Math.hypot(tiltX, tiltZ);
+        var uncoatedShare = computeUncoatedShareAlongTilt(
+          gameState.stage,
+          panSectors,
+          gameState.butterX,
+          gameState.butterZ,
+          tiltX,
+          tiltZ
+        );
+
+        var ux = tiltMag > 1e-4 ? tiltX / tiltMag : 0;
+        var uz = tiltMag > 1e-4 ? tiltZ / tiltMag : 1;
+        var beforeAvg = getAverageCoating();
+        var nSectors = panSectors.length;
+
+        var isOverheatCondition =
+          (tiltMag < 0.18 && dwellSec >= 0.80) ||
+          (tiltSpeed < 0.32 && dwellSec >= 0.80) ||
+          (uncoatedShare < 0.28 && dwellSec >= 0.80);
+
+        var isSwiftSpreadCondition =
+          !isOverheatCondition &&
+          tiltMag >= 0.18 &&
+          uncoatedShare >= 0.28 &&
+          tiltSpeed > 1.45;
+
+        var isGoldenCoatCondition =
+          !isOverheatCondition &&
+          tiltMag >= 0.18 &&
+          uncoatedShare >= 0.28 &&
+          tiltSpeed >= 0.32 &&
+          tiltSpeed <= 1.45;
+
+        var i, s, dx, dz, dist, align;
+
+        if (isOverheatCondition) {
+          var nearestDry = null;
+          var nearestDryScore = -1e9;
+          for (i = 0; i < nSectors; i++) {
+            s = panSectors[i];
+            if (s.coating < 0.98) {
+              dx = s.cx - gameState.butterX;
+              dz = s.cz - gameState.butterZ;
+              dist = Math.max(0.1, Math.hypot(dx, dz));
+              var score = ((dx * ux + dz * uz) / dist) - dist * 0.65;
+              if (score > nearestDryScore) {
+                nearestDryScore = score;
+                nearestDry = s;
+              }
+            }
+          }
+          if (nearestDry) {
+            var seepAmount = Math.min(1.0 - nearestDry.coating, 0.042 * nSectors);
+            nearestDry.coating = Math.min(1.0, nearestDry.coating + Math.max(0.35, seepAmount));
+            nearestDry.roastHeat = Math.max(nearestDry.roastHeat, 1.25);
+            nearestDry.logicalStatus = 'SEEP_EDGE';
+            syncSectorVisual(nearestDry, 0, gameState.burnerGuideHotspotActive);
+          }
+
+          var hotSec = findSectorAt(gameState.stage, gameState.butterX, gameState.butterZ);
+          hotSec.coating = 1.0;
+          hotSec.roastHeat = 3.25;
+          hotSec.roastStage = 4;
+          hotSec.overheatPuffActive = true;
+          hotSec.logicalStatus = 'OVERHEATED_CARAMEL_PUFF';
+          syncSectorVisual(hotSec, 0, gameState.burnerGuideHotspotActive);
+
+          spawnAromaSteamRing(hotSec.cx, hotSec.cz, true);
+
+          gameState.butterVX = 0;
+          gameState.butterVZ = 0;
+          gameState.butterStatus = 'BUTTER_STUCK_DIZZY';
+          gameState.currentInteractiveStateId = STATE_COMICAL_OVERHEAT_PUFF;
+          gameState.availableActions = gameState.miniButterLeft > 0
+            ? ['TAP_TOSS_COOL', 'TAP_MINI_BUTTER_COOL']
+            : ['TAP_TOSS_COOL'];
+
+          setButterFaceMode('DIZZY');
+          rescueRippleRing.material.opacity = 0.75;
+          playPuffBoingSfx();
+        } else if (isSwiftSpreadCondition) {
+          var candidatesFast = [];
+          for (i = 0; i < nSectors; i++) {
+            s = panSectors[i];
+            if (s.coating < 0.95) {
+              dx = s.cx - gameState.butterX;
+              dz = s.cz - gameState.butterZ;
+              dist = Math.max(0.08, Math.hypot(dx, dz));
+              align = (dx * ux + dz * uz) / dist;
+              if (align > 0.25) {
+                candidatesFast.push({ sec: s, rank: align * 1.4 + dist * 0.35 });
+              }
+            }
+          }
+          candidatesFast.sort(function (a, b) { return b.rank - a.rank; });
+
+          var targetDeltaFast = 0.155 * nSectors;
+          var gainedFast = 0;
+          var tipSec = null;
+          for (i = 0; i < candidatesFast.length && gainedFast < targetDeltaFast; i++) {
+            var cf = candidatesFast[i].sec;
+            var addF = Math.min(1.0 - cf.coating, Math.min(0.95, targetDeltaFast - gainedFast + 0.15));
+            cf.coating = Math.min(1.0, cf.coating + addF);
+            if (cf.roastHeat < 0.55) {
+              cf.roastHeat = 0.42;
+            }
+            cf.roastStage = computeRoastStage(cf.roastHeat);
+            cf.overheatPuffActive = false;
+            cf.logicalStatus = 'NEEDS_WARM_FINISH';
+            syncSectorVisual(cf, 0, gameState.burnerGuideHotspotActive);
+            gainedFast += addF;
+            tipSec = cf;
+          }
+
+          if (tipSec) {
+            gameState.butterX = tipSec.cx * 0.86;
+            gameState.butterZ = tipSec.cz * 0.86;
+            butterPatGroup.position.set(gameState.butterX, 0.02, gameState.butterZ);
+            spawnSplashDroplets(tipSec.cx * 0.8, tipSec.cz * 0.8, ux, uz, 5);
+          }
+
+          gameState.hotDwellSec = 0;
+          gameState.butterStatus = 'BUTTER_GLIDING_FAST';
+          gameState.currentInteractiveStateId = STATE_SWIFT_MILKY_SPREAD;
+          gameState.availableActions = gameState.miniButterLeft > 0
+            ? ['DRAG_TILT_PAN', 'TAP_TOSS_DISTRIBUTE', 'TAP_MINI_BUTTER']
+            : ['DRAG_TILT_PAN', 'TAP_TOSS_DISTRIBUTE'];
+
+          setButterFaceMode('FAST');
+          rescueRippleRing.material.opacity = 0.0;
+          playSwiftGlideSfx();
+        } else if (isGoldenCoatCondition) {
+          var candidatesGold = [];
+          for (i = 0; i < nSectors; i++) {
+            s = panSectors[i];
+            if (s.coating < 0.98 || s.roastStage < 3) {
+              dx = s.cx - gameState.butterX;
+              dz = s.cz - gameState.butterZ;
+              dist = Math.max(0.08, Math.hypot(dx, dz));
+              align = (dx * ux + dz * uz) / dist;
+              if (align > 0.22) {
+                candidatesGold.push({ sec: s, rank: align * 1.5 - dist * 0.18 + (1.0 - s.coating) });
+              }
+            }
+          }
+          candidatesGold.sort(function (a, b) { return b.rank - a.rank; });
+
+          var targetDeltaGold = 0.205 * nSectors;
+          var gainedGold = 0;
+          var warmEndSec = null;
+          for (i = 0; i < candidatesGold.length && gainedGold < targetDeltaGold; i++) {
+            var cg = candidatesGold[i].sec;
+            var prevC = cg.coating;
+            cg.coating = 1.0;
+            cg.roastHeat = 2.25;
+            cg.roastStage = 3;
+            cg.overheatPuffActive = false;
+            cg.logicalStatus = 'GOLDEN_ROASTED';
+            syncSectorVisual(cg, 0, gameState.burnerGuideHotspotActive);
+            gainedGold += Math.max(0.35, 1.0 - prevC);
+            warmEndSec = cg;
+          }
+
+          if (warmEndSec) {
+            gameState.butterX = warmEndSec.cx * 0.84;
+            gameState.butterZ = warmEndSec.cz * 0.84;
+            butterPatGroup.position.set(gameState.butterX, 0.02, gameState.butterZ);
+            spawnAromaSteamRing(warmEndSec.cx, warmEndSec.cz, false);
+          }
+
+          gameState.hotDwellSec = 0;
+          gameState.butterStatus = 'BUTTER_HAPPY_GLOSS';
+          gameState.currentInteractiveStateId = STATE_GOLDEN_AROMA_COAT;
+          gameState.availableActions = gameState.miniButterLeft > 0
+            ? ['DRAG_TILT_PAN', 'TAP_MINI_BUTTER']
+            : ['DRAG_TILT_PAN'];
+
+          setButterFaceMode('HAPPY');
+          rescueRippleRing.material.opacity = 0.0;
+          playGoldenChimeSfx();
+        }
+
+        propagatePanCoverageEffects();
+
+        var afterAvg = getAverageCoating();
+        return {
+          stateId: gameState.currentInteractiveStateId,
+          butterStatus: gameState.butterStatus,
+          availableActions: gameState.availableActions.slice(),
+          uncoatedShareAlongTilt: Number(uncoatedShare.toFixed(3)),
+          coatingDeltaRatio: Number((afterAvg - beforeAvg).toFixed(3)),
+          afterCoatingRatio: Number(afterAvg.toFixed(3)),
+          aromaRingCount: activeAromaRings.length,
+          splashDropletCount: activeSplashDroplets.length
+        };
+      }
+
+      function propagatePanCoverageEffects() {
+        var avg = getAverageCoating();
+        var wasGuide = gameState.burnerGuideHotspotActive;
+        gameState.burnerGuideHotspotActive = avg >= 0.60 && avg < TARGET_COATING_RATIO;
+
+        var amberCount = 0;
+        for (var i = 0; i < panSectors.length; i++) {
+          if (panSectors[i].roastStage === 3) amberCount++;
+          if (wasGuide !== gameState.burnerGuideHotspotActive) {
+            syncSectorVisual(panSectors[i], 0, gameState.burnerGuideHotspotActive);
+          }
+        }
+        var amberRatio = panSectors.length > 0 ? amberCount / panSectors.length : 0;
+        burnerGlowLight.intensity = 1.15 + amberRatio * 0.65;
+        burnerGlowLight.color.setHex(amberRatio > 0.35 ? 0x4cc4ff : 0x1f9fff);
+      }
+
+      function triggerPanTossAction() {
+        if (gameState.isStageTransitioning || gameState.allCompleteShowcase) return;
+        gameState.hasUserInteracted = true;
+        tutorialOrbGroup.visible = false;
+
+        gameState.panTossVelY = 3.1;
+        playPanTossSfx();
+
+        var wasDizzy = gameState.butterStatus === 'BUTTER_STUCK_DIZZY';
+        for (var i = 0; i < panSectors.length; i++) {
+          var s = panSectors[i];
+          if (s.overheatPuffActive) {
+            s.overheatPuffActive = false;
+            s.roastHeat = 2.45;
+            s.logicalStatus = 'GOLDEN_ROASTED';
+          } else if (s.coating > 0.25 && s.roastStage === 1) {
+            s.roastHeat = Math.min(2.3, s.roastHeat + 0.85);
+            s.logicalStatus = 'GOLDEN_ROASTED';
+          }
+          syncSectorVisual(s, 0, gameState.burnerGuideHotspotActive);
+        }
+
+        var driest = null;
+        var minC = 2.0;
+        for (var j = 0; j < panSectors.length; j++) {
+          if (panSectors[j].coating < minC) {
+            minC = panSectors[j].coating;
+            driest = panSectors[j];
+          }
+        }
+        if (driest && driest.coating < 1.0) {
+          driest.coating = Math.min(1.0, driest.coating + 0.72);
+          driest.roastHeat = Math.max(driest.roastHeat, 1.55);
+          driest.logicalStatus = 'TOSS_COATED';
+          syncSectorVisual(driest, 0, gameState.burnerGuideHotspotActive);
+          spawnSplashDroplets(
+            gameState.butterX,
+            gameState.butterZ,
+            driest.cx - gameState.butterX,
+            driest.cz - gameState.butterZ,
+            6
+          );
+        }
+
+        if (wasDizzy) {
+          gameState.hotDwellSec = 0;
+          gameState.butterStatus = 'BUTTER_HAPPY_GLOSS';
+          gameState.currentInteractiveStateId = STATE_GOLDEN_AROMA_COAT;
+          gameState.availableActions = gameState.miniButterLeft > 0
+            ? ['DRAG_TILT_PAN', 'TAP_TOSS_DISTRIBUTE', 'TAP_MINI_BUTTER']
+            : ['DRAG_TILT_PAN', 'TAP_TOSS_DISTRIBUTE'];
+          setButterFaceMode('HAPPY');
+          rescueRippleRing.material.opacity = 0;
+        }
+
+        propagatePanCoverageEffects();
+        checkStageCompletion();
+      }
+
+      function triggerMiniButterDropAction() {
+        if (gameState.isStageTransitioning || gameState.allCompleteShowcase) return;
+        if (gameState.miniButterLeft <= 0) return;
+
+        gameState.hasUserInteracted = true;
+        tutorialOrbGroup.visible = false;
+
+        var usedIndex = gameState.miniButterLeft - 1;
+        gameState.miniButterLeft--;
+        syncMiniButterDishVisual();
+        playMiniButterPlopSfx();
+
+        var targetX = gameState.butterX;
+        var targetZ = gameState.butterZ;
+        if (gameState.butterStatus !== 'BUTTER_STUCK_DIZZY') {
+          var bestDry = null;
+          var lowestCoat = 2.0;
+          for (var i = 0; i < panSectors.length; i++) {
+            if (panSectors[i].coating < lowestCoat) {
+              lowestCoat = panSectors[i].coating;
+              bestDry = panSectors[i];
+            }
+          }
+          if (bestDry) {
+            targetX = bestDry.cx * 0.92;
+            targetZ = bestDry.cz * 0.92;
+          }
+        }
+
+        var startWorld = new THREE.Vector3();
+        miniButterMeshes[usedIndex].getWorldPosition(startWorld);
+
+        var flyer = new THREE.Mesh(
+          new THREE.BoxGeometry(0.42, 0.30, 0.40),
+          miniButterMat
+        );
+        flyer.castShadow = true;
+        flyer.position.copy(startWorld);
+        worldFxGroup.add(flyer);
+
+        flyingMiniButters.push({
+          mesh: flyer,
+          startPos: startWorld.clone(),
+          targetLocalX: targetX,
+          targetLocalZ: targetZ,
+          t: 0,
+          duration: 0.44
+        });
+      }
+
+      function checkStageCompletion() {
+        if (gameState.isStageTransitioning || gameState.allCompleteShowcase) return;
+        if (getAverageCoating() < TARGET_COATING_RATIO) return;
+
+        gameState.isStageTransitioning = true;
+        gameState.stageTransitionTimer = 0;
+        gameState.panTossVelY = 4.2;
+        rescueRippleRing.material.opacity = 0;
+        setButterFaceMode('HAPPY');
+
+        for (var i = 0; i < panSectors.length; i++) {
+          if (panSectors[i].coating > 0.35) {
+            panSectors[i].coating = 1.0;
+          }
+          if (panSectors[i].roastHeat < 1.85 && panSectors[i].coating > 0.3) {
+            panSectors[i].roastHeat = 2.15;
+          }
+          panSectors[i].overheatPuffActive = false;
+          syncSectorVisual(panSectors[i], 0, false);
+        }
+
+        spawnAromaSteamRing(0, 0, false);
+        spawnCelebrationBurst();
+        archiveFinishedPanToRack(gameState.stage);
+        playStageClearFanfare(gameState.stage === TOTAL_STAGES);
+      }
+
+      function enterAllPansCompleteCelebration() {
+        gameState.isStageTransitioning = false;
+        gameState.allCompleteShowcase = true;
+        gameState.currentInteractiveStateId = STATE_ALL_PANS_COMPLETE;
+        gameState.availableActions = ['TAP_REPLAY_BELL', 'TAP_RACK_PAN'];
+        butterPatGroup.visible = true;
+        setButterFaceMode('HAPPY');
+        replayBellGroup.visible = true;
+        spawnCelebrationBurst();
+      }
+
+      function restartFullCourse(startStage) {
+        gameState.allCompleteShowcase = false;
+        gameState.isStageTransitioning = false;
+        replayBellGroup.visible = false;
+        if (!startStage || startStage === 1) {
+          for (var i = 0; i < RACK_CAPACITY; i++) {
+            while (rackSlotAnchors[i].children.length > 0) {
+              rackSlotAnchors[i].remove(rackSlotAnchors[i].children[0]);
+            }
+          }
+          finishedRackPans.length = 0;
+        }
+        buildStagePan(startStage || 1);
+      }
+
+      // =========================================================================
+      // 11. REAL-TIME 3D PHYSICS, WALL COLLISION (V字くびれ・星5角) & POINTER INPUT
+      // =========================================================================
+      var raycaster = new THREE.Raycaster();
+      var pointerNDC = new THREE.Vector2();
+      var pointerState = {
+        active: false,
+        pointerId: null,
+        mode: 'NONE',
+        rackSlotIdx: -1,
+        startX: 0,
+        startY: 0,
+        lastX: 0,
+        lastY: 0,
+        lastTimeMs: 0,
+        downTimeMs: 0,
+        maxMovePx: 0,
+        strokeSampleTimer: 0
+      };
+
+      function updatePointerNDC(clientX, clientY) {
+        pointerNDC.x = (clientX / window.innerWidth) * 2 - 1;
+        pointerNDC.y = -(clientY / window.innerHeight) * 2 + 1;
+      }
+
+      container.addEventListener('pointerdown', function (ev) {
+        if (pointerState.active) return;
+        initAudio();
+
+        updatePointerNDC(ev.clientX, ev.clientY);
+        raycaster.setFromCamera(pointerNDC, camera);
+
+        pointerState.active = true;
+        pointerState.pointerId = ev.pointerId;
+        pointerState.startX = ev.clientX;
+        pointerState.startY = ev.clientY;
+        pointerState.lastX = ev.clientX;
+        pointerState.lastY = ev.clientY;
+        pointerState.downTimeMs = performance.now();
+        pointerState.lastTimeMs = pointerState.downTimeMs;
+        pointerState.maxMovePx = 0;
+        pointerState.strokeSampleTimer = 0;
+        pointerState.rackSlotIdx = -1;
+
+        try {
+          container.setPointerCapture(ev.pointerId);
+        } catch (e) {}
+
+        if (replayBellGroup.visible) {
+          var bellHits = raycaster.intersectObject(bellHitMesh, false);
+          if (bellHits.length > 0) {
+            pointerState.mode = 'REPLAY_BELL';
+            return;
+          }
+        }
+
+        var dishHits = raycaster.intersectObject(dishHitMesh, false);
+        if (dishHits.length > 0 && gameState.miniButterLeft > 0) {
+          pointerState.mode = 'BUTTER_DISH';
+          return;
+        }
+
+        var rackHits = raycaster.intersectObjects(rackHitMeshes, false);
+        if (rackHits.length > 0) {
+          var rIdx = rackHits[0].object.userData.rackSlotIndex;
+          if (finishedRackPans[rIdx]) {
+            pointerState.mode = 'RACK_SLOT';
+            pointerState.rackSlotIdx = rIdx;
+            return;
+          }
+        }
+
+        var groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.56);
+        var hitPt = new THREE.Vector3();
+        raycaster.ray.intersectPlane(groundPlane, hitPt);
+        if (hitPt && Math.hypot(hitPt.x, hitPt.z) < 3.45) {
+          pointerState.mode = 'PAN';
+          gameState.hasUserInteracted = true;
+          tutorialOrbGroup.visible = false;
+        } else {
+          pointerState.mode = 'ORBIT';
+        }
+      });
+
+      container.addEventListener('pointermove', function (ev) {
+        if (!pointerState.active || ev.pointerId !== pointerState.pointerId) return;
+
+        var now = performance.now();
+        var dtSec = Math.max(0.008, (now - pointerState.lastTimeMs) / 1000);
+        var dx = ev.clientX - pointerState.lastX;
+        var dy = ev.clientY - pointerState.lastY;
+        var totalMove = Math.hypot(ev.clientX - pointerState.startX, ev.clientY - pointerState.startY);
+        if (totalMove > pointerState.maxMovePx) pointerState.maxMovePx = totalMove;
+
+        pointerState.lastX = ev.clientX;
+        pointerState.lastY = ev.clientY;
+        pointerState.lastTimeMs = now;
+
+        if (pointerState.mode === 'PAN' && !gameState.isStageTransitioning && !gameState.allCompleteShowcase) {
+          var span = Math.min(window.innerWidth, window.innerHeight) * 0.24;
+          var rawTX = (ev.clientX - pointerState.startX) / Math.max(90, span);
+          var rawTZ = (ev.clientY - pointerState.startY) / Math.max(90, span);
+
+          var cosY = Math.cos(camControl.orbitYaw);
+          var sinY = Math.sin(camControl.orbitYaw);
+          var worldTX = rawTX * cosY + rawTZ * sinY;
+          var worldTZ = -rawTX * sinY + rawTZ * cosY;
+
+          var mag = Math.hypot(worldTX, worldTZ);
+          if (mag > 1.15) {
+            worldTX = (worldTX / mag) * 1.15;
+            worldTZ = (worldTZ / mag) * 1.15;
+          }
+          gameState.targetTiltX = worldTX;
+          gameState.targetTiltZ = worldTZ;
+
+          var instSpeed = Math.hypot(dx, dy) / (Math.max(90, span) * dtSec);
+          gameState.tiltSpeed = gameState.tiltSpeed * 0.55 + Math.min(3.2, instSpeed) * 0.45;
+        } else if (pointerState.mode === 'ORBIT') {
+          camControl.targetYaw -= dx * 0.0065;
+          camControl.targetYaw = Math.max(-1.05, Math.min(1.05, camControl.targetYaw));
+          camControl.targetPitch = Math.max(0.54, Math.min(1.24, camControl.targetPitch + dy * 0.0045));
+        }
+      });
+
+      function handlePointerEnd(ev) {
+        if (!pointerState.active || ev.pointerId !== pointerState.pointerId) return;
+        var elapsedMs = performance.now() - pointerState.downTimeMs;
+        var isTap = pointerState.maxMovePx < 16 && elapsedMs < 420;
+
+        if (isTap) {
+          if (pointerState.mode === 'BUTTER_DISH') {
+            triggerMiniButterDropAction();
+          } else if (pointerState.mode === 'REPLAY_BELL') {
+            playPanTossSfx();
+            restartFullCourse(1);
+          } else if (pointerState.mode === 'RACK_SLOT' && pointerState.rackSlotIdx >= 0) {
+            playPanTossSfx();
+            restartFullCourse(pointerState.rackSlotIdx + 1);
+          } else if (pointerState.mode === 'PAN') {
+            if (gameState.allCompleteShowcase) {
+              playPanTossSfx();
+              restartFullCourse(1);
+            } else {
+              triggerPanTossAction();
+            }
+          }
+        }
+
+        pointerState.active = false;
+        pointerState.pointerId = null;
+        pointerState.mode = 'NONE';
+        gameState.targetTiltX = 0;
+        gameState.targetTiltZ = 0;
+        gameState.tiltSpeed = 0;
+      }
+
+      container.addEventListener('pointerup', handlePointerEnd);
+      container.addEventListener('pointercancel', handlePointerEnd);
+
+      function constrainButterInsidePan(stage) {
+        var margin = 0.33;
+        for (var iter = 0; iter < 3; iter++) {
+          var pushedX = 0;
+          var pushedZ = 0;
+          var hitCount = 0;
+          for (var k = 0; k < 8; k++) {
+            var phi = (k * Math.PI) / 4;
+            var sx = gameState.butterX + Math.cos(phi) * margin;
+            var sz = gameState.butterZ + Math.sin(phi) * margin;
+            var sr = Math.hypot(sx, sz);
+            var sTh = Math.atan2(sz, sx);
+            var limitR = getPanRadius(stage, sTh) * 0.94;
+            if (sr > limitR) {
+              var excess = sr - limitR;
+              var eps = 0.035;
+              var rPlus = getPanRadius(stage, sTh + eps) * 0.94;
+              var rMinus = getPanRadius(stage, sTh - eps) * 0.94;
+              var dRdTh = (rPlus - rMinus) / (2 * eps);
+
+              var erX = Math.cos(sTh);
+              var erZ = Math.sin(sTh);
+              var etX = -Math.sin(sTh);
+              var etZ = Math.cos(sTh);
+
+              var gx = erX - (dRdTh / Math.max(0.35, sr)) * etX;
+              var gz = erZ - (dRdTh / Math.max(0.35, sr)) * etZ;
+              var gLen = Math.max(1e-4, Math.hypot(gx, gz));
+              gx /= gLen;
+              gz /= gLen;
+
+              pushedX -= gx * excess;
+              pushedZ -= gz * excess;
+              hitCount++;
+
+              var vDotN = gameState.butterVX * gx + gameState.butterVZ * gz;
+              if (vDotN > 0) {
+                gameState.butterVX -= 1.32 * vDotN * gx;
+                gameState.butterVZ -= 1.32 * vDotN * gz;
+              }
+            }
+          }
+          if (hitCount > 0) {
+            gameState.butterX += pushedX / hitCount;
+            gameState.butterZ += pushedZ / hitCount;
+          } else {
+            break;
+          }
+        }
+      }
+
+      // =========================================================================
+      // 12. MAIN ANIMATION LOOP (60FPS TRUE 3D CAMERA & PHYSICS)
+      // =========================================================================
+      var clock = new THREE.Clock();
+      var animFrameId = null;
+
+      function updateSimulation(dt, elapsed) {
+        for (var fi = 0; fi < flamePetals.length; fi++) {
+          var fp = flamePetals[fi];
+          var flick = 0.86 + 0.22 * Math.sin(elapsed * 14.0 + fp.phase);
+          fp.group.scale.set(1, flick, 1);
+        }
+
+        var isDizzy = gameState.butterStatus === 'BUTTER_STUCK_DIZZY';
+        dishHaloRing.material.opacity = gameState.miniButterLeft > 0
+          ? (isDizzy ? 0.60 + 0.3 * Math.sin(elapsed * 8) : 0.26 + 0.1 * Math.sin(elapsed * 3))
+          : 0.04;
+        for (var mi = 0; mi < MAX_MINI_BUTTER_PATS; mi++) {
+          if (miniButterMeshes[mi].visible) {
+            miniButterMeshes[mi].position.y = 0.33 + 0.03 * Math.sin(elapsed * 4.2 + mi * 1.4);
+          }
+        }
+
+        if (tutorialOrbGroup.visible) {
+          tutorialOrbGroup.rotation.y = elapsed * 1.8;
+          if (!pointerState.active) {
+            gameState.targetTiltX = Math.cos(elapsed * 1.8) * 0.14;
+            gameState.targetTiltZ = Math.sin(elapsed * 1.8) * 0.14;
+          }
+        }
+
+        var lerpRate = Math.min(1, dt * 12.0);
+        gameState.tiltX += (gameState.targetTiltX - gameState.tiltX) * lerpRate;
+        gameState.tiltZ += (gameState.targetTiltZ - gameState.tiltZ) * lerpRate;
+
+        if (gameState.panTossOffsetY > 0 || gameState.panTossVelY !== 0) {
+          gameState.panTossOffsetY += gameState.panTossVelY * dt;
+          gameState.panTossVelY -= 14.5 * dt;
+          if (gameState.panTossOffsetY <= 0) {
+            gameState.panTossOffsetY = 0;
+            gameState.panTossVelY = 0;
+          }
+        }
+
+        panPivotGroup.position.y = 0.56 + gameState.panTossOffsetY;
+        panPivotGroup.rotation.z = -gameState.tiltX * MAX_TILT_ANGLE;
+        panPivotGroup.rotation.x = gameState.tiltZ * MAX_TILT_ANGLE + gameState.panTossOffsetY * 0.25;
+
+        if (gameState.isStageTransitioning) {
+          gameState.stageTransitionTimer += dt;
+          panPivotGroup.rotation.y = Math.sin(gameState.stageTransitionTimer * 7.0) * 0.25;
+          updateContinuousSizzle(0.02, 2400);
+          if (gameState.stageTransitionTimer >= 1.25) {
+            panPivotGroup.rotation.y = 0;
+            gameState.isStageTransitioning = false;
+            if (gameState.stage < TOTAL_STAGES) {
+              buildStagePan(gameState.stage + 1);
+            } else {
+              enterAllPansCompleteCelebration();
+            }
+          }
+        } else if (gameState.allCompleteShowcase) {
+          panPivotGroup.rotation.y = Math.sin(elapsed * 1.4) * 0.22;
+          replayBellGroup.position.y = -0.15 + Math.abs(Math.sin(elapsed * 3.5)) * 0.08;
+          for (var rIdx = 0; rIdx < finishedRackPans.length; rIdx++) {
+            if (finishedRackPans[rIdx]) {
+              finishedRackPans[rIdx].rotation.y = Math.sin(elapsed * 2.2 + rIdx) * 0.28;
+            }
+          }
+          updateContinuousSizzle(0.0, 2000);
+        } else if (gameState.hasUserInteracted) {
+          var tiltMag = Math.hypot(gameState.tiltX, gameState.tiltZ);
+
+          if (gameState.butterStatus === 'BUTTER_STUCK_DIZZY') {
+            butterBodyGroup.position.y = Math.abs(Math.sin(elapsed * 15.0)) * 0.16;
+            butterBodyGroup.rotation.y = Math.sin(elapsed * 18.0) * 0.25;
+            rescueRippleRing.material.opacity = 0.48 + 0.35 * Math.sin(elapsed * 9.0);
+            var rScale = 0.96 + 0.07 * Math.sin(elapsed * 9.0);
+            rescueRippleRing.scale.set(rScale, rScale, 1);
+
+            if (tiltMag > 0.20) {
+              var uxD = gameState.tiltX / tiltMag;
+              var uzD = gameState.tiltZ / tiltMag;
+              for (var di = 0; di < panSectors.length; di++) {
+                var ds = panSectors[di];
+                if (ds.coating < 0.95) {
+                  var ddx = ds.cx - gameState.butterX;
+                  var ddz = ds.cz - gameState.butterZ;
+                  var dDist = Math.hypot(ddx, ddz);
+                  if (dDist < 1.15 && (ddx * uxD + ddz * uzD) / Math.max(0.1, dDist) > 0.35) {
+                    ds.coating = Math.min(1.0, ds.coating + dt * 0.22);
+                    ds.roastHeat = Math.max(ds.roastHeat, 1.0);
+                  }
+                }
+              }
+            }
+            updateContinuousSizzle(0.28, 1650);
+          } else {
+            butterBodyGroup.position.y = 0;
+            butterBodyGroup.rotation.y = 0;
+
+            var gravAccel = 9.2;
+            gameState.butterVX += gameState.tiltX * gravAccel * dt;
+            gameState.butterVZ += gameState.tiltZ * gravAccel * dt;
+
+            var dragDamp = Math.exp(-3.1 * dt);
+            gameState.butterVX *= dragDamp;
+            gameState.butterVZ *= dragDamp;
+
+            gameState.butterX += gameState.butterVX * dt;
+            gameState.butterZ += gameState.butterVZ * dt;
+
+            constrainButterInsidePan(gameState.stage);
+
+            var glideSpeed = Math.hypot(gameState.butterVX, gameState.butterVZ);
+            butterPatGroup.position.set(gameState.butterX, 0.02, gameState.butterZ);
+
+            if (glideSpeed > 0.15) {
+              var moveAng = Math.atan2(gameState.butterVZ, gameState.butterVX);
+              puddleSkirtMesh.rotation.y = -moveAng;
+              var stretch = Math.min(1.48, 1.0 + glideSpeed * 0.16);
+              puddleSkirtMesh.scale.set(stretch, 1.0, 1.0 / Math.sqrt(stretch));
+            } else {
+              puddleSkirtMesh.scale.set(1, 1, 1);
+            }
+
+            var underSec = findSectorAt(gameState.stage, gameState.butterX, gameState.butterZ);
+            var effectiveSpeed = Math.max(gameState.tiltSpeed, glideSpeed * 0.55);
+
+            if (tiltMag > 0.12 || glideSpeed > 0.10) {
+              var spreadRadius = effectiveSpeed > 1.45 ? 0.86 : 0.72;
+              var coatRate = (1.55 + Math.min(1.6, glideSpeed * 0.65)) * dt;
+              var heatRate = effectiveSpeed > 1.45
+                ? 0.42 * dt
+                : (1.42 / (0.55 + glideSpeed * 0.45)) * dt;
+
+              for (var si = 0; si < panSectors.length; si++) {
+                var sec = panSectors[si];
+                var sDist = Math.hypot(gameState.butterX - sec.cx, gameState.butterZ - sec.cz);
+                if (sDist <= spreadRadius) {
+                  var falloff = 1.0 - (sDist / spreadRadius) * 0.6;
+                  var prevStage = sec.roastStage;
+                  sec.coating = Math.min(1.0, sec.coating + coatRate * falloff);
+                  if (effectiveSpeed > 1.45 && sec.roastHeat < 0.75) {
+                    sec.roastHeat = Math.min(0.72, sec.roastHeat + heatRate * falloff);
+                    sec.logicalStatus = 'NEEDS_WARM_FINISH';
+                  } else {
+                    sec.roastHeat = Math.min(2.85, sec.roastHeat + heatRate * falloff);
+                    if (sec.roastHeat >= 1.80) sec.logicalStatus = 'GOLDEN_ROASTED';
+                  }
+                  sec.roastStage = computeRoastStage(sec.roastHeat);
+                  if (prevStage < 3 && sec.roastStage === 3 && !sec.aromaEmitted) {
+                    sec.aromaEmitted = true;
+                    spawnAromaSteamRing(sec.cx, sec.cz, false);
+                    playGoldenChimeSfx();
+                  }
+                }
+              }
+
+              if (tiltMag > 0.16) {
+                var tux = gameState.tiltX / tiltMag;
+                var tuz = gameState.tiltZ / tiltMag;
+                var bestSeep = null;
+                var bestSeepVal = -1e9;
+                for (var qi = 0; qi < panSectors.length; qi++) {
+                  var qs = panSectors[qi];
+                  if (qs.coating < 0.98) {
+                    var qdx = qs.cx - gameState.butterX;
+                    var qdz = qs.cz - gameState.butterZ;
+                    var qd = Math.max(0.1, Math.hypot(qdx, qdz));
+                    var qAlign = (qdx * tux + qdz * tuz) / qd;
+                    if (qAlign > 0.25 && qAlign - qd * 0.22 > bestSeepVal) {
+                      bestSeepVal = qAlign - qd * 0.22;
+                      bestSeep = qs;
+                    }
+                  }
+                }
+                if (bestSeep) {
+                  bestSeep.coating = Math.min(1.0, bestSeep.coating + dt * 0.36);
+                  bestSeep.roastHeat = Math.max(bestSeep.roastHeat, effectiveSpeed > 1.45 ? 0.40 : 1.35);
+                }
+              }
+            }
+
+            var uncoatedAhead = computeUncoatedShareAlongTilt(
+              gameState.stage,
+              panSectors,
+              gameState.butterX,
+              gameState.butterZ,
+              gameState.tiltX,
+              gameState.tiltZ
+            );
+
+            if (
+              pointerState.active &&
+              pointerState.mode === 'PAN' &&
+              underSec &&
+              underSec.coating > 0.82 &&
+              underSec.roastHeat > 1.55 &&
+              (effectiveSpeed < 0.32 || uncoatedAhead < 0.28) &&
+              glideSpeed < 0.42
+            ) {
+              gameState.hotDwellSec += dt * 0.82;
+              underSec.roastHeat = Math.min(3.3, underSec.roastHeat + dt * 1.15);
+              if (gameState.hotDwellSec >= 0.85) {
+                evaluateAndApplyTiltInput({
+                  tiltX: gameState.tiltX,
+                  tiltZ: gameState.tiltZ,
+                  tiltSpeed: Math.min(0.25, effectiveSpeed),
+                  dwellSec: gameState.hotDwellSec
+                });
+              }
+            } else {
+              gameState.hotDwellSec = Math.max(0, gameState.hotDwellSec - dt * 1.2);
+              if (pointerState.active && pointerState.mode === 'PAN' && tiltMag >= 0.22) {
+                pointerState.strokeSampleTimer += dt;
+                if (effectiveSpeed > 1.45 && uncoatedAhead >= 0.28) {
+                  gameState.currentInteractiveStateId = STATE_SWIFT_MILKY_SPREAD;
+                  gameState.butterStatus = 'BUTTER_GLIDING_FAST';
+                  gameState.availableActions = gameState.miniButterLeft > 0
+                    ? ['DRAG_TILT_PAN', 'TAP_TOSS_DISTRIBUTE', 'TAP_MINI_BUTTER']
+                    : ['DRAG_TILT_PAN', 'TAP_TOSS_DISTRIBUTE'];
+                  setButterFaceMode('FAST');
+                  if (pointerState.strokeSampleTimer > 0.26) {
+                    pointerState.strokeSampleTimer = 0;
+                    spawnSplashDroplets(
+                      gameState.butterX,
+                      gameState.butterZ,
+                      gameState.tiltX,
+                      gameState.tiltZ,
+                      3
+                    );
+                    playSwiftGlideSfx();
+                  }
+                } else if (uncoatedAhead >= 0.28 && effectiveSpeed >= 0.32) {
+                  gameState.currentInteractiveStateId = STATE_GOLDEN_AROMA_COAT;
+                  gameState.butterStatus = 'BUTTER_HAPPY_GLOSS';
+                  gameState.availableActions = gameState.miniButterLeft > 0
+                    ? ['DRAG_TILT_PAN', 'TAP_MINI_BUTTER']
+                    : ['DRAG_TILT_PAN'];
+                  setButterFaceMode('HAPPY');
+                }
+              }
+            }
+
+            var coatedAvg = getAverageCoating();
+            var meltH = 1.0 - 0.32 * coatedAvg;
+            var meltW = 1.0 + 0.14 * coatedAvg;
+            butterBodyGroup.scale.set(meltW, meltH, meltW);
+
+            updateContinuousSizzle(
+              Math.min(1.0, tiltMag * 0.65 + glideSpeed * 0.45),
+              1950 + glideSpeed * 420
+            );
+
+            propagatePanCoverageEffects();
+            checkStageCompletion();
+          }
+        }
+
+        for (var idx = 0; idx < panSectors.length; idx++) {
+          syncSectorVisual(panSectors[idx], elapsed, gameState.burnerGuideHotspotActive);
+        }
+
+        for (var fbi = flyingMiniButters.length - 1; fbi >= 0; fbi--) {
+          var fb = flyingMiniButters[fbi];
+          fb.t += dt / fb.duration;
+          if (fb.t >= 1.0) {
+            worldFxGroup.remove(fb.mesh);
+            flyingMiniButters.splice(fbi, 1);
+
+            applyLocalMeltAround(fb.targetLocalX, fb.targetLocalZ, 1.05, 0.88, 1.65);
+            spawnSplashDroplets(fb.targetLocalX, fb.targetLocalZ, 1, 0, 6);
+            spawnAromaSteamRing(fb.targetLocalX, fb.targetLocalZ, false);
+            playGoldenChimeSfx();
+
+            if (gameState.butterStatus === 'BUTTER_STUCK_DIZZY') {
+              for (var ci = 0; ci < panSectors.length; ci++) {
+                panSectors[ci].overheatPuffActive = false;
+                if (panSectors[ci].roastHeat > 2.6) panSectors[ci].roastHeat = 2.35;
+                syncSectorVisual(panSectors[ci], elapsed, gameState.burnerGuideHotspotActive);
+              }
+              gameState.hotDwellSec = 0;
+              gameState.butterStatus = 'BUTTER_HAPPY_GLOSS';
+              gameState.currentInteractiveStateId = STATE_GOLDEN_AROMA_COAT;
+              gameState.availableActions = gameState.miniButterLeft > 0
+                ? ['DRAG_TILT_PAN', 'TAP_MINI_BUTTER']
+                : ['DRAG_TILT_PAN'];
+              setButterFaceMode('HAPPY');
+              rescueRippleRing.material.opacity = 0;
+            }
+            propagatePanCoverageEffects();
+            checkStageCompletion();
+          } else {
+            var targetWorld = new THREE.Vector3(fb.targetLocalX, 0.15, fb.targetLocalZ);
+            panPivotGroup.localToWorld(targetWorld);
+            fb.mesh.position.lerpVectors(fb.startPos, targetWorld, fb.t);
+            fb.mesh.position.y += Math.sin(Math.PI * fb.t) * 2.15;
+            fb.mesh.rotation.x += dt * 7.5;
+            fb.mesh.rotation.y += dt * 5.5;
+          }
+        }
+
+        for (var ari = activeAromaRings.length - 1; ari >= 0; ari--) {
+          var ar = activeAromaRings[ari];
+          ar.age += dt;
+          if (ar.age >= ar.maxAge) {
+            fxGroup.remove(ar.mesh);
+            activeAromaRings.splice(ari, 1);
+          } else {
+            var p = ar.age / ar.maxAge;
+            ar.mesh.position.y = 0.16 + p * (ar.isOverheat ? 1.05 : 1.35);
+            var sRing = 1.0 + p * (ar.isOverheat ? 1.5 : 2.1);
+            ar.mesh.scale.set(sRing, sRing, 1);
+            ar.mesh.material.opacity = (1.0 - p) * (ar.isOverheat ? 0.80 : 0.72);
+          }
+        }
+
+        for (var sdi = activeSplashDroplets.length - 1; sdi >= 0; sdi--) {
+          var sd = activeSplashDroplets[sdi];
+          sd.age += dt;
+          if (sd.age >= sd.maxAge) {
+            fxGroup.remove(sd.mesh);
+            activeSplashDroplets.splice(sdi, 1);
+          } else {
+            sd.mesh.position.x += sd.vx * dt;
+            sd.mesh.position.y += sd.vy * dt;
+            sd.mesh.position.z += sd.vz * dt;
+            sd.vy -= 4.8 * dt;
+            if (sd.mesh.position.y < 0.05) sd.mesh.position.y = 0.05;
+            var sDrop = 1.0 - sd.age / sd.maxAge;
+            sd.mesh.scale.set(1.2 * sDrop, 0.65 * sDrop, 1.2 * sDrop);
+          }
+        }
+
+        for (var csi = celebrationSparkles.length - 1; csi >= 0; csi--) {
+          var cs = celebrationSparkles[csi];
+          cs.age += dt;
+          if (cs.age >= cs.maxAge) {
+            worldFxGroup.remove(cs.mesh);
+            celebrationSparkles.splice(csi, 1);
+          } else {
+            cs.mesh.position.x += cs.vx * dt;
+            cs.mesh.position.y += cs.vy * dt;
+            cs.mesh.position.z += cs.vz * dt;
+            cs.vy -= 3.4 * dt;
+            cs.mesh.rotation.x += dt * 5;
+            cs.mesh.rotation.y += dt * 6;
+            var sc = 1.0 - cs.age / cs.maxAge;
+            cs.mesh.scale.setScalar(Math.max(0.01, sc));
+          }
+        }
+
+        // 操作によって遠近が実際に変化する透視投影カメラ更新（固定カメラ禁止）
+        camControl.orbitYaw += (camControl.targetYaw - camControl.orbitYaw) * Math.min(1, dt * 8);
+        camControl.orbitPitch += (camControl.targetPitch - camControl.orbitPitch) * Math.min(1, dt * 8);
+
+        var aspect = window.innerWidth / Math.max(1, window.innerHeight);
+        var baseDist = aspect < 1.0 ? 11.2 : (aspect < 1.3 ? 9.4 : 8.45);
+        var tiltZoom = -0.45 * Math.hypot(gameState.tiltX, gameState.tiltZ);
+        var showcaseZoom = gameState.allCompleteShowcase ? 0.85 : 0.0;
+        var effectiveDist = baseDist + tiltZoom + showcaseZoom;
+
+        var dynamicYaw = camControl.orbitYaw + gameState.tiltX * 0.22;
+        var dynamicPitch = camControl.orbitPitch - gameState.tiltZ * 0.16;
+
+        var horizR = Math.cos(dynamicPitch) * effectiveDist;
+        var camY = Math.sin(dynamicPitch) * effectiveDist + gameState.panTossOffsetY * 0.35;
+        var camX = Math.sin(dynamicYaw) * horizR + gameState.butterX * 0.16;
+        var camZ = Math.cos(dynamicYaw) * horizR + 0.35 + gameState.butterZ * 0.14;
+
+        camera.position.set(camX, camY, camZ);
+        camera.lookAt(
+          gameState.butterX * 0.18 + (gameState.allCompleteShowcase ? 0.85 : 0),
+          0.42 + gameState.panTossOffsetY * 0.3,
+          0.08 + gameState.butterZ * 0.18
+        );
+      }
+
+      function animate() {
+        animFrameId = requestAnimationFrame(animate);
+        var dt = Math.min(0.05, clock.getDelta());
+        var elapsed = clock.getElapsedTime();
+        updateSimulation(dt, elapsed);
+        renderer.render(scene, camera);
+      }
+
+      window.addEventListener('resize', function () {
+        camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      // =========================================================================
+      // 13. INTERACTIVE COMPLETION VERIFICATION HARNESS (完了条件4 検証アサーション関数)
+      // =========================================================================
+      function setupBenchmarkSnapshotStage2() {
+        var savedMuted = isMuted;
+        isMuted = true;
+        buildStagePan(2);
+        gameState.hasUserInteracted = true;
+
+        for (var i = 0; i < panSectors.length; i++) {
+          var s = panSectors[i];
+          var sliceIdx = Math.floor(i / 2);
+          if (sliceIdx >= 2 && sliceIdx <= 6) {
+            s.coating = 1.0;
+            s.roastHeat = 2.15;
+            s.roastStage = 3;
+            s.logicalStatus = 'GOLDEN_ROASTED';
+          } else {
+            s.coating = 0.0;
+            s.roastHeat = 0.0;
+            s.roastStage = 1;
+            s.logicalStatus = 'DRY_MATTE_IRON';
+          }
+          s.overheatPuffActive = false;
+          syncSectorVisual(s, 0, false);
+        }
+        gameState.butterX = 0.06;
+        gameState.butterZ = 0.24;
+        butterPatGroup.position.set(gameState.butterX, 0.02, gameState.butterZ);
+        isMuted = savedMuted;
+      }
+
+      window.__verifyInteractiveStates = function () {
+        var prevMuted = isMuted;
+        isMuted = true;
+
+        // 1. 具体的入力値①：既塗装の右下〜下部方向へ低速で傾け続けて滞留（自動補正なし目標不成立状態）
+        setupBenchmarkSnapshotStage2();
+        var input1 = { tiltX: 0.10, tiltZ: 0.24, tiltSpeed: 0.18, dwellSec: 0.95 };
+        var res1 = evaluateAndApplyTiltInput(input1);
+        var puffDomes1 = panSectors.filter(function (s) { return s.puffDomeMesh.visible; }).length;
+        var dizzyVisible1 = dizzyEyesGroup.visible;
+
+        // 2. 具体的入力値②：未塗装の左上膨らみ方向へ中庸な速さで傾け（目標成立状態①：香ばしい黄金コーティング）
+        setupBenchmarkSnapshotStage2();
+        var input2 = { tiltX: -0.74, tiltZ: -0.54, tiltSpeed: 0.86, dwellSec: 0.42 };
+        var res2 = evaluateAndApplyTiltInput(input2);
+        var amberSectors2 = panSectors.filter(function (s) {
+          return Math.floor(s.id / 2) <= 1 && s.roastStage === 3 && s.coatMesh.visible;
+        }).length;
+        var happyVisible2 = happyEyesGroup.visible;
+
+        // 3. 具体的入力値③：未塗装の左上膨らみ先端へ高速ドラッグで傾け（目標成立状態②：素早い薄塗りスプレッド）
+        setupBenchmarkSnapshotStage2();
+        var input3 = { tiltX: -0.88, tiltZ: -0.64, tiltSpeed: 2.15, dwellSec: 0.14 };
+        var res3 = evaluateAndApplyTiltInput(input3);
+        var milkySectors3 = panSectors.filter(function (s) {
+          return Math.floor(s.id / 2) <= 1 && s.roastStage === 1 && s.coatMesh.visible;
+        }).length;
+
+        restartFullCourse(1);
+        tutorialOrbGroup.visible = true;
+        gameState.hasUserInteracted = false;
+        isMuted = prevMuted;
+
+        var assertionsPassed =
+          res1.stateId === STATE_COMICAL_OVERHEAT_PUFF &&
+          puffDomes1 >= 1 &&
+          dizzyVisible1 === true &&
+          res1.availableActions.indexOf('DRAG_TILT_PAN') === -1 &&
+          res2.stateId === STATE_GOLDEN_AROMA_COAT &&
+          amberSectors2 >= 2 &&
+          happyVisible2 === true &&
+          res2.aromaRingCount >= 1 &&
+          res3.stateId === STATE_SWIFT_MILKY_SPREAD &&
+          milkySectors3 >= 2 &&
+          res3.splashDropletCount >= 3 &&
+          res1.stateId !== res2.stateId &&
+          res2.stateId !== res3.stateId &&
+          res1.stateId !== res3.stateId;
+
+        if (!assertionsPassed) {
+          throw new Error('Interactive 3-state verification failed');
+        }
+
+        return {
+          passed: assertionsPassed,
+          cases: [
+            {
+              input: input1,
+              condition: '(tiltMag < 0.18 && dwellSec >= 0.80) || (tiltSpeed < 0.32 && dwellSec >= 0.80) || (uncoatedShare < 0.28 && dwellSec >= 0.80)',
+              stateId: res1.stateId,
+              structuralChanges: {
+                puffDomeMeshes: puffDomes1,
+                dizzySwirlEyes: dizzyVisible1,
+                butterStatus: res1.butterStatus,
+                availableActions: res1.availableActions,
+                coatingDeltaRatio: res1.coatingDeltaRatio
+              }
+            },
+            {
+              input: input2,
+              condition: '!isOverheatCondition && tiltMag >= 0.18 && uncoatedShare >= 0.28 && tiltSpeed >= 0.32 && tiltSpeed <= 1.45',
+              stateId: res2.stateId,
+              structuralChanges: {
+                newAmber3DSectors: amberSectors2,
+                goldenAromaRings: res2.aromaRingCount,
+                happyArchEyes: happyVisible2,
+                butterStatus: res2.butterStatus,
+                availableActions: res2.availableActions,
+                coatingDeltaRatio: res2.coatingDeltaRatio
+              }
+            },
+            {
+              input: input3,
+              condition: '!isOverheatCondition && tiltMag >= 0.18 && uncoatedShare >= 0.28 && tiltSpeed > 1.45',
+              stateId: res3.stateId,
+              structuralChanges: {
+                newMilky3DSectors: milkySectors3,
+                splashDropletMeshes: res3.splashDropletCount,
+                butterStatus: res3.butterStatus,
+                availableActions: res3.availableActions,
+                coatingDeltaRatio: res3.coatingDeltaRatio
+              }
+            }
+          ]
+        };
+      };
+
+      window.onload = function () {
+        buildStagePan(1);
+        window.__verifyInteractiveStates();
+        if (animFrameId) cancelAnimationFrame(animFrameId);
+        animate();
+      };
+
+      /*
+       * =======================================================================
+       * 【完了条件4：有効入力範囲内の3つの具体的入力値と到達状態の対応関係明記】
+       * 基準スナップショット：第2段階（ハート型フライパン・底面16区画）、
+       * 右〜下部10区画が塗装済み高温、左上膨らみ6区画が未塗装、バター塊初期座標 (0.06, 0.24)
+       *
+       * 1. 目標不成立状態（自動補正なし・コミカル焦げぷく過熱粘着ロック）
+       *  - 具体的入力値：{ tiltX: 0.10, tiltZ: 0.24, tiltSpeed: 0.18, dwellSec: 0.95 }
+       *  - 発火条件式：(tiltMag < 0.18 && dwellSec >= 0.80) || (tiltSpeed < 0.32 && dwellSec >= 0.80) || (uncoatedShare < 0.28 && dwellSec >= 0.80)
+       *  - 到達状態ID：STATE_COMICAL_OVERHEAT_PUFF
+       *  - 発生する構造変化：未塗装の左上膨らみへの自動補正を行わず、周囲へ約4%の微少にじみのみ発生。
+       *    滞留セクターが焼き色段階④（ROAST_4 / OVERHEATED_CARAMEL_PUFF）へ遷移して3D焦げ泡ドームメッシュ
+       *    および白い湯気3Dリングが出現し、主役バター塊が BUTTER_STUCK_DIZZY（3Dぐるぐる目＋赤ほっぺ＋救済波紋リング）
+       *    となって通常ドラッグ滑走がロックされ、次に実行可能な操作が ['TAP_TOSS_COOL', 'TAP_MINI_BUTTER_COOL'] のみに制限される。
+       *
+       * 2. 目標成立状態①（香ばしい黄金コーティング）
+       *  - 具体的入力値：{ tiltX: -0.74, tiltZ: -0.54, tiltSpeed: 0.86, dwellSec: 0.42 }
+       *  - 発火条件式：!isOverheatCondition && tiltMag >= 0.18 && uncoatedShare >= 0.28 && tiltSpeed >= 0.32 && tiltSpeed <= 1.45
+       *  - 到達状態ID：STATE_GOLDEN_AROMA_COAT
+       *  - 発生する構造変化：未塗装の左上膨らみ区画群に厚みのある実在3D光沢バター液膜メッシュ（底面の約20%分）が隆起し、
+       *    焼き色段階③（琥珀色の焦がしバター / GOLDEN_ROASTED）へ到達して3D黄金微細気泡群および黄金の香り湯気3Dリングが生成される。
+       *    主役バター塊が BUTTER_HAPPY_GLOSS（にっこりアーチ目3Dメッシュ）へ遷移し、次操作は ['DRAG_TILT_PAN', 'TAP_MINI_BUTTER'] となる。
+       *
+       * 3. 目標成立状態②（素早い薄塗りスプレッド）
+       *  - 具体的入力値：{ tiltX: -0.88, tiltZ: -0.64, tiltSpeed: 2.15, dwellSec: 0.14 }
+       *  - 発火条件式：!isOverheatCondition && tiltMag >= 0.18 && uncoatedShare >= 0.28 && tiltSpeed > 1.45
+       *  - 到達状態ID：STATE_SWIFT_MILKY_SPREAD
+       *  - 発生する構造変化：左上膨らみの先端ポケットまで一気に3D光沢バター液膜メッシュ（底面の約15%分）が広がるが、
+       *    通過が速いため焼き色段階①（淡いミルキーホワイト / NEEDS_WARM_FINISH）にとどまり、黄金湯気リングの代わりに
+       *    先端飛沫しずく3Dメッシュ群（splashDroplets 5個）が生成される。主役バター塊が BUTTER_GLIDING_FAST へ遷移し、
+       *    薄塗り加温用の煽り操作を含む ['DRAG_TILT_PAN', 'TAP_TOSS_DISTRIBUTE', 'TAP_MINI_BUTTER'] が解放される。
+       * =======================================================================
+       */
+    })();
+  </script>
+</body>
+</html>
