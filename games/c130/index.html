@@ -1,0 +1,2770 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>💧</title>
+<style>
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #dff3ff;
+    touch-action: none;
+  }
+  #game-canvas {
+    display: block;
+    width: 100vw;
+    height: 100vh;
+    touch-action: none;
+    cursor: grab;
+  }
+  #game-canvas:active {
+    cursor: grabbing;
+  }
+</style>
+</head>
+<body>
+<canvas id="game-canvas"></canvas>
+
+<script type="module">
+/* ============================================================================
+   なきむし巨人の涙プール 3D (Crybaby Giant's Tear Pool 3D)
+   - 文字・数字UI完全排除（絵・3D造形・動き・波紋・音だけで伝達）
+   - 真の3D (Three.js PerspectiveCamera + 実メッシュ地形変形 + PBR + 影 + ACES)
+   - タップ＆ドラッグ操作のみ
+   - 4段階進行 + 2種類の蓄積（浮かぶおもちゃ最大16個・4種族の生き物の群れ最大36匹）
+   - 入力座標・方向による3種類の排他的到達状態（目標成立2系統 + 自動補正なし目標不成立1系統）
+   ============================================================================ */
+
+let THREE;
+try {
+  THREE = await import('https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js');
+} catch (err) {
+  THREE = await import('https://unpkg.com/three@0.160.0/build/three.module.js');
+}
+
+/* ----------------------------------------------------------------------------
+   1. 物量・閾値・数値パラメータ定義 (Quantitative Specifications)
+   ---------------------------------------------------------------------------- */
+const CONFIG = Object.freeze({
+  // 水量と4段階進行閾値
+  INITIAL_WATER_VOLUME: 8.0,
+  STAGE2_VOLUME: 25.0,       // 段階2: 生き物が泳げるプール＆巨人が少し笑う
+  STAGE3_VOLUME: 60.0,       // 段階3: 涙の川（または大ラグーン）＆巨人が歩き回る
+  STAGE4_VOLUME: 100.0,      // 段階4: 群れの大合唱＆巨人が踊り出す
+  MAX_WATER_VOLUME: 112.0,
+
+  // 涙粒の物量
+  TEAR_VOLUME_YIELD: 4.8,    // 涙1粒あたりの水量増加
+  MAX_FREE_TEARS: 34,        // フィールド上の最大自由涙粒数
+  TEAR_CAPTURE_RADIUS: 3.25, // やさしい集水判定半径(m)
+  TEAR_AIR_CAPTURE_DIST: 1.9,// 落下中の涙への3Dレイ吸着距離(m)
+  TEAR_SPAWN_INTERVAL: 0.36, // 巨人の目から涙がこぼれる間隔(秒)
+
+  // 蓄積1: 水面に浮かぶおもちゃ・木の板の物量 (初期3個 → 最大16個)
+  INITIAL_TOYS_COUNT: 3,
+  MAX_TOYS_COUNT: 16,
+  TOY_SPAWN_VOLUME_STEP: 6.2,// 水量が6.2増えるごとに新しいおもちゃが水面に出現
+  TOY_BEACON_DROPS: 3,       // おもちゃ1個が3粒の涙を受け止めると波紋ビーコン状態へ遷移
+
+  // 蓄積2: 泳ぐ生き物の群れ（4種族・合計最大36匹）
+  SPECIES_SPECS: Object.freeze({
+    MINNOW:   { id: 'MINNOW',   minVolume: 18.0, minToys: 4,  maxCount: 12, flockSize: 4, speed: 2.15 },
+    FROG:     { id: 'FROG',     minVolume: 35.0, minToys: 7,  maxCount: 8,  flockSize: 4, speed: 1.65 },
+    GOLDFISH: { id: 'GOLDFISH', minVolume: 56.0, minToys: 10, maxCount: 10, flockSize: 4, speed: 1.95 },
+    TURTLE:   { id: 'TURTLE',   minVolume: 76.0, minToys: 13, maxCount: 6,  flockSize: 4, speed: 1.25 }
+  }),
+  CHORUS_MIN_CREATURES: 24,  // 大合唱に必要な総遊泳数(24匹以上 / 最大36匹)
+  CHORUS_MIN_SCHOOLS: 3,     // 大合唱に必要な群れ成立種族数(3種族以上)
+
+  // 地形・空間分岐と外縁崖リム決壊（目標不成立分岐）閾値
+  BASIN_ORIGIN_Z: 0.8,
+  BASIN_SAFE_RADIUS: 7.6,    // 緑の草原盆地（安全集水エリア）半径(m)
+  CLIFF_RIM_MAX_RADIUS: 11.4,// 外縁砂岩リム判定上限半径(m)
+  EAST_WEST_SPLIT_X: 0.0,    // 東側蛇行河川(X >= 0.0) vs 西側噴水ラグーン(X < 0.0)
+  INITIAL_CLIFF_INTEGRITY: 5,// 外縁の砂岩堤防ブロック数（5個すべて崩落で決壊流出）
+  OUTWARD_DRAG_DOT_MIN: 0.25 // 外向きドラッグ成分閾値
+});
+
+const STAGE_IDS = Object.freeze({
+  STAGE_1_PUDDLE: 'STAGE_1_PUDDLE',
+  STAGE_2_POOL:   'STAGE_2_POOL',
+  STAGE_3_RIVER:  'STAGE_3_RIVER',
+  STAGE_4_CHORUS: 'STAGE_4_CHORUS',
+  BREACHED_DRY:   'BREACHED_DRY'
+});
+
+const TERMINAL_STATES = Object.freeze({
+  NONE:                         null,
+  REACHED_EAST_CHORUS_RIVER:    'REACHED_EAST_CHORUS_RIVER',    // 目標成立状態A（東・蛇行大合唱リバー）
+  REACHED_WEST_FOUNTAIN_LAGOON: 'REACHED_WEST_FOUNTAIN_LAGOON', // 目標成立状態B（西・噴水大合唱ラグーン）
+  FAILED_CLIFF_DRAIN_SPILL:     'FAILED_CLIFF_DRAIN_SPILL'      // 目標不成立状態C（自動補正なし・崖縁決壊落下流出）
+});
+
+/* ----------------------------------------------------------------------------
+   2. 論理状態コア＆多段階状態伝播エンジン (Pure Logical State & Chain Propagation)
+      ※ 検証用アサーション関数と実3Dシーンの双方が同一の状態遷移式を実行する
+   ---------------------------------------------------------------------------- */
+function createLogicalState() {
+  return {
+    stage: STAGE_IDS.STAGE_1_PUDDLE,
+    terminalState: TERMINAL_STATES.NONE,
+
+    // 水辺パラメータ
+    waterVolume: CONFIG.INITIAL_WATER_VOLUME,
+    basinCenterX: 0.0,
+    basinCenterZ: 0.7,
+    eastWeightedVolume: 0.0,
+    westWeightedVolume: 0.0,
+    waterFlowMode: 'PUDDLE_STILL', // 'PUDDLE_STILL' | 'DIRECTIONAL_RIVER' | 'VORTEX_FOUNTAIN' | 'DRAINED_BREACH'
+
+    // 外縁崖リム状態（5つの砂岩ブロック）
+    cliffRimIntegrity: CONFIG.INITIAL_CLIFF_INTEGRITY,
+    rimBlocks: [
+      { index: 0, state: 'INTACT', angle: -1.05 },
+      { index: 1, state: 'INTACT', angle: -0.52 },
+      { index: 2, state: 'INTACT', angle:  0.00 },
+      { index: 3, state: 'INTACT', angle:  0.52 },
+      { index: 4, state: 'INTACT', angle:  1.05 }
+    ],
+    basinBreached: false,
+    breachAngle: 0.38,
+    spilledDropsCount: 0,
+
+    // 蓄積1: おもちゃ・板リスト
+    toys: [
+      { id: 0, type: 'PLANK', state: 'FLOATING_ACTIVE', absorbedDrops: 0, x:  0.65, z: 0.55 },
+      { id: 1, type: 'DUCK',  state: 'FLOATING_ACTIVE', absorbedDrops: 0, x: -0.60, z: 0.80 },
+      { id: 2, type: 'PLANK', state: 'FLOATING_ACTIVE', absorbedDrops: 0, x:  0.10, z: 1.25 }
+    ],
+    toysPhysicsMode: 'BUOYANT_FLOAT', // 'BUOYANT_FLOAT' | 'RIVER_DRIFT' | 'CAROUSEL_ORBIT' | 'GROUNDED_STATIC'
+
+    // 蓄積2: 4種族の生き物の群れ
+    schools: {
+      MINNOW:   { count: 0, state: 'DORMANT' }, // 'DORMANT' | 'GATHERING' | 'SYNCHRONIZED_FLOCK' | 'GRAND_CHORUS' | 'RETREATED'
+      FROG:     { count: 0, state: 'DORMANT' },
+      GOLDFISH: { count: 0, state: 'DORMANT' },
+      TURTLE:   { count: 0, state: 'DORMANT' }
+    },
+    totalCreatures: 0,
+    syncedSchoolCount: 0,
+    beaconToysCount: 0,
+
+    // 巨人の状態
+    giantState: 'STAGE1_CRYING_SIT',
+
+    // 到達状態ごとの構造物フラグ
+    structures: {
+      riverBridgeVisible: false,
+      flowerArchesVisible: false,
+      fountainTowerVisible: false,
+      lilyCarouselVisible: false,
+      cliffBreachGullyVisible: false
+    },
+
+    // 次に実行可能な操作集合
+    allowedActions: ['COLLECT_TEAR_TO_TOY', 'CHIP_CLIFF_RIM', 'ORBIT_CAMERA_3D'],
+
+    // インタラクション反響カウンタ（到達後の専用操作用）
+    chorusWavePulses: 0,
+    fountainJetPulses: 0,
+    groundedToyWobbles: 0
+  };
+}
+
+/**
+ * ユーザー操作イベントから取得した入力変数（3D座標 worldX, worldZ およびドラッグベクトル dragDX, dragDZ）を
+ * 条件分岐式で直接評価して要素A（涙／砂岩リム／到達後ギミック）の状態を変化させる関数
+ */
+function evaluateInputAndMutateElements(state, input) {
+  const {
+    worldX = 0,
+    worldZ = CONFIG.BASIN_ORIGIN_Z,
+    dragDX = 0,
+    dragDZ = 0,
+    collectedTearCount = 1
+  } = input;
+
+  // 到達状態確定後は、それぞれの到達状態で許可された専用操作のみを実行する（自動補正・合流なし）
+  if (state.terminalState === TERMINAL_STATES.FAILED_CLIFF_DRAIN_SPILL) {
+    // 目標不成立状態: 水集めや合唱は不可。座礁したおもちゃを揺らす操作のみ可能
+    state.groundedToyWobbles += 1;
+    return { actionExecuted: 'WOBBLE_GROUNDED_TOY', radialDist: 0 };
+  }
+
+  if (state.terminalState === TERMINAL_STATES.REACHED_EAST_CHORUS_RIVER) {
+    // 目標成立状態A（東蛇行川）: 川の群れジャンプウェーブ指揮・ボートパレード加速
+    const speedBoost = Math.hypot(dragDX, dragDZ) > 0.6 ? 2 : 1;
+    state.chorusWavePulses += speedBoost;
+    return { actionExecuted: speedBoost > 1 ? 'BOOST_BOAT_PARADE' : 'CONDUCT_RIVER_WAVE_CHORUS', radialDist: 0 };
+  }
+
+  if (state.terminalState === TERMINAL_STATES.REACHED_WEST_FOUNTAIN_LAGOON) {
+    // 目標成立状態B（西噴水ラグーン）: 中央噴水ジェット噴射・カルーセル回転加速
+    const spinBoost = Math.hypot(dragDX, dragDZ) > 0.6 ? 2 : 1;
+    state.fountainJetPulses += spinBoost;
+    return { actionExecuted: spinBoost > 1 ? 'SPIN_LAGOON_CAROUSEL' : 'LAUNCH_FOUNTAIN_TOY_JET', radialDist: 0 };
+  }
+
+  // 未到達時：入力3D座標の盆地中心からの距離と外向きドラッグベクトルを直接評価
+  const relX = worldX;
+  const relZ = worldZ - CONFIG.BASIN_ORIGIN_Z;
+  const radialDist = Math.hypot(relX, relZ);
+  const endX = worldX + dragDX;
+  const endZ = worldZ + dragDZ;
+  const endRadialDist = Math.hypot(endX, endZ - CONFIG.BASIN_ORIGIN_Z);
+
+  const normRX = radialDist > 0.001 ? relX / radialDist : 0;
+  const normRZ = radialDist > 0.001 ? relZ / radialDist : 1;
+  const dragLen = Math.hypot(dragDX, dragDZ);
+  const outwardDot = dragLen > 0.05
+    ? (dragDX * normRX + dragDZ * normRZ) / dragLen
+    : 1.0;
+
+  // 【分岐条件式 1: 外縁崖リム領域での外向き操作 / 落下流出判定】
+  if (
+    (radialDist > CONFIG.BASIN_SAFE_RADIUS && radialDist <= CONFIG.CLIFF_RIM_MAX_RADIUS && outwardDot >= CONFIG.OUTWARD_DRAG_DOT_MIN) ||
+    (radialDist <= CONFIG.BASIN_SAFE_RADIUS && endRadialDist > CONFIG.BASIN_SAFE_RADIUS + 0.45 && outwardDot >= CONFIG.OUTWARD_DRAG_DOT_MIN)
+  ) {
+    // 要素A2（入力座標に最も近い砂岩堤防ブロック）を崩落状態へ遷移させる
+    const inputAngle = Math.atan2(relX, relZ);
+    let nearestBlock = null;
+    let bestAngDiff = Infinity;
+    for (const b of state.rimBlocks) {
+      if (b.state === 'INTACT') {
+        const dAng = Math.abs(b.angle - inputAngle);
+        if (dAng < bestAngDiff) {
+          bestAngDiff = dAng;
+          nearestBlock = b;
+        }
+      }
+    }
+    if (nearestBlock) {
+      nearestBlock.state = 'TUMBLING_FALL';
+      state.breachAngle = nearestBlock.angle;
+    }
+    state.cliffRimIntegrity = Math.max(0, state.rimBlocks.filter(b => b.state === 'INTACT').length);
+    state.spilledDropsCount += 1;
+    state.waterVolume = Math.max(3.5, state.waterVolume - 3.2);
+
+    // 状態伝播チェーンを実行
+    propagateElementChains(state);
+    return { actionExecuted: 'SPILL_OVER_CLIFF_RIM', radialDist };
+  }
+
+  // 【分岐条件式 2 & 3: 安全な草原盆地内 (radialDist <= 7.6) での涙集め操作】
+  if (radialDist <= CONFIG.BASIN_SAFE_RADIUS) {
+    const targetX = Math.max(-6.5, Math.min(6.5, worldX + dragDX * 0.55));
+    const targetZ = Math.max(-3.8, Math.min(5.2, worldZ + dragDZ * 0.55));
+    const drops = Math.max(1, collectedTearCount);
+    const addedVolume = drops * CONFIG.TEAR_VOLUME_YIELD;
+
+    // 要素A（涙）がおもちゃ・板（要素B）へ合流
+    state.waterVolume = Math.min(CONFIG.MAX_WATER_VOLUME, state.waterVolume + addedVolume);
+
+    // 入力座標 targetX の正負（東側 >= 0.0 vs 西側 < 0.0）を直接評価して水辺重心を分岐蓄積
+    if (targetX >= CONFIG.EAST_WEST_SPLIT_X) {
+      state.eastWeightedVolume += addedVolume * (1.0 + Math.min(1.5, Math.abs(targetX) * 0.25));
+    } else {
+      state.westWeightedVolume += addedVolume * (1.0 + Math.min(1.5, Math.abs(targetX) * 0.25));
+    }
+
+    const totalDirectional = state.eastWeightedVolume + state.westWeightedVolume;
+    if (totalDirectional > 0.001) {
+      const directionalBias = (state.eastWeightedVolume - state.westWeightedVolume) / totalDirectional;
+      state.basinCenterX = directionalBias * 2.85;
+    }
+    state.basinCenterZ = state.basinCenterZ * 0.86 + targetZ * 0.14;
+
+    // 最も近いおもちゃ（要素B）が涙を受け止めてビーコン状態へ変化
+    if (state.toys.length > 0) {
+      let nearestToy = state.toys[0];
+      let bestD = Infinity;
+      for (const toy of state.toys) {
+        const d = Math.hypot(toy.x - targetX, toy.z - targetZ);
+        if (d < bestD) {
+          bestD = d;
+          nearestToy = toy;
+        }
+      }
+      nearestToy.absorbedDrops += drops;
+      if (nearestToy.absorbedDrops >= CONFIG.TOY_BEACON_DROPS) {
+        nearestToy.state = 'BUOYANT_BEACON';
+      }
+    }
+
+    // 要素A → 要素B → 要素C → 要素D の多段階状態伝播を実行
+    propagateElementChains(state);
+    return {
+      actionExecuted: targetX >= CONFIG.EAST_WEST_SPLIT_X ? 'GATHER_EAST_CHANNEL' : 'GATHER_WEST_LAGOON',
+      radialDist
+    };
+  }
+
+  return { actionExecuted: 'CAMERA_ONLY', radialDist };
+}
+
+/**
+ * 構成要素間の状態変数参照と判定で駆動する多段階状態伝播ルール
+ * [系1] 涙吸収(A) → 水量＆おもちゃ出現・ビーコン化(B) → 4種族の生き物の群れ形成・大合唱(C) → 巨人＆舞台構造遷移(D)
+ * [系2] 砂岩リム崩落(A2) → 盆地決壊・水量ゼロ流出(B2) → おもちゃ座礁・生き物退避・巨人困惑固定(C2)
+ */
+function propagateElementChains(state) {
+  // --- [系2] 砂岩リム全崩落による決壊伝播（自動補正なしの目標不成立状態） ---
+  if (state.cliffRimIntegrity <= 0 || state.basinBreached) {
+    state.basinBreached = true;
+    state.stage = STAGE_IDS.BREACHED_DRY;
+    state.terminalState = TERMINAL_STATES.FAILED_CLIFF_DRAIN_SPILL;
+    state.waterVolume = 0.0;
+    state.waterFlowMode = 'DRAINED_BREACH';
+    state.toysPhysicsMode = 'GROUNDED_STATIC';
+
+    for (const toy of state.toys) {
+      toy.state = 'GROUNDED_STATIC';
+    }
+    for (const key of Object.keys(state.schools)) {
+      state.schools[key].count = 0;
+      state.schools[key].state = 'RETREATED';
+    }
+    state.totalCreatures = 0;
+    state.syncedSchoolCount = 0;
+    state.giantState = 'PUZZLED_HEADSCRATCH';
+
+    state.structures.cliffBreachGullyVisible = true;
+    state.structures.riverBridgeVisible = false;
+    state.structures.flowerArchesVisible = false;
+    state.structures.fountainTowerVisible = false;
+    state.structures.lilyCarouselVisible = false;
+
+    state.allowedActions = ['WOBBLE_GROUNDED_TOY', 'ORBIT_CAMERA_3D'];
+    return;
+  }
+
+  // --- [系1 - Step B] 水量に応じて水面に浮かぶおもちゃの数が蓄積 (3個 → 最大16個) ---
+  const targetToyCount = Math.min(
+    CONFIG.MAX_TOYS_COUNT,
+    CONFIG.INITIAL_TOYS_COUNT + Math.floor(Math.max(0, state.waterVolume - CONFIG.INITIAL_WATER_VOLUME) / CONFIG.TOY_SPAWN_VOLUME_STEP)
+  );
+  const toySequence = ['DUCK', 'BOAT', 'BALL', 'PLANK', 'DUCK', 'BOAT', 'BALL', 'DUCK', 'BOAT', 'PLANK', 'DUCK', 'BALL', 'BOAT'];
+  while (state.toys.length < targetToyCount) {
+    const idx = state.toys.length;
+    const kind = toySequence[(idx - CONFIG.INITIAL_TOYS_COUNT) % toySequence.length];
+    const angle = idx * 2.39996; // 黄金角配置
+    const r = 0.6 + (idx / CONFIG.MAX_TOYS_COUNT) * 2.4;
+    state.toys.push({
+      id: idx,
+      type: kind,
+      state: 'FLOATING_ACTIVE',
+      absorbedDrops: 1,
+      x: state.basinCenterX + Math.cos(angle) * r,
+      z: state.basinCenterZ + Math.sin(angle) * r * 0.75
+    });
+  }
+
+  // 既存おもちゃのビーコン状態更新（水量増加による波紋連鎖）
+  const autoBeaconCount = Math.floor(state.waterVolume / 18.0);
+  for (let i = 0; i < state.toys.length; i++) {
+    if (i < autoBeaconCount && state.toys[i].absorbedDrops < CONFIG.TOY_BEACON_DROPS) {
+      state.toys[i].absorbedDrops = CONFIG.TOY_BEACON_DROPS;
+    }
+    if (state.toys[i].absorbedDrops >= CONFIG.TOY_BEACON_DROPS) {
+      state.toys[i].state = 'BUOYANT_BEACON';
+    }
+  }
+  state.beaconToysCount = state.toys.filter(t => t.state === 'BUOYANT_BEACON').length;
+
+  // --- [系1 - Step C] おもちゃ数＆水量を参照して4種族の生き物が来訪し群れを形成 ---
+  let totalCreatures = 0;
+  let syncedSchools = 0;
+  const activeToyCount = state.toys.length;
+
+  for (const spec of Object.values(CONFIG.SPECIES_SPECS)) {
+    const school = state.schools[spec.id];
+    if (state.waterVolume >= spec.minVolume && activeToyCount >= spec.minToys) {
+      const progress = Math.min(
+        1.0,
+        (state.waterVolume - spec.minVolume + 8.0) / (CONFIG.STAGE4_VOLUME - spec.minVolume + 6.0)
+      );
+      const desiredCount = Math.max(2, Math.min(spec.maxCount, Math.round(progress * spec.maxCount)));
+      school.count = Math.max(school.count, desiredCount);
+      if (school.count >= spec.flockSize) {
+        school.state = 'SYNCHRONIZED_FLOCK';
+        syncedSchools += 1;
+      } else {
+        school.state = 'GATHERING';
+      }
+    }
+    totalCreatures += school.count;
+  }
+
+  state.totalCreatures = totalCreatures;
+  state.syncedSchoolCount = syncedSchools;
+
+  // --- [系1 - Step D] 水量・おもちゃ・生き物の群れ状態から舞台段階と巨人の行動・到達状態を決定 ---
+  if (
+    state.waterVolume >= CONFIG.STAGE4_VOLUME &&
+    state.totalCreatures >= CONFIG.CHORUS_MIN_CREATURES &&
+    state.syncedSchoolCount >= CONFIG.CHORUS_MIN_SCHOOLS
+  ) {
+    state.stage = STAGE_IDS.STAGE_4_CHORUS;
+    for (const school of Object.values(state.schools)) {
+      if (school.count > 0) school.state = 'GRAND_CHORUS';
+    }
+
+    // 集めた位置の重心（basinCenterX >= 0.0 vs < 0.0）によって2つの独立した目標成立状態へ分岐
+    if (state.basinCenterX >= CONFIG.EAST_WEST_SPLIT_X) {
+      state.terminalState = TERMINAL_STATES.REACHED_EAST_CHORUS_RIVER;
+      state.waterFlowMode = 'DIRECTIONAL_RIVER';
+      state.toysPhysicsMode = 'RIVER_DRIFT';
+      state.giantState = 'STAGE4_DANCE_RIVER_HOP';
+      state.structures.riverBridgeVisible = true;
+      state.structures.flowerArchesVisible = true;
+      state.structures.fountainTowerVisible = false;
+      state.structures.lilyCarouselVisible = false;
+      state.allowedActions = ['CONDUCT_RIVER_WAVE_CHORUS', 'BOOST_BOAT_PARADE', 'ORBIT_CAMERA_3D'];
+    } else {
+      state.terminalState = TERMINAL_STATES.REACHED_WEST_FOUNTAIN_LAGOON;
+      state.waterFlowMode = 'VORTEX_FOUNTAIN';
+      state.toysPhysicsMode = 'CAROUSEL_ORBIT';
+      state.giantState = 'STAGE4_DANCE_WALTZ_SPIN';
+      state.structures.fountainTowerVisible = true;
+      state.structures.lilyCarouselVisible = true;
+      state.structures.riverBridgeVisible = false;
+      state.structures.flowerArchesVisible = false;
+      state.allowedActions = ['LAUNCH_FOUNTAIN_TOY_JET', 'SPIN_LAGOON_CAROUSEL', 'ORBIT_CAMERA_3D'];
+    }
+  } else if (state.waterVolume >= CONFIG.STAGE3_VOLUME && state.toys.length >= 10) {
+    state.stage = STAGE_IDS.STAGE_3_RIVER;
+    state.waterFlowMode = state.basinCenterX >= CONFIG.EAST_WEST_SPLIT_X ? 'DIRECTIONAL_RIVER' : 'VORTEX_FOUNTAIN';
+    state.toysPhysicsMode = state.basinCenterX >= CONFIG.EAST_WEST_SPLIT_X ? 'RIVER_DRIFT' : 'CAROUSEL_ORBIT';
+    state.giantState = 'STAGE3_WALKING_BANK';
+  } else if (state.waterVolume >= CONFIG.STAGE2_VOLUME && state.totalCreatures >= 3) {
+    state.stage = STAGE_IDS.STAGE_2_POOL;
+    state.waterFlowMode = 'PUDDLE_STILL';
+    state.toysPhysicsMode = 'BUOYANT_FLOAT';
+    state.giantState = 'STAGE2_SMILING_SIT';
+  } else {
+    state.stage = STAGE_IDS.STAGE_1_PUDDLE;
+    state.waterFlowMode = 'PUDDLE_STILL';
+    state.toysPhysicsMode = 'BUOYANT_FLOAT';
+    state.giantState = 'STAGE1_CRYING_SIT';
+  }
+}
+
+/* ----------------------------------------------------------------------------
+   3. 完了条件4 検証用アサーション関数 (Self-Verification Assertions)
+      有効入力範囲内の3つの異なる具体的入力値を条件式に代入し、
+      3種類の排他的な到達状態IDおよび構造変化へ遷移することを検証する
+   ---------------------------------------------------------------------------- */
+function verifyThreeDistinctInputReachableStates() {
+  // 検証1: 西側盆地入力 (worldX = -3.4, worldZ = 1.0, dragDX = -1.2, dragDZ = 0.2)
+  const simWest = createLogicalState();
+  for (let i = 0; i < 22 && !simWest.terminalState; i++) {
+    evaluateInputAndMutateElements(simWest, {
+      worldX: -3.4,
+      worldZ: 1.0,
+      dragDX: -1.2,
+      dragDZ: 0.2,
+      collectedTearCount: 1
+    });
+  }
+
+  // 検証2: 東側水路入力 (worldX = +3.4, worldZ = 1.0, dragDX = +1.2, dragDZ = 0.2)
+  const simEast = createLogicalState();
+  for (let i = 0; i < 22 && !simEast.terminalState; i++) {
+    evaluateInputAndMutateElements(simEast, {
+      worldX: 3.4,
+      worldZ: 1.0,
+      dragDX: 1.2,
+      dragDZ: 0.2,
+      collectedTearCount: 1
+    });
+  }
+
+  // 検証3: 外縁崖リム外向きドラッグ入力 (worldX = +8.8, worldZ = 1.8, dragDX = +2.2, dragDZ = 0.6)
+  const simBreach = createLogicalState();
+  for (let i = 0; i < 5 && !simBreach.terminalState; i++) {
+    evaluateInputAndMutateElements(simBreach, {
+      worldX: 8.8,
+      worldZ: 1.8,
+      dragDX: 2.2,
+      dragDZ: 0.6,
+      collectedTearCount: 1
+    });
+  }
+
+  console.assert(
+    simWest.terminalState === TERMINAL_STATES.REACHED_WEST_FOUNTAIN_LAGOON &&
+    simWest.structures.fountainTowerVisible === true &&
+    simWest.waterFlowMode === 'VORTEX_FOUNTAIN' &&
+    simWest.allowedActions[0] === 'LAUNCH_FOUNTAIN_TOY_JET',
+    'Assertion Failed: Case 1 must transition to REACHED_WEST_FOUNTAIN_LAGOON'
+  );
+
+  console.assert(
+    simEast.terminalState === TERMINAL_STATES.REACHED_EAST_CHORUS_RIVER &&
+    simEast.structures.riverBridgeVisible === true &&
+    simEast.waterFlowMode === 'DIRECTIONAL_RIVER' &&
+    simEast.allowedActions[0] === 'CONDUCT_RIVER_WAVE_CHORUS',
+    'Assertion Failed: Case 2 must transition to REACHED_EAST_CHORUS_RIVER'
+  );
+
+  console.assert(
+    simBreach.terminalState === TERMINAL_STATES.FAILED_CLIFF_DRAIN_SPILL &&
+    simBreach.basinBreached === true &&
+    simBreach.waterVolume === 0 &&
+    simBreach.toysPhysicsMode === 'GROUNDED_STATIC' &&
+    simBreach.allowedActions[0] === 'WOBBLE_GROUNDED_TOY',
+    'Assertion Failed: Case 3 must transition to FAILED_CLIFF_DRAIN_SPILL without auto-correction'
+  );
+
+  return {
+    case1_westInput: simWest.terminalState,
+    case2_eastInput: simEast.terminalState,
+    case3_cliffOutwardInput: simBreach.terminalState
+  };
+}
+verifyThreeDistinctInputReachableStates();
+
+/* ----------------------------------------------------------------------------
+   4. やさしいプロシージャル音響シンセサイザ (WebAudio - 外部音源不要・文字不要の聴覚演出)
+   ---------------------------------------------------------------------------- */
+class GentleAudioEngine {
+  constructor() {
+    this.ctx = null;
+    this.unlocked = false;
+    this.lastBeatIndex = -1;
+  }
+
+  unlock() {
+    if (this.unlocked) return;
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!this.ctx) this.ctx = new AudioCtx();
+      if (this.ctx.state === 'suspended') this.ctx.resume();
+      this.unlocked = true;
+    } catch (_) {}
+  }
+
+  playDropPlink(pitchOffset = 0) {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    try {
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      const baseFreq = 520 + (pitchOffset % 6) * 65;
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(baseFreq, now);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.48, now + 0.11);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.09, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.22);
+      osc.connect(gain).connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.23);
+    } catch (_) {}
+  }
+
+  playToyPop() {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    try {
+      const now = this.ctx.currentTime;
+      const notes = [523.25, 659.25, 783.99];
+      notes.forEach((freq, idx) => {
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now + idx * 0.055);
+        gain.gain.setValueAtTime(0.08, now + idx * 0.055);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.055 + 0.24);
+        osc.connect(gain).connect(this.ctx.destination);
+        osc.start(now + idx * 0.055);
+        osc.stop(now + idx * 0.055 + 0.25);
+      });
+    } catch (_) {}
+  }
+
+  playCreatureJoin() {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    try {
+      const now = this.ctx.currentTime;
+      const scale = [587.33, 659.25, 783.99, 880.0, 1046.5];
+      const f = scale[Math.floor(Math.random() * scale.length)];
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, now);
+      osc.frequency.exponentialRampToValueAtTime(f * 1.12, now + 0.16);
+      gain.gain.setValueAtTime(0.06, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+      osc.connect(gain).connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.21);
+    } catch (_) {}
+  }
+
+  playCliffCrumble(isFinalBreach = false) {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    try {
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(isFinalBreach ? 240 : 300, now);
+      osc.frequency.exponentialRampToValueAtTime(isFinalBreach ? 75 : 130, now + (isFinalBreach ? 0.55 : 0.24));
+      gain.gain.setValueAtTime(0.065, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + (isFinalBreach ? 0.58 : 0.26));
+      osc.connect(gain).connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + (isFinalBreach ? 0.6 : 0.27));
+    } catch (_) {}
+  }
+
+  updateChorusBeat(elapsed, isChorus, isWestMode) {
+    if (!isChorus || !this.ctx || this.ctx.state !== 'running') return;
+    const beat = Math.floor(elapsed * 2.4);
+    if (beat === this.lastBeatIndex) return;
+    this.lastBeatIndex = beat;
+    try {
+      const now = this.ctx.currentTime;
+      const riverMelody = [523.25, 587.33, 659.25, 783.99, 880.0, 783.99, 659.25, 587.33];
+      const waltzMelody = [523.25, 659.25, 783.99, 659.25, 587.33, 880.0];
+      const seq = isWestMode ? waltzMelody : riverMelody;
+      const freq = seq[beat % seq.length];
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now);
+      gain.gain.setValueAtTime(0.045, now);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.32);
+      osc.connect(gain).connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.34);
+    } catch (_) {}
+  }
+}
+
+const sound = new GentleAudioEngine();
+
+/* ----------------------------------------------------------------------------
+   5. Three.js 真の3Dレンダラー・PBR環境マップ・ライティング初期化
+   ---------------------------------------------------------------------------- */
+const canvas = document.getElementById('game-canvas');
+const renderer = new THREE.WebGLRenderer({
+  canvas,
+  antialias: true,
+  powerPreference: 'high-performance'
+});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.06;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xdaf1ff);
+scene.fog = new THREE.FogExp2(0xdaf1ff, 0.0115);
+
+// 透視投影カメラ（操作によって3D空間内の位置・注視点・遠近が連続変化する）
+const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.15, 160);
+
+// プロシージャルIBL環境マップ生成（外部HDRファイル不要でPBR反射・クリアコートを実現）
+function buildProceduralEnvironment( targetRenderer ) {
+  const pmrem = new THREE.PMREMGenerator(targetRenderer);
+  const envScene = new THREE.Scene();
+
+  const skyGeo = new THREE.SphereGeometry(40, 24, 16);
+  const skyPos = skyGeo.attributes.position;
+  const skyCols = new Float32Array(skyPos.count * 3);
+  const topCol = new THREE.Color(0x8fd6ff);
+  const midCol = new THREE.Color(0xfff7e6);
+  const botCol = new THREE.Color(0x7bc96f);
+  const tmpCol = new THREE.Color();
+
+  for (let i = 0; i < skyPos.count; i++) {
+    const y = skyPos.getY(i) / 40;
+    if (y >= 0) {
+      tmpCol.copy(midCol).lerp(topCol, Math.pow(y, 0.65));
+    } else {
+      tmpCol.copy(midCol).lerp(botCol, Math.min(1, -y * 1.4));
+    }
+    skyCols[i * 3] = tmpCol.r;
+    skyCols[i * 3 + 1] = tmpCol.g;
+    skyCols[i * 3 + 2] = tmpCol.b;
+  }
+  skyGeo.setAttribute('color', new THREE.BufferAttribute(skyCols, 3));
+  const skyMesh = new THREE.Mesh(
+    skyGeo,
+    new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })
+  );
+  envScene.add(skyMesh);
+
+  const sunSphere = new THREE.Mesh(
+    new THREE.SphereGeometry(4.2, 16, 16),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(4.5, 4.1, 3.3) })
+  );
+  sunSphere.position.set(14, 22, 12);
+  envScene.add(sunSphere);
+
+  const envRT = pmrem.fromScene(envScene, 0.035);
+  pmrem.dispose();
+  skyGeo.dispose();
+  return envRT.texture;
+}
+
+scene.environment = buildProceduralEnvironment(renderer);
+
+// 環境光 + 半球光 + 影付き太陽光
+const hemiLight = new THREE.HemisphereLight(0xe6f6ff, 0x7cb868, 0.85);
+hemiLight.position.set(0, 25, 0);
+scene.add(hemiLight);
+
+const ambientLight = new THREE.AmbientLight(0xfff6eb, 0.35);
+scene.add(ambientLight);
+
+const sunLight = new THREE.DirectionalLight(0xfff3dc, 2.15);
+sunLight.position.set(11, 19, 10);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.width = 2048;
+sunLight.shadow.mapSize.height = 2048;
+sunLight.shadow.camera.near = 2;
+sunLight.shadow.camera.far = 52;
+const shadowExtent = 15.5;
+sunLight.shadow.camera.left = -shadowExtent;
+sunLight.shadow.camera.right = shadowExtent;
+sunLight.shadow.camera.top = shadowExtent;
+sunLight.shadow.camera.bottom = -shadowExtent;
+sunLight.shadow.bias = -0.0005;
+sunLight.shadow.normalBias = 0.025;
+scene.add(sunLight);
+
+/* ----------------------------------------------------------------------------
+   6. 共通PBRマテリアルライブラリ
+   ---------------------------------------------------------------------------- */
+const MATS = {
+  skin: new THREE.MeshStandardMaterial({ color: 0xffd5bd, roughness: 0.62, metalness: 0.02 }),
+  cheek: new THREE.MeshStandardMaterial({ color: 0xff8da1, roughness: 0.5, metalness: 0.02 }),
+  overall: new THREE.MeshStandardMaterial({ color: 0x4f7cac, roughness: 0.72, metalness: 0.06 }),
+  shirt: new THREE.MeshStandardMaterial({ color: 0xfff1bf, roughness: 0.78, metalness: 0.02 }),
+  brass: new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.24, metalness: 0.82 }),
+  hair: new THREE.MeshStandardMaterial({ color: 0x5ec296, roughness: 0.58, metalness: 0.05 }),
+  hat: new THREE.MeshStandardMaterial({ color: 0xf472b6, roughness: 0.68, metalness: 0.04 }),
+  hatPom: new THREE.MeshStandardMaterial({ color: 0xfffbeb, roughness: 0.85, metalness: 0.0 }),
+  eyeDark: new THREE.MeshPhysicalMaterial({ color: 0x2b1d19, roughness: 0.12, clearcoat: 1.0 }),
+  eyeHighlight: new THREE.MeshBasicMaterial({ color: 0xffffff }),
+  brow: new THREE.MeshStandardMaterial({ color: 0x3b7a5e, roughness: 0.65 }),
+  mouth: new THREE.MeshStandardMaterial({ color: 0xd96b6b, roughness: 0.55 }),
+  shoe: new THREE.MeshStandardMaterial({ color: 0x8c583a, roughness: 0.7, metalness: 0.05 }),
+
+  tear: new THREE.MeshPhysicalMaterial({
+    color: 0x67e8f9,
+    emissive: 0x0e7490,
+    emissiveIntensity: 0.14,
+    roughness: 0.05,
+    metalness: 0.05,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
+    transparent: true,
+    opacity: 0.88
+  }),
+
+  water: new THREE.MeshPhysicalMaterial({
+    color: 0x38bdf8,
+    emissive: 0x0369a1,
+    emissiveIntensity: 0.12,
+    roughness: 0.07,
+    metalness: 0.08,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    transparent: true,
+    opacity: 0.83
+  }),
+
+  woodPlank: new THREE.MeshStandardMaterial({ color: 0xc5834b, roughness: 0.74, metalness: 0.04 }),
+  woodDark: new THREE.MeshStandardMaterial({ color: 0x8b5a2b, roughness: 0.8, metalness: 0.04 }),
+  duckYellow: new THREE.MeshPhysicalMaterial({ color: 0xfacc15, roughness: 0.22, clearcoat: 0.85 }),
+  duckBeak: new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.35 }),
+  boatHull: new THREE.MeshPhysicalMaterial({ color: 0xfb7185, roughness: 0.3, clearcoat: 0.6 }),
+  boatSail: new THREE.MeshStandardMaterial({ color: 0xfffbeb, roughness: 0.6, side: THREE.DoubleSide }),
+  ballCoral: new THREE.MeshPhysicalMaterial({ color: 0xf43f5e, roughness: 0.22, clearcoat: 0.85 }),
+  ballMint: new THREE.MeshPhysicalMaterial({ color: 0x34d399, roughness: 0.22, clearcoat: 0.85 }),
+
+  minnow: new THREE.MeshPhysicalMaterial({ color: 0x38bdf8, roughness: 0.2, clearcoat: 0.9 }),
+  frog: new THREE.MeshPhysicalMaterial({ color: 0x4ade80, roughness: 0.32, clearcoat: 0.65 }),
+  goldfish: new THREE.MeshPhysicalMaterial({ color: 0xfb923c, roughness: 0.2, clearcoat: 0.9 }),
+  turtleShell: new THREE.MeshStandardMaterial({ color: 0x65a30d, roughness: 0.48, metalness: 0.06 }),
+  turtleSkin: new THREE.MeshStandardMaterial({ color: 0xa3e635, roughness: 0.55 }),
+
+  sandstone: new THREE.MeshStandardMaterial({ color: 0xd98a3c, roughness: 0.84, metalness: 0.03 }),
+  cliffWall: new THREE.MeshStandardMaterial({ color: 0xb87a4b, roughness: 0.9, metalness: 0.02 }),
+  stoneFountain: new THREE.MeshStandardMaterial({ color: 0xd6d3d1, roughness: 0.66, metalness: 0.08 }),
+  leafLush: new THREE.MeshStandardMaterial({ color: 0x48a856, roughness: 0.72 }),
+  leafBright: new THREE.MeshStandardMaterial({ color: 0x6fd06c, roughness: 0.7 }),
+  reedHead: new THREE.MeshStandardMaterial({ color: 0x784421, roughness: 0.85 }),
+  flowerPink: new THREE.MeshStandardMaterial({ color: 0xf472b6, roughness: 0.5 }),
+  flowerYellow: new THREE.MeshStandardMaterial({ color: 0xfde047, roughness: 0.5 }),
+  lilyPad: new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.55 }),
+  noteCrystal: new THREE.MeshPhysicalMaterial({
+    color: 0xfef08a,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.35,
+    roughness: 0.12,
+    clearcoat: 1.0,
+    transparent: true,
+    opacity: 0.92
+  })
+};
+
+/* ----------------------------------------------------------------------------
+   7. 実在3D地形メッシュ＆外縁断崖・遠景山並み・空の雲構築
+   ---------------------------------------------------------------------------- */
+const gameState = createLogicalState();
+
+// 360度カメラ回転でも立体遠近が際立つ遠景の丘陵と雲の輪
+const sceneryGroup = new THREE.Group();
+scene.add(sceneryGroup);
+
+// 下層の谷底地面（高原台地の外側に広がる深い谷底で「落下」の立体高低差を明示）
+const valleyFloor = new THREE.Mesh(
+  new THREE.CylinderGeometry(75, 75, 1.0, 48),
+  new THREE.MeshStandardMaterial({ color: 0x8cc97e, roughness: 0.92 })
+);
+valleyFloor.position.y = -5.1;
+valleyFloor.receiveShadow = true;
+sceneryGroup.add(valleyFloor);
+
+// 遠景の丸い山々
+for (let i = 0; i < 14; i++) {
+  const ang = (i / 14) * Math.PI * 2;
+  const dist = 36 + (i % 3) * 8;
+  const hillR = 9 + (i % 4) * 3.5;
+  const hill = new THREE.Mesh(
+    new THREE.SphereGeometry(hillR, 20, 14),
+    new THREE.MeshStandardMaterial({
+      color: i % 2 === 0 ? 0x9ad493 : 0x83c58a,
+      roughness: 0.88
+    })
+  );
+  hill.position.set(Math.cos(ang) * dist, -6.5 + hillR * 0.42, Math.sin(ang) * dist);
+  hill.scale.set(1.35, 0.75, 1.1);
+  sceneryGroup.add(hill);
+}
+
+// ぷかぷか浮かぶ立体雲
+const clouds = [];
+for (let i = 0; i < 9; i++) {
+  const cg = new THREE.Group();
+  const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 });
+  for (let p = 0; p < 4; p++) {
+    const puff = new THREE.Mesh(new THREE.SphereGeometry(1.4 + (p % 2) * 0.55, 14, 12), cloudMat);
+    puff.position.set((p - 1.5) * 1.2, (p % 2) * 0.35, (p % 3 - 1) * 0.3);
+    cg.add(puff);
+  }
+  const ang = (i / 9) * Math.PI * 2;
+  const radius = 24 + (i % 3) * 5;
+  cg.position.set(Math.cos(ang) * radius, 11.5 + (i % 3) * 2.2, Math.sin(ang) * radius);
+  cg.lookAt(0, 11, 0);
+  sceneryGroup.add(cg);
+  clouds.push({ mesh: cg, angle: ang, radius, speed: 0.02 + (i % 3) * 0.006 });
+}
+
+// 高原台地の側面断崖メッシュ（高さ4.6mの実3D台地）
+const plateauSkirtGeo = new THREE.CylinderGeometry(11.1, 12.6, 4.7, 64, 4, true);
+const skPos = plateauSkirtGeo.attributes.position;
+for (let i = 0; i < skPos.count; i++) {
+  const vx = skPos.getX(i);
+  const vy = skPos.getY(i);
+  const vz = skPos.getZ(i);
+  const ang = Math.atan2(vz, vx);
+  const ridge = Math.sin(ang * 9) * 0.25 + Math.cos(ang * 5) * 0.2;
+  skPos.setXYZ(i, vx + Math.cos(ang) * ridge, vy, vz + Math.sin(ang) * ridge);
+}
+plateauSkirtGeo.computeVertexNormals();
+const plateauSkirt = new THREE.Mesh(plateauSkirtGeo, MATS.cliffWall);
+plateauSkirt.position.set(0, -2.42, CONFIG.BASIN_ORIGIN_Z);
+plateauSkirt.receiveShadow = true;
+plateauSkirt.castShadow = true;
+scene.add(plateauSkirt);
+
+// 動的変形する3D草原台地メッシュ (23m x 23m, 84x84分割)
+const TERRAIN_SIZE = 23.0;
+const TERRAIN_SEG = 84;
+const terrainGeo = new THREE.PlaneGeometry(TERRAIN_SIZE, TERRAIN_SIZE, TERRAIN_SEG, TERRAIN_SEG);
+terrainGeo.rotateX(-Math.PI / 2);
+const tPos = terrainGeo.attributes.position;
+const tColors = new Float32Array(tPos.count * 3);
+terrainGeo.setAttribute('color', new THREE.BufferAttribute(tColors, 3));
+
+const terrainMat = new THREE.MeshStandardMaterial({
+  vertexColors: true,
+  roughness: 0.85,
+  metalness: 0.03
+});
+const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
+terrainMesh.position.set(0, 0, CONFIG.BASIN_ORIGIN_Z);
+terrainMesh.receiveShadow = true;
+scene.add(terrainMesh);
+
+// 水面の高さ基準
+const WATER_SURFACE_Y = -0.14;
+
+/**
+ * 状態変数（水量・水辺重心・河川/噴水モード・崖決壊状態）に基づいて
+ * 任意のワールド座標 (wx, wz) における地形高さ Y を算出する
+ */
+function sampleTerrainHeight(wx, wz, state) {
+  const lz = wz - CONFIG.BASIN_ORIGIN_Z;
+  const r = Math.hypot(wx, lz);
+
+  // 台地外縁の急な崖落ち
+  let baseH = 0.08;
+  if (r > 9.4) {
+    const dropT = Math.min(1.4, (r - 9.4) / 2.2);
+    baseH -= dropT * dropT * 3.4;
+  } else if (r > 7.5) {
+    // 外縁の砂岩リム微高地（水をせき止める自然の堤）
+    const rimWave = Math.sin(((r - 7.5) / 1.9) * Math.PI);
+    baseH += rimWave * 0.24;
+  }
+
+  // 東側の浅い小川跡ガイドと西側の円形くぼみガイド（初期から視覚的に分岐を暗示）
+  const eastCreekCenterX = 2.6 + Math.sin(lz * 0.85) * 1.05;
+  const distEastCreek = Math.hypot((wx - eastCreekCenterX) * 1.15, lz * 0.48);
+  if (distEastCreek < 1.9 && r < 7.2) {
+    baseH -= (1 - distEastCreek / 1.9) * 0.11;
+  }
+  const distWestHollow = Math.hypot(wx + 2.5, lz - 0.15);
+  if (distWestHollow < 2.1) {
+    baseH -= (1 - distWestHollow / 2.1) * 0.11;
+  }
+
+  // 集めた水の量と重心に応じた3Dプール・河川・ラグーン掘り下げ
+  const volNorm = Math.min(1.0, Math.max(0.08, state.waterVolume / CONFIG.STAGE4_VOLUME));
+  const poolRadius = 1.45 + Math.sqrt(volNorm) * 3.55;
+  const poolDepth = 0.42 + volNorm * 0.88;
+
+  const dxPool = wx - state.basinCenterX;
+  const dzPool = wz - state.basinCenterZ;
+  const distPool = Math.hypot(dxPool, dzPool * 1.08);
+  if (distPool < poolRadius) {
+    const t = 1.0 - distPool / poolRadius;
+    baseH -= Math.pow(t, 1.35) * poolDepth;
+  }
+
+  // 東側河川が育つとS字の3D川床が台地東側に掘れる
+  if (state.basinCenterX >= -0.15 && state.waterVolume >= 42.0) {
+    const riverProgress = Math.min(1.0, (state.waterVolume - 42.0) / 52.0);
+    const meanderX = 1.1 + state.basinCenterX * 0.55 + Math.sin(lz * 0.9) * 1.35;
+    const riverHalfWidth = 1.15 + riverProgress * 1.25;
+    const dRiver = Math.abs(wx - meanderX);
+    if (dRiver < riverHalfWidth && Math.abs(lz) < 5.6) {
+      const rt = 1.0 - dRiver / riverHalfWidth;
+      const endFade = 1.0 - Math.pow(Math.abs(lz) / 5.6, 4);
+      baseH -= rt * rt * (0.45 + riverProgress * 0.65) * endFade;
+    }
+  }
+
+  // 西側ラグーンが育つと円形段丘ラグーンと中央噴水台座が形成される
+  if (state.basinCenterX < 0.0 && state.waterVolume >= 42.0) {
+    const lagoonProgress = Math.min(1.0, (state.waterVolume - 42.0) / 52.0);
+    const lx = wx - (-2.35);
+    const lzz = wz - 0.95;
+    const dLagoon = Math.hypot(lx, lzz);
+    const lagoonR = 2.2 + lagoonProgress * 2.35;
+    if (dLagoon < lagoonR) {
+      const lt = 1.0 - dLagoon / lagoonR;
+      baseH -= Math.pow(lt, 1.2) * (0.48 + lagoonProgress * 0.72);
+      // 中央の噴水石座
+      if (dLagoon < 0.85) {
+        baseH += (1.0 - dLagoon / 0.85) * 0.55 * lagoonProgress;
+      }
+    }
+  }
+
+  // 崖リム決壊時（目標不成立状態）は正面右寄りの外縁に深いV字決壊溝が掘れて水が抜け落ちる
+  if (state.cliffRimIntegrity < CONFIG.INITIAL_CLIFF_INTEGRITY) {
+    const damageRatio = (CONFIG.INITIAL_CLIFF_INTEGRITY - state.cliffRimIntegrity) / CONFIG.INITIAL_CLIFF_INTEGRITY;
+    // 溝の方向: 正面〜南東方向 (angle ~ 0.35 rad in XZ around front)
+    const gullyAngle = state.breachAngle ?? 0.38;
+    const dirX = Math.sin(gullyAngle);
+    const dirZ = Math.cos(gullyAngle);
+    const along = wx * dirX + lz * dirZ;
+    const perp = Math.abs(wx * dirZ - lz * dirX);
+    if (along > 0.2 && along < 11.2 && perp < 1.55) {
+      const gt = 1.0 - perp / 1.55;
+      baseH -= gt * gt * damageRatio * 1.45;
+    }
+  }
+
+  return baseH;
+}
+
+const colGrass = new THREE.Color(0x74c365);
+const colLush = new THREE.Color(0x5ab152);
+const colSand = new THREE.Color(0xe6c88c);
+const colWetBed = new THREE.Color(0x7fb39c);
+const colRimSand = new THREE.Color(0xdba05c);
+const colTmp = new THREE.Color();
+
+function rebuildTerrainGeometry() {
+  for (let i = 0; i < tPos.count; i++) {
+    const lx = tPos.getX(i);
+    const lz = tPos.getZ(i);
+    const wx = lx;
+    const wz = lz + CONFIG.BASIN_ORIGIN_Z;
+    const h = sampleTerrainHeight(wx, wz, gameState);
+    tPos.setY(i, h);
+
+    const r = Math.hypot(lx, lz);
+    if (r > 7.55) {
+      const rimT = Math.min(1, (r - 7.55) / 1.8);
+      colTmp.copy(colGrass).lerp(colRimSand, rimT);
+    } else if (h < WATER_SURFACE_Y - 0.12) {
+      const depthT = Math.min(1, (WATER_SURFACE_Y - h) / 0.85);
+      colTmp.copy(colSand).lerp(colWetBed, depthT);
+    } else if (h < 0.0) {
+      const shoreT = Math.min(1, (0.0 - h) / 0.16);
+      colTmp.copy(colGrass).lerp(colSand, shoreT);
+    } else {
+      const checker = (Math.sin(wx * 0.9) * Math.cos(wz * 0.9) + 1) * 0.5;
+      colTmp.copy(colGrass).lerp(colLush, checker * 0.45);
+    }
+
+    tColors[i * 3] = colTmp.r;
+    tColors[i * 3 + 1] = colTmp.g;
+    tColors[i * 3 + 2] = colTmp.b;
+  }
+  tPos.needsUpdate = true;
+  terrainGeo.attributes.color.needsUpdate = true;
+  terrainGeo.computeVertexNormals();
+}
+rebuildTerrainGeometry();
+
+/* ----------------------------------------------------------------------------
+   8. 動的3D水面メッシュ（波紋・流速・決壊排水対応）
+   ---------------------------------------------------------------------------- */
+const WATER_SIZE = 18.5;
+const WATER_SEG = 60;
+const waterGeo = new THREE.PlaneGeometry(WATER_SIZE, WATER_SIZE, WATER_SEG, WATER_SEG);
+waterGeo.rotateX(-Math.PI / 2);
+const waterMesh = new THREE.Mesh(waterGeo, MATS.water);
+waterMesh.position.set(0, WATER_SURFACE_Y, CONFIG.BASIN_ORIGIN_Z);
+waterMesh.receiveShadow = true;
+scene.add(waterMesh);
+
+/* ----------------------------------------------------------------------------
+   9. 空間アフォーダンス装飾＆到達状態専用3D構造物（文字なしで分岐を視覚伝達）
+   ---------------------------------------------------------------------------- */
+const landmarksGroup = new THREE.Group();
+scene.add(landmarksGroup);
+
+// (A) 西側ランドマーク: 石造りの小さな噴水ベースと白い花の輪（西ラグーンへの誘導）
+const westBaseGroup = new THREE.Group();
+westBaseGroup.position.set(-2.35, -0.04, 0.95);
+const westRing = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.13, 12, 24), MATS.stoneFountain);
+westRing.rotation.x = Math.PI / 2;
+westRing.castShadow = true;
+westRing.receiveShadow = true;
+westBaseGroup.add(westRing);
+
+const westNozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.28, 0.36, 14), MATS.stoneFountain);
+westNozzle.position.y = 0.12;
+westNozzle.castShadow = true;
+westBaseGroup.add(westNozzle);
+
+for (let i = 0; i < 8; i++) {
+  const a = (i / 8) * Math.PI * 2;
+  const flower = new THREE.Mesh(
+    new THREE.SphereGeometry(0.12, 10, 8),
+    i % 2 === 0 ? MATS.flowerPink : MATS.flowerYellow
+  );
+  flower.position.set(Math.cos(a) * 1.65, 0.1, Math.sin(a) * 1.65);
+  westBaseGroup.add(flower);
+}
+landmarksGroup.add(westBaseGroup);
+
+// (B) 東側ランドマーク: 小川沿いのガマの穂（葦）と丸石・木の橋杭（東蛇行川への誘導）
+const eastCreekHintGroup = new THREE.Group();
+const reedCoords = [
+  [3.6, -1.6], [3.9, -1.2], [3.7, 2.2], [4.1, 2.6], [1.6, 3.1], [1.9, 3.4]
+];
+for (const [rx, rz] of reedCoords) {
+  const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.95, 8), MATS.leafLush);
+  stalk.position.set(rx, 0.45, rz);
+  stalk.rotation.z = (rx % 0.3 - 0.15);
+  stalk.castShadow = true;
+  eastCreekHintGroup.add(stalk);
+
+  const head = new THREE.Mesh(new THREE.CapsuleGeometry(0.065, 0.22, 6, 10), MATS.reedHead);
+  head.position.set(rx, 0.85, rz);
+  head.castShadow = true;
+  eastCreekHintGroup.add(head);
+}
+// 橋の小さな木杭（川ができるとここへ太鼓橋が架かる）
+for (const side of [-1, 1]) {
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 0.55, 10), MATS.woodDark);
+  post.position.set(2.35 + side * 1.65, 0.2, 0.85);
+  post.castShadow = true;
+  eastCreekHintGroup.add(post);
+}
+landmarksGroup.add(eastCreekHintGroup);
+
+// (C) 外縁の5つの砂岩堤防ブロック（叩く・外へ水を流すと1個ずつ崖下へ崩れ落ちる実3D物理要素）
+const rimBlockMeshes = [];
+for (let i = 0; i < CONFIG.INITIAL_CLIFF_INTEGRITY; i++) {
+  const ang = -0.95 + i * 0.475; // 手前側の見やすい崖縁に5つ配置
+  const rad = 8.05;
+  const bx = Math.sin(ang) * rad;
+  const bz = CONFIG.BASIN_ORIGIN_Z + Math.cos(ang) * rad;
+
+  const blockGroup = new THREE.Group();
+  blockGroup.position.set(bx, 0.34, bz);
+  blockGroup.rotation.y = ang;
+
+  const rockMain = new THREE.Mesh(new THREE.DodecahedronGeometry(0.56, 0), MATS.sandstone);
+  rockMain.scale.set(1.35, 0.82, 0.92);
+  rockMain.castShadow = true;
+  rockMain.receiveShadow = true;
+  blockGroup.add(rockMain);
+
+  const rockCap = new THREE.Mesh(new THREE.DodecahedronGeometry(0.34, 0), MATS.cliffWall);
+  rockCap.position.set(0.15, 0.32, 0);
+  rockCap.scale.set(1.2, 0.6, 0.9);
+  rockCap.castShadow = true;
+  blockGroup.add(rockCap);
+
+  scene.add(blockGroup);
+  rimBlockMeshes.push({
+    group: blockGroup,
+    homeX: bx,
+    homeY: 0.34,
+    homeZ: bz,
+    dirX: Math.sin(ang),
+    dirZ: Math.cos(ang),
+    vy: 0,
+    falling: false,
+    shakeTimer: 0
+  });
+}
+
+// (D) 生き物が登場する外周の草むら茂み＆丸い木々
+const bushSpawnPoints = [];
+for (let i = 0; i < 6; i++) {
+  const ang = -2.35 + (i / 5) * 4.7;
+  const r = 6.55;
+  const gx = Math.sin(ang) * r;
+  const gz = CONFIG.BASIN_ORIGIN_Z + Math.cos(ang) * r;
+  bushSpawnPoints.push(new THREE.Vector3(gx, 0.15, gz));
+
+  const bush = new THREE.Group();
+  bush.position.set(gx, 0.15, gz);
+  for (let b = 0; b < 3; b++) {
+    const sphere = new THREE.Mesh(
+      new THREE.SphereGeometry(0.45 - b * 0.07, 12, 10),
+      b % 2 === 0 ? MATS.leafLush : MATS.leafBright
+    );
+    sphere.position.set((b - 1) * 0.34, 0.18 + (b % 2) * 0.1, (b % 2) * 0.18);
+    sphere.castShadow = true;
+    sphere.receiveShadow = true;
+    bush.add(sphere);
+  }
+  scene.add(bush);
+}
+
+// 背景側の愛らしい絵本風3Dツリー
+const treeCoords = [[-6.2, -4.6], [6.1, -4.4], [-6.8, -1.8], [6.6, -1.5]];
+for (const [tx, tz] of treeCoords) {
+  const tree = new THREE.Group();
+  tree.position.set(tx, 0.05, tz);
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.34, 1.5, 10), MATS.woodDark);
+  trunk.position.y = 0.75;
+  trunk.castShadow = true;
+  tree.add(trunk);
+
+  const crown1 = new THREE.Mesh(new THREE.SphereGeometry(1.05, 16, 14), MATS.leafLush);
+  crown1.position.y = 1.85;
+  crown1.castShadow = true;
+  tree.add(crown1);
+
+  const crown2 = new THREE.Mesh(new THREE.SphereGeometry(0.78, 14, 12), MATS.leafBright);
+  crown2.position.set(0.42, 2.35, 0.22);
+  crown2.castShadow = true;
+  tree.add(crown2);
+  scene.add(tree);
+}
+
+// --- 到達状態A専用3D構造物: 東側蛇行川の太鼓橋＆花の祝祭アーチ ---
+const eastBridgeStructure = new THREE.Group();
+eastBridgeStructure.visible = false;
+eastBridgeStructure.position.set(2.35, 0.05, 0.85);
+{
+  for (let s = -4; s <= 4; s++) {
+    const t = s / 4;
+    const archY = Math.cos(t * Math.PI * 0.5) * 0.78 + 0.12;
+    const plank = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.09, 1.35), MATS.woodPlank);
+    plank.position.set(t * 1.75, archY, 0);
+    plank.rotation.z = -Math.sin(t * Math.PI * 0.5) * 0.34;
+    plank.castShadow = true;
+    plank.receiveShadow = true;
+    eastBridgeStructure.add(plank);
+  }
+  for (const zSide of [-0.62, 0.62]) {
+    const rail = new THREE.Mesh(
+      new THREE.TorusGeometry(1.85, 0.055, 8, 24, Math.PI * 0.62),
+      MATS.boatHull
+    );
+    rail.position.set(0, -0.58, zSide);
+    rail.rotation.z = Math.PI * 0.19;
+    rail.castShadow = true;
+    eastBridgeStructure.add(rail);
+  }
+  // 川をまたぐ花のアーチ2基
+  for (const zArch of [-2.1, 2.4]) {
+    const arch = new THREE.Mesh(
+      new THREE.TorusGeometry(1.75, 0.11, 10, 24, Math.PI),
+      MATS.leafBright
+    );
+    arch.position.set(0.1, 0.0, zArch);
+    arch.castShadow = true;
+    eastBridgeStructure.add(arch);
+    for (let f = 0; f <= 6; f++) {
+      const fa = (f / 6) * Math.PI;
+      const blossom = new THREE.Mesh(
+        new THREE.SphereGeometry(0.18, 10, 8),
+        f % 2 === 0 ? MATS.flowerPink : MATS.flowerYellow
+      );
+      blossom.position.set(0.1 + Math.cos(fa) * 1.75, Math.sin(fa) * 1.75, zArch);
+      eastBridgeStructure.add(blossom);
+    }
+  }
+}
+scene.add(eastBridgeStructure);
+
+// --- 到達状態B専用3D構造物: 西側ラグーンの2段石造り噴水塔＆睡蓮リング ---
+const westFountainStructure = new THREE.Group();
+westFountainStructure.visible = false;
+westFountainStructure.position.set(-2.35, -0.05, 0.95);
+const fountainDroplets = [];
+{
+  const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.48, 1.35, 16), MATS.stoneFountain);
+  pillar.position.y = 0.62;
+  pillar.castShadow = true;
+  westFountainStructure.add(pillar);
+
+  const bowl1 = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.52, 0.28, 18), MATS.stoneFountain);
+  bowl1.position.y = 1.15;
+  bowl1.castShadow = true;
+  westFountainStructure.add(bowl1);
+
+  const topSpout = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.25, 0.55, 14), MATS.stoneFountain);
+  topSpout.position.y = 1.52;
+  topSpout.castShadow = true;
+  westFountainStructure.add(topSpout);
+
+  // 睡蓮の葉と花のリング
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.04, 14), MATS.lilyPad);
+    pad.position.set(Math.cos(a) * 2.55, 0.02, Math.sin(a) * 2.55);
+    westFountainStructure.add(pad);
+
+    const lotus = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.22, 8), MATS.flowerPink);
+    lotus.position.set(Math.cos(a) * 2.55, 0.14, Math.sin(a) * 2.55);
+    westFountainStructure.add(lotus);
+  }
+
+  // 噴水から噴き上がる立体水玉ジェット
+  for (let i = 0; i < 18; i++) {
+    const drop = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), MATS.tear);
+    westFountainStructure.add(drop);
+    fountainDroplets.push({
+      mesh: drop,
+      phase: i / 18,
+      angle: (i / 18) * Math.PI * 2
+    });
+  }
+}
+scene.add(westFountainStructure);
+
+/* ----------------------------------------------------------------------------
+   10. 愛らしい「なきむし巨人」実在3Dキャラクター構築＆アニメーション
+       （グロテスクさゼロ、丸みのある絵本フィギュア調PBRメッシュ）
+   ---------------------------------------------------------------------------- */
+function createGiantCharacter() {
+  const root = new THREE.Group();
+  root.position.set(0, 0.05, -4.15);
+
+  const pelvis = new THREE.Group();
+  pelvis.position.y = 1.05;
+  root.add(pelvis);
+
+  // ぽっちゃりオーバーオール胴体
+  const belly = new THREE.Mesh(new THREE.SphereGeometry(1.08, 24, 20), MATS.overall);
+  belly.scale.set(1.08, 1.12, 0.96);
+  belly.position.y = 0.48;
+  belly.castShadow = true;
+  belly.receiveShadow = true;
+  pelvis.add(belly);
+
+  const chestShirt = new THREE.Mesh(new THREE.SphereGeometry(0.86, 20, 16), MATS.shirt);
+  chestShirt.scale.set(1.04, 0.85, 0.88);
+  chestShirt.position.set(0, 1.05, 0.05);
+  chestShirt.castShadow = true;
+  pelvis.add(chestShirt);
+
+  // 真鍮のオーバーオールボタン2個
+  for (const sx of [-0.36, 0.36]) {
+    const btn = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.08, 14), MATS.brass);
+    btn.rotation.x = Math.PI / 2;
+    btn.position.set(sx, 1.02, 0.78);
+    pelvis.add(btn);
+  }
+
+  // 頭部ピボット
+  const headPivot = new THREE.Group();
+  headPivot.position.set(0, 1.75, 0.08);
+  pelvis.add(headPivot);
+
+  const headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.86, 26, 22), MATS.skin);
+  headMesh.scale.set(1.08, 0.98, 0.98);
+  headMesh.position.y = 0.56;
+  headMesh.castShadow = true;
+  headMesh.receiveShadow = true;
+  headPivot.add(headMesh);
+
+  // 丸い耳と赤らんだほっぺと丸い鼻
+  for (const side of [-1, 1]) {
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 10), MATS.skin);
+    ear.position.set(side * 0.9, 0.54, 0.0);
+    ear.castShadow = true;
+    headPivot.add(ear);
+
+    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.19, 12, 10), MATS.cheek);
+    cheek.scale.set(1.2, 0.85, 0.55);
+    cheek.position.set(side * 0.52, 0.42, 0.73);
+    headPivot.add(cheek);
+  }
+
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.16, 14, 12), MATS.cheek);
+  nose.position.set(0, 0.52, 0.88);
+  nose.castShadow = true;
+  headPivot.add(nose);
+
+  // キラキラした可愛いボタン目（グロテスクな眼球表現は一切使わない）
+  const leftEyePos = new THREE.Vector3(-0.34, 0.65, 0.78);
+  const rightEyePos = new THREE.Vector3(0.34, 0.65, 0.78);
+  const eyeGroups = [];
+
+  for (const [idx, ePos] of [leftEyePos, rightEyePos].entries()) {
+    const eg = new THREE.Group();
+    eg.position.copy(ePos);
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.13, 14, 12), MATS.eyeDark);
+    pupil.scale.set(1.0, 1.15, 0.65);
+    eg.add(pupil);
+
+    const catchLight = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), MATS.eyeHighlight);
+    catchLight.position.set(idx === 0 ? 0.04 : 0.04, 0.05, 0.08);
+    eg.add(catchLight);
+
+    headPivot.add(eg);
+    eyeGroups.push(eg);
+  }
+
+  // 涙がこぼれる左右の目尻ワールド参照ノード
+  const tearEmitLeft = new THREE.Object3D();
+  tearEmitLeft.position.set(-0.44, 0.53, 0.84);
+  headPivot.add(tearEmitLeft);
+
+  const tearEmitRight = new THREE.Object3D();
+  tearEmitRight.position.set(0.44, 0.53, 0.84);
+  headPivot.add(tearEmitRight);
+
+  // 感情を表現する太い眉毛
+  const leftBrow = new THREE.Mesh(new THREE.CapsuleGeometry(0.065, 0.24, 6, 10), MATS.brow);
+  leftBrow.position.set(-0.35, 0.88, 0.79);
+  leftBrow.rotation.z = Math.PI / 2 - 0.38;
+  headPivot.add(leftBrow);
+
+  const rightBrow = new THREE.Mesh(new THREE.CapsuleGeometry(0.065, 0.24, 6, 10), MATS.brow);
+  rightBrow.position.set(0.35, 0.88, 0.79);
+  rightBrow.rotation.z = Math.PI / 2 + 0.38;
+  headPivot.add(rightBrow);
+
+  // 表情が変化する口（泣きへの字 ⇔ 笑顔のU字 ⇔ ぽかん丸口）
+  const mouthGroup = new THREE.Group();
+  mouthGroup.position.set(0, 0.31, 0.83);
+  const mouthArc = new THREE.Mesh(
+    new THREE.TorusGeometry(0.16, 0.042, 10, 20, Math.PI * 0.85),
+    MATS.mouth
+  );
+  mouthArc.rotation.z = Math.PI * 0.075; // 初期は上向きアーチ（への字泣き口）
+  mouthGroup.add(mouthArc);
+  headPivot.add(mouthGroup);
+
+  // 巻き毛ととんがりニット帽
+  for (let c = 0; c < 5; c++) {
+    const curl = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), MATS.hair);
+    const ca = -0.9 + c * 0.45;
+    curl.position.set(Math.sin(ca) * 0.65, 1.16, Math.cos(ca) * 0.48);
+    headPivot.add(curl);
+  }
+  const hatGroup = new THREE.Group();
+  hatGroup.position.set(0.12, 1.28, -0.05);
+  hatGroup.rotation.z = -0.18;
+  const hatCone = new THREE.Mesh(new THREE.ConeGeometry(0.56, 0.95, 18), MATS.hat);
+  hatCone.position.y = 0.42;
+  hatCone.castShadow = true;
+  hatGroup.add(hatCone);
+  const hatPom = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 10), MATS.hatPom);
+  hatPom.position.y = 0.92;
+  hatGroup.add(hatPom);
+  headPivot.add(hatGroup);
+
+  // 両腕
+  function buildArm(side) {
+    const shoulder = new THREE.Group();
+    shoulder.position.set(side * 1.02, 1.26, 0.05);
+    const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.21, 0.58, 8, 12), MATS.shirt);
+    upper.position.y = -0.32;
+    upper.castShadow = true;
+    shoulder.add(upper);
+
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 12), MATS.skin);
+    hand.position.y = -0.78;
+    hand.castShadow = true;
+    shoulder.add(hand);
+
+    pelvis.add(shoulder);
+    return shoulder;
+  }
+  const leftArm = buildArm(-1);
+  const rightArm = buildArm(1);
+
+  // 両脚
+  function buildLeg(side) {
+    const hip = new THREE.Group();
+    hip.position.set(side * 0.48, 0.05, 0.05);
+    const legMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.25, 0.55, 8, 12), MATS.overall);
+    legMesh.position.y = -0.35;
+    legMesh.castShadow = true;
+    hip.add(legMesh);
+
+    const boot = new THREE.Mesh(new THREE.SphereGeometry(0.3, 14, 12), MATS.shoe);
+    boot.scale.set(0.95, 0.72, 1.35);
+    boot.position.set(0, -0.76, 0.14);
+    boot.castShadow = true;
+    hip.add(boot);
+
+    pelvis.add(hip);
+    return hip;
+  }
+  const leftLeg = buildLeg(-1);
+  const rightLeg = buildLeg(1);
+
+  scene.add(root);
+
+  return {
+    root,
+    pelvis,
+    headPivot,
+    leftBrow,
+    rightBrow,
+    mouthGroup,
+    mouthArc,
+    leftArm,
+    rightArm,
+    leftLeg,
+    rightLeg,
+    tearEmitLeft,
+    tearEmitRight,
+    eyeGroups,
+    walkAngle: 0
+  };
+}
+
+const giant = createGiantCharacter();
+
+function updateGiantAnimation(dt, elapsed) {
+  const gState = gameState.giantState;
+
+  if (gState === 'STAGE1_CRYING_SIT') {
+    // しくしくコミカルに座って泣いている
+    giant.root.position.lerp(new THREE.Vector3(0, 0.04, -4.15), dt * 4);
+    giant.root.rotation.y = THREE.MathUtils.lerp(giant.root.rotation.y, 0, dt * 5);
+
+    const sniffle = Math.sin(elapsed * 7.5) * 0.045;
+    giant.pelvis.position.y = THREE.MathUtils.lerp(giant.pelvis.position.y, 0.62 + Math.max(0, sniffle), dt * 8);
+    giant.leftLeg.rotation.x = THREE.MathUtils.lerp(giant.leftLeg.rotation.x, -1.25, dt * 6);
+    giant.rightLeg.rotation.x = THREE.MathUtils.lerp(giant.rightLeg.rotation.x, -1.25, dt * 6);
+
+    // 困り眉＆への字口
+    giant.leftBrow.rotation.z = Math.PI / 2 - 0.42;
+    giant.rightBrow.rotation.z = Math.PI / 2 + 0.42;
+    giant.mouthGroup.rotation.z = THREE.MathUtils.lerp(giant.mouthGroup.rotation.z, 0.0, dt * 8);
+    giant.mouthGroup.scale.set(1.0, 0.9 + Math.sin(elapsed * 8) * 0.12, 1.0);
+
+    giant.headPivot.rotation.x = 0.12 + Math.sin(elapsed * 3.6) * 0.05;
+    giant.headPivot.rotation.z = Math.sin(elapsed * 2.1) * 0.06;
+    giant.leftArm.rotation.x = -0.75 + Math.sin(elapsed * 4.5) * 0.18;
+    giant.leftArm.rotation.z = 0.25;
+    giant.rightArm.rotation.x = -0.55;
+    giant.rightArm.rotation.z = -0.28;
+
+  } else if (gState === 'STAGE2_SMILING_SIT') {
+    // 生き物が泳ぎに来て、座ったまま少し笑う
+    giant.root.position.lerp(new THREE.Vector3(0, 0.04, -4.05), dt * 4);
+    giant.pelvis.position.y = THREE.MathUtils.lerp(giant.pelvis.position.y, 0.66 + Math.sin(elapsed * 3.2) * 0.03, dt * 6);
+    giant.leftLeg.rotation.x = THREE.MathUtils.lerp(giant.leftLeg.rotation.x, -1.18 + Math.sin(elapsed * 4) * 0.08, dt * 6);
+    giant.rightLeg.rotation.x = THREE.MathUtils.lerp(giant.rightLeg.rotation.x, -1.18 - Math.sin(elapsed * 4) * 0.08, dt * 6);
+
+    // 柔和な眉＆にっこり笑顔（U字に反転）
+    giant.leftBrow.rotation.z = Math.PI / 2 - 0.1;
+    giant.rightBrow.rotation.z = Math.PI / 2 + 0.1;
+    giant.mouthGroup.rotation.z = THREE.MathUtils.lerp(giant.mouthGroup.rotation.z, Math.PI, dt * 7);
+    giant.mouthGroup.scale.set(1.15, 1.05, 1.0);
+
+    // 水辺の生き物を目で追うように首をかしげる
+    giant.headPivot.rotation.y = Math.sin(elapsed * 1.4) * 0.22;
+    giant.headPivot.rotation.z = Math.cos(elapsed * 1.4) * 0.08;
+    giant.headPivot.rotation.x = 0.06;
+
+    giant.leftArm.rotation.x = -0.45 + Math.sin(elapsed * 3.2) * 0.15;
+    giant.rightArm.rotation.x = -0.45 - Math.sin(elapsed * 3.2) * 0.15;
+    giant.leftArm.rotation.z = 0.35;
+    giant.rightArm.rotation.z = -0.35;
+
+  } else if (gState === 'STAGE3_WALKING_BANK') {
+    // 立ち上がって川・水辺のほとりをのんびり歩き回る
+    giant.walkAngle += dt * 0.62;
+    const bankCenterX = gameState.basinCenterX * 0.55;
+    const walkRadiusX = 4.3;
+    const walkRadiusZ = 1.45;
+    const wx = bankCenterX + Math.sin(giant.walkAngle) * walkRadiusX;
+    const wz = -3.65 + Math.cos(giant.walkAngle * 2) * walkRadiusZ * 0.35;
+
+    const prevPos = giant.root.position.clone();
+    giant.root.position.lerp(new THREE.Vector3(wx, 0.08, wz), dt * 3.5);
+    const moveDir = giant.root.position.clone().sub(prevPos);
+    if (moveDir.lengthSq() > 0.00001) {
+      const targetYaw = Math.atan2(moveDir.x, moveDir.z);
+      // 角度補間
+      let diff = targetYaw - giant.root.rotation.y;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      giant.root.rotation.y += diff * Math.min(1, dt * 6);
+    }
+
+    const stride = elapsed * 5.2;
+    giant.pelvis.position.y = THREE.MathUtils.lerp(giant.pelvis.position.y, 1.05 + Math.abs(Math.sin(stride)) * 0.11, dt * 10);
+    giant.leftLeg.rotation.x = Math.sin(stride) * 0.52;
+    giant.rightLeg.rotation.x = -Math.sin(stride) * 0.52;
+    giant.leftArm.rotation.x = -Math.sin(stride) * 0.48;
+    giant.rightArm.rotation.x = Math.sin(stride) * 0.48;
+    giant.leftArm.rotation.z = 0.22;
+    giant.rightArm.rotation.z = -0.22;
+
+    giant.leftBrow.rotation.z = Math.PI / 2 - 0.05;
+    giant.rightBrow.rotation.z = Math.PI / 2 + 0.05;
+    giant.mouthGroup.rotation.z = Math.PI;
+    giant.mouthGroup.scale.set(1.22, 1.15, 1.0);
+    giant.headPivot.rotation.y = Math.sin(elapsed * 1.6) * 0.25;
+    giant.headPivot.rotation.x = 0.05;
+
+  } else if (gState === 'STAGE4_DANCE_RIVER_HOP') {
+    // 到達状態A: 東の蛇行大合唱リバーのほとりでコミカルなホップ＆手拍子ダンス！
+    const beat = elapsed * 4.8;
+    const hop = Math.max(0, Math.sin(beat));
+    const swayX = 0.4 + Math.sin(elapsed * 1.5) * 1.8;
+    giant.root.position.lerp(new THREE.Vector3(swayX, 0.08, -3.55), dt * 4);
+    giant.root.rotation.y = THREE.MathUtils.lerp(giant.root.rotation.y, Math.sin(beat * 0.5) * 0.38, dt * 8);
+
+    giant.pelvis.position.y = 1.06 + hop * 0.34;
+    giant.leftLeg.rotation.x = Math.sin(beat) * 0.62;
+    giant.rightLeg.rotation.x = -Math.sin(beat) * 0.62;
+
+    // 頭上で楽しく手拍子ダンス
+    giant.leftArm.rotation.x = -2.35 + Math.sin(beat * 2) * 0.25;
+    giant.rightArm.rotation.x = -2.35 + Math.sin(beat * 2) * 0.25;
+    giant.leftArm.rotation.z = -0.25 - Math.abs(Math.cos(beat)) * 0.35;
+    giant.rightArm.rotation.z = 0.25 + Math.abs(Math.cos(beat)) * 0.35;
+
+    giant.leftBrow.rotation.z = Math.PI / 2 + 0.08;
+    giant.rightBrow.rotation.z = Math.PI / 2 - 0.08;
+    giant.mouthGroup.rotation.z = Math.PI;
+    giant.mouthGroup.scale.set(1.42, 1.35, 1.0);
+    giant.headPivot.rotation.z = Math.sin(beat * 0.5) * 0.18;
+    giant.headPivot.rotation.x = -0.06;
+
+  } else if (gState === 'STAGE4_DANCE_WALTZ_SPIN') {
+    // 到達状態B: 西の噴水大合唱ラグーンのそばで両手を広げてくるくるワルツダンス！
+    const waltz = elapsed * 3.6;
+    const orbitA = elapsed * 0.95;
+    const targetX = -2.35 + Math.sin(orbitA) * 1.65;
+    const targetZ = -3.35 + Math.cos(orbitA) * 0.55;
+    giant.root.position.lerp(new THREE.Vector3(targetX, 0.08, targetZ), dt * 4);
+    giant.root.rotation.y += dt * 2.8;
+
+    giant.pelvis.position.y = 1.08 + Math.abs(Math.sin(waltz)) * 0.24;
+    giant.leftArm.rotation.x = -1.25;
+    giant.rightArm.rotation.x = -1.25;
+    giant.leftArm.rotation.z = 1.05 + Math.sin(waltz) * 0.22;
+    giant.rightArm.rotation.z = -1.05 - Math.sin(waltz) * 0.22;
+    giant.leftLeg.rotation.x = Math.sin(waltz) * 0.42;
+    giant.rightLeg.rotation.x = -Math.sin(waltz) * 0.42;
+
+    giant.mouthGroup.rotation.z = Math.PI;
+    giant.mouthGroup.scale.set(1.4, 1.35, 1.0);
+    giant.headPivot.rotation.z = Math.sin(waltz) * 0.15;
+
+  } else if (gState === 'PUZZLED_HEADSCRATCH') {
+    // 目標不成立状態C: 水が決壊流出してしまい、座り込んで不思議そうに頭をポリポリかく（自動復旧なし）
+    giant.root.position.lerp(new THREE.Vector3(0.2, 0.04, -4.0), dt * 4);
+    giant.root.rotation.y = THREE.MathUtils.lerp(giant.root.rotation.y, 0.15, dt * 5);
+    giant.pelvis.position.y = THREE.MathUtils.lerp(giant.pelvis.position.y, 0.62, dt * 6);
+    giant.leftLeg.rotation.x = THREE.MathUtils.lerp(giant.leftLeg.rotation.x, -1.22, dt * 6);
+    giant.rightLeg.rotation.x = THREE.MathUtils.lerp(giant.rightLeg.rotation.x, -1.22, dt * 6);
+
+    // 頭をかしげて右手で帽子をポリポリかく
+    giant.headPivot.rotation.z = 0.26 + Math.sin(elapsed * 3.0) * 0.05;
+    giant.headPivot.rotation.y = 0.18;
+    giant.rightArm.rotation.x = -2.45 + Math.sin(elapsed * 9.0) * 0.16;
+    giant.rightArm.rotation.z = 0.38;
+    giant.leftArm.rotation.x = -0.35;
+    giant.leftArm.rotation.z = 0.32;
+
+    giant.leftBrow.rotation.z = Math.PI / 2 - 0.28;
+    giant.rightBrow.rotation.z = Math.PI / 2 - 0.05;
+    giant.mouthGroup.rotation.z = 0.0;
+    giant.mouthGroup.scale.set(0.65, 0.85, 1.0);
+  }
+}
+
+/* ----------------------------------------------------------------------------
+   11. 涙の粒 (要素A: TearDroplet 3Dメッシュ群)
+   ---------------------------------------------------------------------------- */
+const tearGeo = new THREE.SphereGeometry(0.23, 14, 12);
+// 涙らしい可愛いしずく型に頂点変形
+{
+  const p = tearGeo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const y = p.getY(i);
+    if (y > 0) {
+      const taper = 1.0 - (y / 0.23) * 0.45;
+      p.setX(i, p.getX(i) * taper);
+      p.setZ(i, p.getZ(i) * taper);
+      p.setY(i, y * 1.28);
+    }
+  }
+  tearGeo.computeVertexNormals();
+}
+
+const activeTears = [];
+let tearSpawnAccumulator = 0;
+let tearEyeToggle = 0;
+
+// Stage 1 で「涙をおもちゃへ集める」遊び方を文字なしで伝える光のガイド粒
+const guideDots = [];
+for (let i = 0; i < 6; i++) {
+  const m = new THREE.Mesh(
+    new THREE.SphereGeometry(0.075, 8, 8),
+    new THREE.MeshBasicMaterial({ color: 0xfff3b0, transparent: true, opacity: 0.75 })
+  );
+  m.visible = false;
+  scene.add(m);
+  guideDots.push(m);
+}
+
+function spawnTearFromGiantEye() {
+  if (activeTears.length >= CONFIG.MAX_FREE_TEARS) return;
+
+  const emitNode = tearEyeToggle % 2 === 0 ? giant.tearEmitLeft : giant.tearEmitRight;
+  tearEyeToggle++;
+
+  const worldPos = new THREE.Vector3();
+  emitNode.getWorldPosition(worldPos);
+
+  const mesh = new THREE.Mesh(tearGeo, MATS.tear);
+  mesh.position.copy(worldPos);
+  mesh.castShadow = true;
+  scene.add(mesh);
+
+  // 巨人の前方の草原盆地内へポロポロこぼれ落ちる初速
+  const spreadX = (Math.random() - 0.5) * 3.8 + (tearEyeToggle % 2 === 0 ? -0.45 : 0.45);
+  const forwardZ = 1.85 + Math.random() * 2.25;
+
+  activeTears.push({
+    mesh,
+    state: 'FALLING', // 'FALLING' | 'RESTING_DROP' | 'ATTRACTED_TO_TOY' | 'SPILLING_CLIFF'
+    vx: spreadX * 0.85,
+    vy: 1.35 + Math.random() * 0.6,
+    vz: forwardZ,
+    age: 0,
+    targetPos: new THREE.Vector3(0, WATER_SURFACE_Y, CONFIG.BASIN_ORIGIN_Z)
+  });
+}
+
+/* ----------------------------------------------------------------------------
+   12. 蓄積1: 水面にぷかぷか浮かぶおもちゃ＆木の板 3Dメッシュ群 (最大16個)
+   ---------------------------------------------------------------------------- */
+function buildToyMesh(type) {
+  const g = new THREE.Group();
+  if (type === 'PLANK') {
+    for (let i = -1; i <= 1; i++) {
+      const board = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 0.92), MATS.woodPlank);
+      board.position.set(i * 0.26, 0.02, 0);
+      board.castShadow = true;
+      board.receiveShadow = true;
+      g.add(board);
+    }
+    for (const zBar of [-0.3, 0.3]) {
+      const cross = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.06, 0.1), MATS.woodDark);
+      cross.position.set(0, -0.02, zBar);
+      g.add(cross);
+    }
+  } else if (type === 'DUCK') {
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.26, 16, 14), MATS.duckYellow);
+    body.scale.set(1.0, 0.82, 1.22);
+    body.position.y = 0.12;
+    body.castShadow = true;
+    g.add(body);
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 14, 12), MATS.duckYellow);
+    head.position.set(0, 0.32, 0.16);
+    head.castShadow = true;
+    g.add(head);
+
+    const beak = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.16, 10), MATS.duckBeak);
+    beak.rotation.x = Math.PI / 2;
+    beak.position.set(0, 0.3, 0.34);
+    g.add(beak);
+
+    for (const sx of [-0.09, 0.09]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 8), MATS.eyeDark);
+      eye.position.set(sx, 0.35, 0.29);
+      g.add(eye);
+    }
+  } else if (type === 'BOAT') {
+    const hull = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.18, 0.2, 12), MATS.boatHull);
+    hull.scale.set(0.82, 1.0, 1.45);
+    hull.position.y = 0.09;
+    hull.castShadow = true;
+    g.add(hull);
+
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.62, 8), MATS.woodDark);
+    mast.position.y = 0.38;
+    g.add(mast);
+
+    const sailShape = new THREE.BufferGeometry();
+    const verts = new Float32Array([
+      0, 0.66, 0.0,
+      0, 0.20, 0.28,
+      0, 0.22, -0.06
+    ]);
+    sailShape.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+    sailShape.computeVertexNormals();
+    const sail = new THREE.Mesh(sailShape, MATS.boatSail);
+    sail.castShadow = true;
+    g.add(sail);
+  } else {
+    // BALL (ビーチボール)
+    const ball1 = new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 14), MATS.ballCoral);
+    ball1.position.y = 0.14;
+    ball1.castShadow = true;
+    g.add(ball1);
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.235, 0.035, 8, 18), MATS.ballMint);
+    band.position.y = 0.14;
+    g.add(band);
+  }
+  return g;
+}
+
+const toyEntities = [];
+
+function syncToyEntitiesWithLogicalState() {
+  while (toyEntities.length < gameState.toys.length) {
+    const idx = toyEntities.length;
+    const logicalToy = gameState.toys[idx];
+    const mesh = buildToyMesh(logicalToy.type);
+    mesh.position.set(logicalToy.x, WATER_SURFACE_Y, logicalToy.z);
+    mesh.scale.setScalar(0.05);
+    scene.add(mesh);
+
+    toyEntities.push({
+      id: idx,
+      logical: logicalToy,
+      mesh,
+      bobVel: 1.6,
+      bobOffset: 0,
+      orbitAngle: idx * 1.95,
+      orbitRadius: 0.55 + (idx % 5) * 0.52,
+      riverT: (idx / CONFIG.MAX_TOYS_COUNT)
+    });
+
+    if (idx >= CONFIG.INITIAL_TOYS_COUNT) {
+      sound.playToyPop();
+      spawnRippleRing(logicalToy.x, logicalToy.z, 0xfef08a, 1.4);
+    }
+  }
+}
+syncToyEntitiesWithLogicalState();
+
+/* ----------------------------------------------------------------------------
+   13. 蓄積2: 4種族の小さな生き物の群れ 3Dメッシュ群 (最大36匹・寄生虫造形一切なし)
+   ---------------------------------------------------------------------------- */
+function buildCreatureMesh(speciesId) {
+  const g = new THREE.Group();
+  if (speciesId === 'MINNOW' || speciesId === 'GOLDFISH') {
+    const mat = speciesId === 'MINNOW' ? MATS.minnow : MATS.goldfish;
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.14, 14, 10), mat);
+    body.scale.set(0.75, 0.85, 1.45);
+    body.castShadow = true;
+    g.add(body);
+
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.22, 6), mat);
+    tail.rotation.x = -Math.PI / 2;
+    tail.position.z = -0.24;
+    g.add(tail);
+
+    for (const sx of [-0.07, 0.07]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.025, 6, 6), MATS.eyeDark);
+      eye.position.set(sx, 0.04, 0.14);
+      g.add(eye);
+    }
+    g.userData.tail = tail;
+  } else if (speciesId === 'FROG') {
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.16, 14, 12), MATS.frog);
+    body.scale.set(1.08, 0.82, 1.18);
+    body.castShadow = true;
+    g.add(body);
+
+    for (const sx of [-0.09, 0.09]) {
+      const eyeBump = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), MATS.frog);
+      eyeBump.position.set(sx, 0.13, 0.09);
+      g.add(eyeBump);
+      const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.028, 6, 6), MATS.eyeDark);
+      pupil.position.set(sx, 0.14, 0.13);
+      g.add(pupil);
+
+      const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.035, 0.14, 4, 8), MATS.frog);
+      leg.position.set(sx * 1.45, -0.04, -0.14);
+      leg.rotation.x = Math.PI / 3;
+      g.add(leg);
+      if (sx < 0) g.userData.leftLeg = leg;
+      else g.userData.rightLeg = leg;
+    }
+  } else {
+    // TURTLE (可愛い丸い子ガメ)
+    const shell = new THREE.Mesh(new THREE.SphereGeometry(0.2, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58), MATS.turtleShell);
+    shell.scale.set(1.05, 0.85, 1.18);
+    shell.castShadow = true;
+    g.add(shell);
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 8), MATS.turtleSkin);
+    head.position.set(0, 0.05, 0.23);
+    g.add(head);
+
+    for (const sx of [-0.15, 0.15]) {
+      for (const sz of [-0.11, 0.11]) {
+        const flipper = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), MATS.turtleSkin);
+        flipper.scale.set(1.3, 0.4, 0.8);
+        flipper.position.set(sx, 0.01, sz);
+        g.add(flipper);
+      }
+    }
+  }
+  return g;
+}
+
+const creatureEntities = [];
+
+function syncCreaturesWithLogicalState() {
+  if (gameState.basinBreached) {
+    // 決壊時はすべての生き物が外周の草むらへ安全に退避していく
+    for (const c of creatureEntities) {
+      c.retreating = true;
+    }
+    return;
+  }
+
+  for (const spec of Object.values(CONFIG.SPECIES_SPECS)) {
+    const desired = gameState.schools[spec.id].count;
+    const existing = creatureEntities.filter(c => c.species === spec.id && !c.retreating);
+    let toAdd = desired - existing.length;
+    while (toAdd > 0) {
+      toAdd--;
+      const bushOrigin = bushSpawnPoints[creatureEntities.length % bushSpawnPoints.length];
+      const mesh = buildCreatureMesh(spec.id);
+      mesh.position.copy(bushOrigin);
+      scene.add(mesh);
+
+      creatureEntities.push({
+        species: spec.id,
+        spec,
+        mesh,
+        phase: Math.random() * Math.PI * 2,
+        orbitAngle: Math.random() * Math.PI * 2,
+        entering: true,
+        retreating: false,
+        homeBush: bushOrigin.clone(),
+        jumpTimer: 0
+      });
+      sound.playCreatureJoin();
+    }
+  }
+}
+
+/* ----------------------------------------------------------------------------
+   14. 波紋・ドラッグ水珠トレイル・3D音符しぶきエフェクト（文字ゼロの視覚フィードバック）
+   ---------------------------------------------------------------------------- */
+const ripples = [];
+const rippleGeo = new THREE.RingGeometry(0.18, 0.26, 28);
+rippleGeo.rotateX(-Math.PI / 2);
+
+function spawnRippleRing(wx, wz, colorHex = 0xffffff, maxScale = 1.6) {
+  const mat = new THREE.MeshBasicMaterial({
+    color: colorHex,
+    transparent: true,
+    opacity: 0.78,
+    side: THREE.DoubleSide
+  });
+  const mesh = new THREE.Mesh(rippleGeo, mat);
+  mesh.position.set(wx, WATER_SURFACE_Y + 0.03, wz);
+  scene.add(mesh);
+  ripples.push({ mesh, age: 0, maxAge: 0.85, maxScale });
+}
+
+// 大合唱時に飛び出す立体3D音符クリスタル（文字フォントではなく純3Dジオメトリ造形）
+function build3DNoteMesh() {
+  const g = new THREE.Group();
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), MATS.noteCrystal);
+  head.scale.set(1.25, 0.9, 0.8);
+  head.rotation.z = 0.35;
+  g.add(head);
+
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.36, 8), MATS.noteCrystal);
+  stem.position.set(0.09, 0.18, 0);
+  g.add(stem);
+
+  const flag = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.06, 0.03), MATS.noteCrystal);
+  flag.position.set(0.16, 0.33, 0);
+  flag.rotation.z = -0.35;
+  g.add(flag);
+  return g;
+}
+
+const noteSplashes = [];
+function spawnMusicalSplash(wx, wz) {
+  if (noteSplashes.length > 18) return;
+  const mesh = build3DNoteMesh();
+  mesh.position.set(wx, WATER_SURFACE_Y + 0.25, wz);
+  scene.add(mesh);
+  noteSplashes.push({
+    mesh,
+    vy: 1.55 + Math.random() * 0.65,
+    vx: (Math.random() - 0.5) * 0.7,
+    vz: (Math.random() - 0.5) * 0.7,
+    age: 0
+  });
+}
+
+// 指ドラッグ軌跡のきらきら水珠リボン
+const dragTrailPearls = [];
+const pearlGeo = new THREE.SphereGeometry(0.09, 8, 8);
+function spawnDragPearl(wx, wy, wz, isRimWarning = false) {
+  if (dragTrailPearls.length > 26) return;
+  const mat = new THREE.MeshBasicMaterial({
+    color: isRimWarning ? 0xfb923c : 0xa5f3fc,
+    transparent: true,
+    opacity: 0.85
+  });
+  const m = new THREE.Mesh(pearlGeo, mat);
+  m.position.set(wx, wy + 0.18, wz);
+  scene.add(m);
+  dragTrailPearls.push({ mesh: m, age: 0 });
+}
+
+/* ----------------------------------------------------------------------------
+   15. 透視投影3Dカメラ制御（すべてのタップ・ドラッグ・進行で遠近が実変化する）
+   ---------------------------------------------------------------------------- */
+const camController = {
+  azimuth: 0.0,
+  targetAzimuth: 0.0,
+  elevation: 0.62,
+  targetElevation: 0.62,
+  distance: 13.8,
+  targetDistance: 13.8,
+  lookAt: new THREE.Vector3(0, 0.35, -0.4),
+  targetLookAt: new THREE.Vector3(0, 0.35, -0.4)
+};
+
+function updateCamera3D(dt) {
+  // 舞台の段階・到達状態に応じた基準カメラ距離更新
+  let stageBaseDist = 13.6;
+  if (gameState.stage === STAGE_IDS.STAGE_2_POOL) stageBaseDist = 15.0;
+  else if (gameState.stage === STAGE_IDS.STAGE_3_RIVER) stageBaseDist = 17.2;
+  else if (gameState.stage === STAGE_IDS.STAGE_4_CHORUS) stageBaseDist = 18.2;
+  else if (gameState.stage === STAGE_IDS.BREACHED_DRY) stageBaseDist = 16.4;
+
+  camController.targetDistance = THREE.MathUtils.lerp(camController.targetDistance, stageBaseDist, dt * 1.6);
+
+  camController.azimuth = THREE.MathUtils.lerp(camController.azimuth, camController.targetAzimuth, dt * 5.5);
+  camController.elevation = THREE.MathUtils.lerp(camController.elevation, camController.targetElevation, dt * 5.5);
+  camController.distance = THREE.MathUtils.lerp(camController.distance, camController.targetDistance, dt * 4.2);
+  camController.lookAt.lerp(camController.targetLookAt, dt * 4.8);
+
+  const horizR = Math.cos(camController.elevation) * camController.distance;
+  const camX = camController.lookAt.x + Math.sin(camController.azimuth) * horizR;
+  const camY = camController.lookAt.y + Math.sin(camController.elevation) * camController.distance;
+  const camZ = camController.lookAt.z + Math.cos(camController.azimuth) * horizR;
+
+  camera.position.set(camX, camY, camZ);
+  camera.lookAt(camController.lookAt);
+}
+
+/* ----------------------------------------------------------------------------
+   16. タップ＆ドラッグ入力処理（3Dレイキャスト＆状態遷移分岐への直接接続）
+   ---------------------------------------------------------------------------- */
+const raycaster = new THREE.Raycaster();
+const pointerNDC = new THREE.Vector2();
+const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+const pointerSession = {
+  active: false,
+  pointerId: null,
+  mode: 'NONE', // 'GAMEPLAY_SURFACE' | 'CAMERA_ORBIT'
+  startWorld: new THREE.Vector3(),
+  lastWorld: new THREE.Vector3(),
+  startScreenX: 0,
+  startScreenY: 0,
+  lastScreenX: 0,
+  lastScreenY: 0,
+  accumulatedDragDist: 0,
+  lastActionDist: 0
+};
+
+function getPointerRayHit(clientX, clientY) {
+  pointerNDC.x = (clientX / window.innerWidth) * 2 - 1;
+  pointerNDC.y = -(clientY / window.innerHeight) * 2 + 1;
+  raycaster.setFromCamera(pointerNDC, camera);
+
+  // まず実3D地形・水面へのレイキャスト
+  const hits = raycaster.intersectObjects([terrainMesh, waterMesh], false);
+  if (hits.length > 0) {
+    return { onSurface: true, point: hits[0].point.clone(), ray: raycaster.ray.clone() };
+  }
+  const planePt = new THREE.Vector3();
+  const ok = raycaster.ray.intersectPlane(groundPlane, planePt);
+  if (ok && Math.hypot(planePt.x, planePt.z - CONFIG.BASIN_ORIGIN_Z) <= CONFIG.CLIFF_RIM_MAX_RADIUS + 0.5) {
+    return { onSurface: true, point: planePt, ray: raycaster.ray.clone() };
+  }
+  return { onSurface: false, point: planePt, ray: raycaster.ray.clone() };
+}
+
+/**
+ * プレイヤーのタップまたはドラッグ操作を評価し、3D空間の涙集め・崖リム決壊・到達後操作・カメラ遠近変化を実行
+ */
+function executeSpatialInteraction(worldPt, dragDX, dragDZ, ray) {
+  const relX = worldPt.x;
+  const relZ = worldPt.z - CONFIG.BASIN_ORIGIN_Z;
+  const radialDist = Math.hypot(relX, relZ);
+
+  // 操作位置に応じて3D透視カメラの注視点とパース角度をリアルタイム変化させる
+  camController.targetLookAt.set(
+    THREE.MathUtils.clamp(worldPt.x * 0.28 + gameState.basinCenterX * 0.35, -3.5, 3.5),
+    0.3,
+    THREE.MathUtils.clamp((worldPt.z - 0.5) * 0.22 - 0.35, -2.0, 1.8)
+  );
+  camController.targetAzimuth = THREE.MathUtils.clamp(
+    camController.targetAzimuth - dragDX * 0.028 + worldPt.x * 0.012,
+    -2.6,
+    2.6
+  );
+  camController.targetElevation = THREE.MathUtils.clamp(
+    camController.targetElevation + dragDZ * 0.018,
+    0.36,
+    1.05
+  );
+
+  // 到達状態確定後の個別専用操作フィードバック
+  if (gameState.terminalState !== TERMINAL_STATES.NONE) {
+    const res = evaluateInputAndMutateElements(gameState, {
+      worldX: worldPt.x,
+      worldZ: worldPt.z,
+      dragDX,
+      dragDZ,
+      collectedTearCount: 1
+    });
+
+    if (res.actionExecuted === 'WOBBLE_GROUNDED_TOY') {
+      // 座礁したおもちゃが砂の上でコロンと揺れる
+      for (const te of toyEntities) {
+        if (te.mesh.position.distanceTo(worldPt) < 3.4) {
+          te.bobVel = 1.4;
+        }
+      }
+      sound.playDropPlink(1);
+    } else if (
+      res.actionExecuted === 'CONDUCT_RIVER_WAVE_CHORUS' ||
+      res.actionExecuted === 'BOOST_BOAT_PARADE'
+    ) {
+      // 東の蛇行大合唱リバー：群れが一斉にジャンプし3D音符が舞う
+      spawnRippleRing(worldPt.x, worldPt.z, 0xfef08a, 2.5);
+      spawnMusicalSplash(worldPt.x, worldPt.z);
+      for (const c of creatureEntities) {
+        if (c.mesh.position.distanceTo(worldPt) < 4.5) c.jumpTimer = 0.55;
+      }
+      sound.playToyPop();
+    } else if (
+      res.actionExecuted === 'LAUNCH_FOUNTAIN_TOY_JET' ||
+      res.actionExecuted === 'SPIN_LAGOON_CAROUSEL'
+    ) {
+      // 西の噴水ラグーン：噴水ジェットが高く吹き上がりおもちゃが跳ねる
+      spawnRippleRing(-2.35, 0.95, 0x7dd3fc, 2.8);
+      spawnMusicalSplash(-2.35, 0.95);
+      for (const te of toyEntities) {
+        te.bobVel = 2.4;
+      }
+      sound.playToyPop();
+    }
+    return;
+  }
+
+  // 未到達時：まずフィールド上の自由な涙粒（地上＋空中落下中）を収集判定
+  let capturedCount = 0;
+  const targetGatherX = THREE.MathUtils.clamp(worldPt.x + dragDX * 0.55, -6.2, 6.2);
+  const targetGatherZ = THREE.MathUtils.clamp(worldPt.z + dragDZ * 0.55, -3.5, 5.0);
+
+  if (radialDist <= CONFIG.BASIN_SAFE_RADIUS) {
+    // 最も近いおもちゃ・板の座標へ涙を引き寄せる
+    let anchorPos = new THREE.Vector3(targetGatherX, WATER_SURFACE_Y, targetGatherZ);
+    if (toyEntities.length > 0) {
+      let nearest = toyEntities[0];
+      let minD = Infinity;
+      for (const te of toyEntities) {
+        const d = Math.hypot(te.mesh.position.x - targetGatherX, te.mesh.position.z - targetGatherZ);
+        if (d < minD) {
+          minD = d;
+          nearest = te;
+        }
+      }
+      // ユーザーの集めた位置へおもちゃ自身も引き寄せられ、そこがプール中心になる
+      nearest.logical.x = THREE.MathUtils.lerp(nearest.logical.x, targetGatherX, 0.45);
+      nearest.logical.z = THREE.MathUtils.lerp(nearest.logical.z, targetGatherZ, 0.45);
+      anchorPos.set(nearest.logical.x, WATER_SURFACE_Y + 0.1, nearest.logical.z);
+    }
+
+    for (const tear of activeTears) {
+      if (tear.state === 'FALLING' || tear.state === 'RESTING_DROP') {
+        const groundD = Math.hypot(tear.mesh.position.x - worldPt.x, tear.mesh.position.z - worldPt.z);
+        const airD = ray ? ray.distanceToPoint(tear.mesh.position) : Infinity;
+        if (groundD <= CONFIG.TEAR_CAPTURE_RADIUS || airD <= CONFIG.TEAR_AIR_CAPTURE_DIST) {
+          tear.state = 'ATTRACTED_TO_TOY';
+          tear.targetPos.copy(anchorPos);
+          capturedCount++;
+        }
+      }
+    }
+
+    // 正確なエイムを要求せず、草原盆地内で集めれば必ず最低1粒分の涙が引き寄せられて水が増える設計
+    if (capturedCount === 0) {
+      spawnTearFromGiantEye();
+      const newest = activeTears[activeTears.length - 1];
+      if (newest) {
+        newest.state = 'ATTRACTED_TO_TOY';
+        newest.targetPos.copy(anchorPos);
+      }
+      capturedCount = 1;
+    }
+  }
+
+  const prevIntegrity = gameState.cliffRimIntegrity;
+
+  // 入力座標・方向を直接評価して論理状態＆多段階連鎖を更新
+  const result = evaluateInputAndMutateElements(gameState, {
+    worldX: worldPt.x,
+    worldZ: worldPt.z,
+    dragDX,
+    dragDZ,
+    collectedTearCount: Math.max(1, Math.min(3, capturedCount))
+  });
+
+  if (result.actionExecuted === 'SPILL_OVER_CLIFF_RIM') {
+    // 砂岩堤防ブロックの崩落アニメーション発火
+    for (let i = 0; i < gameState.rimBlocks.length; i++) {
+      if (gameState.rimBlocks[i].state === 'TUMBLING_FALL' && !rimBlockMeshes[i].falling) {
+        rimBlockMeshes[i].falling = true;
+        rimBlockMeshes[i].vy = 2.2;
+      } else if (!rimBlockMeshes[i].falling) {
+        rimBlockMeshes[i].shakeTimer = 0.35;
+      }
+    }
+    // 近くの涙も崖外へこぼれ落ちる
+    for (const tear of activeTears) {
+      if (tear.state !== 'SPILLING_CLIFF' && tear.mesh.position.distanceTo(worldPt) < 4.5) {
+        tear.state = 'SPILLING_CLIFF';
+        tear.vx = (worldPt.x / Math.max(1, radialDist)) * 4.2;
+        tear.vz = ((worldPt.z - CONFIG.BASIN_ORIGIN_Z) / Math.max(1, radialDist)) * 4.2;
+        tear.vy = 1.6;
+      }
+    }
+    if (gameState.cliffRimIntegrity < prevIntegrity) {
+      sound.playCliffCrumble(gameState.basinBreached);
+    }
+  } else if (
+    result.actionExecuted === 'GATHER_EAST_CHANNEL' ||
+    result.actionExecuted === 'GATHER_WEST_LAGOON'
+  ) {
+    spawnRippleRing(targetGatherX, targetGatherZ, 0xbae6fd, 1.55);
+    sound.playDropPlink(Math.floor(gameState.waterVolume));
+  }
+
+  // 3D地形・おもちゃ・生き物・到達構造物を状態と同期
+  rebuildTerrainGeometry();
+  syncToyEntitiesWithLogicalState();
+  syncCreaturesWithLogicalState();
+  eastBridgeStructure.visible = gameState.structures.riverBridgeVisible;
+  westFountainStructure.visible = gameState.structures.fountainTowerVisible;
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  sound.unlock();
+  try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+
+  const hit = getPointerRayHit(e.clientX, e.clientY);
+  pointerSession.active = true;
+  pointerSession.pointerId = e.pointerId;
+  pointerSession.startScreenX = e.clientX;
+  pointerSession.startScreenY = e.clientY;
+  pointerSession.lastScreenX = e.clientX;
+  pointerSession.lastScreenY = e.clientY;
+  pointerSession.accumulatedDragDist = 0;
+  pointerSession.lastActionDist = 0;
+
+  if (hit.onSurface) {
+    pointerSession.mode = 'GAMEPLAY_SURFACE';
+    pointerSession.startWorld.copy(hit.point);
+    pointerSession.lastWorld.copy(hit.point);
+    executeSpatialInteraction(hit.point, 0, 0, hit.ray);
+  } else {
+    // 空や遠景のドラッグは360度3Dカメラオービット操作
+    pointerSession.mode = 'CAMERA_ORBIT';
+  }
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  if (!pointerSession.active || e.pointerId !== pointerSession.pointerId) return;
+  e.preventDefault();
+
+  const screenDX = e.clientX - pointerSession.lastScreenX;
+  const screenDY = e.clientY - pointerSession.lastScreenY;
+  pointerSession.lastScreenX = e.clientX;
+  pointerSession.lastScreenY = e.clientY;
+
+  if (pointerSession.mode === 'CAMERA_ORBIT') {
+    camController.targetAzimuth -= screenDX * 0.0075;
+    camController.targetElevation = THREE.MathUtils.clamp(
+      camController.targetElevation + screenDY * 0.0055,
+      0.28,
+      1.18
+    );
+    return;
+  }
+
+  const hit = getPointerRayHit(e.clientX, e.clientY);
+  if (!hit.onSurface) return;
+
+  const stepDX = hit.point.x - pointerSession.lastWorld.x;
+  const stepDZ = hit.point.z - pointerSession.lastWorld.z;
+  const stepLen = Math.hypot(stepDX, stepDZ);
+
+  if (stepLen > 0.04) {
+    pointerSession.accumulatedDragDist += stepLen;
+    const relR = Math.hypot(hit.point.x, hit.point.z - CONFIG.BASIN_ORIGIN_Z);
+    spawnDragPearl(hit.point.x, Math.max(WATER_SURFACE_Y, hit.point.y), hit.point.z, relR > CONFIG.BASIN_SAFE_RADIUS);
+
+    // ドラッグ軌跡に沿って連続的に集水または外縁決壊を評価
+    if (pointerSession.accumulatedDragDist - pointerSession.lastActionDist >= 0.95) {
+      pointerSession.lastActionDist = pointerSession.accumulatedDragDist;
+      executeSpatialInteraction(hit.point, stepDX * 2.2, stepDZ * 2.2, hit.ray);
+    } else {
+      // ドラッグ中も自由涙をリアルタイム吸引＆カメラ遠近視差を追従
+      camController.targetAzimuth = THREE.MathUtils.clamp(camController.targetAzimuth - stepDX * 0.03, -2.6, 2.6);
+      camController.targetElevation = THREE.MathUtils.clamp(camController.targetElevation + stepDZ * 0.02, 0.34, 1.08);
+
+      if (relR <= CONFIG.BASIN_SAFE_RADIUS && !gameState.terminalState) {
+        for (const tear of activeTears) {
+          if (
+            (tear.state === 'FALLING' || tear.state === 'RESTING_DROP') &&
+            Math.hypot(tear.mesh.position.x - hit.point.x, tear.mesh.position.z - hit.point.z) < CONFIG.TEAR_CAPTURE_RADIUS
+          ) {
+            tear.state = 'ATTRACTED_TO_TOY';
+            tear.targetPos.set(hit.point.x, WATER_SURFACE_Y + 0.1, hit.point.z);
+          }
+        }
+      }
+    }
+    pointerSession.lastWorld.copy(hit.point);
+  }
+});
+
+function endPointerSession(e) {
+  if (!pointerSession.active || e.pointerId !== pointerSession.pointerId) return;
+  pointerSession.active = false;
+  pointerSession.mode = 'NONE';
+}
+canvas.addEventListener('pointerup', endPointerSession);
+canvas.addEventListener('pointercancel', endPointerSession);
+
+/* ----------------------------------------------------------------------------
+   17. メイン3D物理＆アニメーション更新ループ
+   ---------------------------------------------------------------------------- */
+const clock = new THREE.Clock();
+let chorusSplashTimer = 0;
+
+function sampleWaveHeight(wx, wz, elapsed) {
+  if (gameState.basinBreached) return -1.8;
+  const amp = gameState.stage === STAGE_IDS.STAGE_4_CHORUS ? 0.065 : 0.035;
+  return WATER_SURFACE_Y +
+    Math.sin(wx * 2.1 + elapsed * 3.2) * amp +
+    Math.cos(wz * 2.4 - elapsed * 2.7) * amp * 0.8;
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const elapsed = clock.elapsedTime;
+
+  // 1) 空の雲のゆったりした周回
+  for (const c of clouds) {
+    c.angle += c.speed * dt;
+    c.mesh.position.x = Math.cos(c.angle) * c.radius;
+    c.mesh.position.z = Math.sin(c.angle) * c.radius;
+    c.mesh.lookAt(0, 11, 0);
+  }
+
+  // 2) 巨人のアニメーションと涙の継続発生
+  updateGiantAnimation(dt, elapsed);
+
+  tearSpawnAccumulator += dt;
+  const spawnInterval = gameState.basinBreached ? 0.85 : CONFIG.TEAR_SPAWN_INTERVAL;
+  if (tearSpawnAccumulator >= spawnInterval) {
+    tearSpawnAccumulator = 0;
+    spawnTearFromGiantEye();
+  }
+
+  // 3) 涙粒の3D落下・着地・おもちゃへの吸引・決壊溝からの流出更新
+  for (let i = activeTears.length - 1; i >= 0; i--) {
+    const t = activeTears[i];
+    t.age += dt;
+
+    if (t.state === 'FALLING') {
+      t.vy -= 7.8 * dt;
+      t.mesh.position.x += t.vx * dt;
+      t.mesh.position.y += t.vy * dt;
+      t.mesh.position.z += t.vz * dt;
+
+      const groundY = sampleTerrainHeight(t.mesh.position.x, t.mesh.position.z, gameState);
+      const surfaceY = (!gameState.basinBreached && groundY < WATER_SURFACE_Y) ? WATER_SURFACE_Y : groundY;
+
+      if (t.mesh.position.y <= surfaceY + 0.16) {
+        t.mesh.position.y = surfaceY + 0.16;
+        if (gameState.basinBreached) {
+          // 決壊後は自動補正せず、こぼれた涙も決壊溝から外へ流れ落ちていく
+          t.state = 'SPILLING_CLIFF';
+          t.vx = 1.6;
+          t.vz = 3.6;
+          t.vy = 0.6;
+        } else {
+          t.state = 'RESTING_DROP';
+          t.vx = 0;
+          t.vy = 0;
+          t.vz = 0;
+        }
+      }
+    } else if (t.state === 'RESTING_DROP') {
+      const groundY = sampleTerrainHeight(t.mesh.position.x, t.mesh.position.z, gameState);
+      const baseH = (!gameState.basinBreached && groundY < WATER_SURFACE_Y) ? WATER_SURFACE_Y : groundY;
+      t.mesh.position.y = baseH + 0.16 + Math.sin(elapsed * 5 + i) * 0.03;
+      const pulse = 1.0 + Math.sin(elapsed * 6 + i) * 0.08;
+      t.mesh.scale.set(pulse, 1 / pulse, pulse);
+
+      if (t.age > 11.0) {
+        scene.remove(t.mesh);
+        activeTears.splice(i, 1);
+        continue;
+      }
+    } else if (t.state === 'ATTRACTED_TO_TOY') {
+      // おもちゃ・板へ向かって気持ちよく吸い寄せられる
+      const toTarget = t.targetPos.clone().sub(t.mesh.position);
+      const dist = toTarget.length();
+      if (dist < 0.35 || t.age > 4.0) {
+        spawnRippleRing(t.targetPos.x, t.targetPos.z, 0xe0f2fe, 0.95);
+        scene.remove(t.mesh);
+        activeTears.splice(i, 1);
+        continue;
+      }
+      toTarget.normalize();
+      const speed = 9.5;
+      t.mesh.position.addScaledVector(toTarget, speed * dt);
+      t.mesh.position.y += Math.sin((1.0 - Math.min(1, dist / 3.0)) * Math.PI) * 2.2 * dt;
+    } else if (t.state === 'SPILLING_CLIFF') {
+      // 崖の外へポロポロ落下していく（「落下」による不成立演出）
+      t.vy -= 9.2 * dt;
+      t.mesh.position.x += t.vx * dt;
+      t.mesh.position.y += t.vy * dt;
+      t.mesh.position.z += t.vz * dt;
+      if (t.mesh.position.y < -5.2) {
+        scene.remove(t.mesh);
+        activeTears.splice(i, 1);
+        continue;
+      }
+    }
+  }
+
+  // Stage 1 ガイド光の粒更新（最初の数回集めるまで、一番近い涙からおもちゃへの道筋を優しく示す）
+  if (gameState.stage === STAGE_IDS.STAGE_1_PUDDLE && activeTears.length > 0 && toyEntities.length > 0) {
+    const sampleTear = activeTears.find(tr => tr.state === 'RESTING_DROP') || activeTears[0];
+    const sampleToy = toyEntities[0];
+    for (let i = 0; i < guideDots.length; i++) {
+      const gt = ((elapsed * 0.65 + i / guideDots.length) % 1.0);
+      guideDots[i].visible = true;
+      guideDots[i].position.lerpVectors(sampleTear.mesh.position, sampleToy.mesh.position, gt);
+      guideDots[i].position.y += Math.sin(gt * Math.PI) * 0.45 + 0.12;
+    }
+  } else {
+    for (const gd of guideDots) gd.visible = false;
+  }
+
+  // 4) 砂岩リムブロックの揺れ・崖下落下物理
+  for (const rb of rimBlockMeshes) {
+    if (rb.falling) {
+      rb.vy -= 9.8 * dt;
+      rb.group.position.x += rb.dirX * 2.3 * dt;
+      rb.group.position.z += rb.dirZ * 2.3 * dt;
+      rb.group.position.y += rb.vy * dt;
+      rb.group.rotation.x += 2.8 * dt;
+      rb.group.rotation.z += 1.9 * dt;
+      if (rb.group.position.y < -4.4) {
+        rb.group.position.y = -4.4;
+        rb.vy = 0;
+        rb.falling = false;
+      }
+    } else if (rb.shakeTimer > 0) {
+      rb.shakeTimer -= dt;
+      rb.group.position.x = rb.homeX + Math.sin(elapsed * 48) * 0.08;
+      rb.group.position.z = rb.homeZ + Math.cos(elapsed * 48) * 0.08;
+    }
+  }
+
+  // 5) 動的3D水面メッシュの波打ちと決壊時排水更新
+  if (gameState.basinBreached) {
+    waterMesh.position.y = THREE.MathUtils.lerp(waterMesh.position.y, -1.65, dt * 2.6);
+    if (waterMesh.position.y < -1.45) waterMesh.visible = false;
+  } else {
+    waterMesh.visible = true;
+    waterMesh.position.y = WATER_SURFACE_Y;
+    const wPos = waterGeo.attributes.position;
+    for (let i = 0; i < wPos.count; i++) {
+      const wx = wPos.getX(i);
+      const wz = wPos.getZ(i) + CONFIG.BASIN_ORIGIN_Z;
+      const waveY = sampleWaveHeight(wx, wz, elapsed) - WATER_SURFACE_Y;
+      wPos.setY(i, waveY);
+    }
+    wPos.needsUpdate = true;
+    waterGeo.computeVertexNormals();
+  }
+
+  // 6) 浮かぶおもちゃ・木の板の浮力・川流し・カルーセル・座礁物理更新
+  for (const te of toyEntities) {
+    te.mesh.scale.lerp(new THREE.Vector3(1, 1, 1), dt * 6);
+
+    if (gameState.toysPhysicsMode === 'GROUNDED_STATIC') {
+      // 決壊後：乾いた砂底に傾いて座礁（タップするとコロンと揺れる）
+      const groundH = sampleTerrainHeight(te.mesh.position.x, te.mesh.position.z, gameState);
+      te.bobVel -= 9.5 * dt;
+      te.bobOffset = Math.max(0, te.bobOffset + te.bobVel * dt);
+      te.mesh.position.y = THREE.MathUtils.lerp(te.mesh.position.y, groundH + 0.06 + te.bobOffset * 0.15, dt * 8);
+      te.mesh.rotation.z = 0.38 + Math.sin(elapsed * 9) * te.bobOffset * 0.25;
+      te.mesh.rotation.x = 0.22;
+      continue;
+    }
+
+    if (gameState.toysPhysicsMode === 'RIVER_DRIFT') {
+      // 東の蛇行リバーの流れに乗ってぷかぷか川下り周回
+      const speedMul = 0.11 + (gameState.chorusWavePulses % 4) * 0.025;
+      te.riverT = (te.riverT + dt * speedMul) % 1.0;
+      const lz = -4.6 + te.riverT * 9.2;
+      const meanderX = 1.1 + gameState.basinCenterX * 0.55 + Math.sin(lz * 0.9) * 1.35 + ((te.id % 3) - 1) * 0.38;
+      te.logical.x = meanderX;
+      te.logical.z = lz + CONFIG.BASIN_ORIGIN_Z;
+      te.mesh.position.x = THREE.MathUtils.lerp(te.mesh.position.x, te.logical.x, dt * 3.5);
+      te.mesh.position.z = THREE.MathUtils.lerp(te.mesh.position.z, te.logical.z, dt * 3.5);
+      te.mesh.rotation.y = Math.cos(lz * 0.9) * 0.65;
+    } else if (gameState.toysPhysicsMode === 'CAROUSEL_ORBIT') {
+      // 西の噴水ラグーンの周りをくるくる円周カルーセル遊泳
+      const angSpeed = 0.65 + (gameState.fountainJetPulses % 4) * 0.18;
+      te.orbitAngle += dt * angSpeed * (te.id % 2 === 0 ? 1 : 0.82);
+      const r = 1.15 + (te.id % 4) * 0.58;
+      te.logical.x = -2.35 + Math.cos(te.orbitAngle) * r;
+      te.logical.z = 0.95 + Math.sin(te.orbitAngle) * r;
+      te.mesh.position.x = THREE.MathUtils.lerp(te.mesh.position.x, te.logical.x, dt * 4.0);
+      te.mesh.position.z = THREE.MathUtils.lerp(te.mesh.position.z, te.logical.z, dt * 4.0);
+      te.mesh.rotation.y = -te.orbitAngle + Math.PI / 2;
+    } else {
+      // 水たまり・プール段階：水辺範囲内でゆったりぷかぷか揺れる
+      const maxR = 0.85 + (gameState.waterVolume / CONFIG.STAGE4_VOLUME) * 2.4;
+      te.orbitAngle += dt * 0.32;
+      const targetX = gameState.basinCenterX + Math.cos(te.orbitAngle + te.id) * Math.min(maxR, te.orbitRadius);
+      const targetZ = gameState.basinCenterZ + Math.sin(te.orbitAngle + te.id) * Math.min(maxR, te.orbitRadius) * 0.82;
+      te.mesh.position.x = THREE.MathUtils.lerp(te.mesh.position.x, targetX, dt * 1.8);
+      te.mesh.position.z = THREE.MathUtils.lerp(te.mesh.position.z, targetZ, dt * 1.8);
+      te.mesh.rotation.y += dt * 0.35;
+    }
+
+    // 波面への浮力追従
+    te.bobVel -= te.bobOffset * 14.0 * dt;
+    te.bobVel *= (1.0 - 3.2 * dt);
+    te.bobOffset += te.bobVel * dt;
+
+    const waveY = sampleWaveHeight(te.mesh.position.x, te.mesh.position.z, elapsed);
+    te.mesh.position.y = waveY + 0.02 + te.bobOffset * 0.14;
+    te.mesh.rotation.z = Math.sin(elapsed * 2.8 + te.id) * 0.11;
+    te.mesh.rotation.x = Math.cos(elapsed * 2.3 + te.id) * 0.09;
+  }
+
+  // 7) 4種族の生き物の群れ遊泳・大合唱ジャンプ・退避アニメーション
+  const speciesCenters = {
+    MINNOW:   new THREE.Vector3(),
+    FROG:     new THREE.Vector3(),
+    GOLDFISH: new THREE.Vector3(),
+    TURTLE:   new THREE.Vector3()
+  };
+  const speciesPhaseOffsets = { MINNOW: 0.0, FROG: 1.57, GOLDFISH: 3.14, TURTLE: 4.71 };
+
+  for (const spKey of Object.keys(speciesCenters)) {
+    const off = speciesPhaseOffsets[spKey];
+    const orbitR = gameState.stage === STAGE_IDS.STAGE_2_POOL ? 1.15 : 2.05;
+    const cx = (gameState.terminalState === TERMINAL_STATES.REACHED_WEST_FOUNTAIN_LAGOON ? -2.35 : gameState.basinCenterX)
+      + Math.cos(elapsed * 0.55 + off) * orbitR;
+    const cz = (gameState.terminalState === TERMINAL_STATES.REACHED_WEST_FOUNTAIN_LAGOON ? 0.95 : gameState.basinCenterZ)
+      + Math.sin(elapsed * 0.55 + off) * orbitR * 0.85;
+    speciesCenters[spKey].set(cx, WATER_SURFACE_Y - 0.04, cz);
+  }
+
+  const isChorus = gameState.stage === STAGE_IDS.STAGE_4_CHORUS;
+  sound.updateChorusBeat(elapsed, isChorus, gameState.terminalState === TERMINAL_STATES.REACHED_WEST_FOUNTAIN_LAGOON);
+
+  if (isChorus) {
+    chorusSplashTimer += dt;
+    if (chorusSplashTimer >= 0.48) {
+      chorusSplashTimer = 0;
+      const spKeys = Object.keys(speciesCenters);
+      const pick = speciesCenters[spKeys[Math.floor(Math.random() * spKeys.length)]];
+      spawnMusicalSplash(pick.x + (Math.random() - 0.5) * 0.8, pick.z + (Math.random() - 0.5) * 0.8);
+      spawnRippleRing(pick.x, pick.z, 0xfef08a, 1.8);
+    }
+  }
+
+  for (let i = creatureEntities.length - 1; i >= 0; i--) {
+    const c = creatureEntities[i];
+
+    if (c.retreating) {
+      // 決壊時は外周の草むらへぴょこぴょこ帰っていく
+      const toBush = c.homeBush.clone().sub(c.mesh.position);
+      if (toBush.length() < 0.35) {
+        scene.remove(c.mesh);
+        creatureEntities.splice(i, 1);
+        continue;
+      }
+      toBush.normalize();
+      c.mesh.position.addScaledVector(toBush, 3.2 * dt);
+      c.mesh.position.y = sampleTerrainHeight(c.mesh.position.x, c.mesh.position.z, gameState) + 0.14 + Math.abs(Math.sin(elapsed * 12 + i)) * 0.18;
+      c.mesh.lookAt(c.homeBush.x, c.mesh.position.y, c.homeBush.z);
+      continue;
+    }
+
+    // 種族ごとの群れフォーメーション座標
+    c.orbitAngle += dt * c.spec.speed;
+    const flockCenter = speciesCenters[c.species];
+    const subR = 0.35 + (i % 4) * 0.22;
+    const targetX = flockCenter.x + Math.cos(c.orbitAngle + c.phase) * subR;
+    const targetZ = flockCenter.z + Math.sin(c.orbitAngle + c.phase) * subR;
+
+    const prevX = c.mesh.position.x;
+    const prevZ = c.mesh.position.z;
+
+    const followRate = c.entering ? 2.4 : 4.2;
+    c.mesh.position.x = THREE.MathUtils.lerp(c.mesh.position.x, targetX, dt * followRate);
+    c.mesh.position.z = THREE.MathUtils.lerp(c.mesh.position.z, targetZ, dt * followRate);
+    if (c.entering && Math.hypot(c.mesh.position.x - targetX, c.mesh.position.z - targetZ) < 0.6) {
+      c.entering = false;
+      spawnRippleRing(c.mesh.position.x, c.mesh.position.z, 0xa7f3d0, 0.9);
+    }
+
+    // 大合唱時のリズムジャンプ＆個別タップジャンプ
+    let jumpArc = 0;
+    if (c.jumpTimer > 0) {
+      c.jumpTimer = Math.max(0, c.jumpTimer - dt);
+      jumpArc = Math.sin((c.jumpTimer / 0.55) * Math.PI) * 0.68;
+    } else if (isChorus) {
+      const chorusWave = Math.sin(elapsed * 4.8 + speciesPhaseOffsets[c.species] + (i % 3) * 0.3);
+      if (chorusWave > 0.35) {
+        jumpArc = ((chorusWave - 0.35) / 0.65) * 0.52;
+      }
+    }
+
+    const baseSwimY = c.entering
+      ? Math.max(WATER_SURFACE_Y, sampleTerrainHeight(c.mesh.position.x, c.mesh.position.z, gameState) + 0.12)
+      : sampleWaveHeight(c.mesh.position.x, c.mesh.position.z, elapsed) - 0.04;
+    c.mesh.position.y = baseSwimY + jumpArc;
+
+    const vx = c.mesh.position.x - prevX;
+    const vz = c.mesh.position.z - prevZ;
+    if (vx * vx + vz * vz > 0.000004) {
+      c.mesh.rotation.y = Math.atan2(vx, vz);
+    }
+    c.mesh.rotation.x = -jumpArc * 0.65;
+
+    // 尾びれ・カエル脚のアニメーション
+    if (c.mesh.userData.tail) {
+      c.mesh.userData.tail.rotation.y = Math.sin(elapsed * 14 + c.phase) * 0.45;
+    }
+    if (c.mesh.userData.leftLeg) {
+      const kick = Math.sin(elapsed * 8 + c.phase) * 0.45;
+      c.mesh.userData.leftLeg.rotation.x = Math.PI / 3 + kick;
+      c.mesh.userData.rightLeg.rotation.x = Math.PI / 3 + kick;
+    }
+  }
+
+  // 8) 西ラグーン噴水塔の水柱アニメーション
+  if (westFountainStructure.visible) {
+    const jetHeight = 1.45 + (gameState.fountainJetPulses % 3) * 0.35;
+    for (const fd of fountainDroplets) {
+      fd.phase = (fd.phase + dt * 1.15) % 1.0;
+      const t = fd.phase;
+      const r = t * 1.35;
+      const y = 1.65 + Math.sin(t * Math.PI) * jetHeight - t * t * 1.1;
+      fd.mesh.position.set(Math.cos(fd.angle + elapsed) * r, y, Math.sin(fd.angle + elapsed) * r);
+      fd.mesh.scale.setScalar(1.0 - t * 0.45);
+    }
+  }
+
+  // 9) 波紋・3D音符しぶき・ドラッグ水珠の減衰更新
+  for (let i = ripples.length - 1; i >= 0; i--) {
+    const rp = ripples[i];
+    rp.age += dt;
+    const t = rp.age / rp.maxAge;
+    if (t >= 1.0) {
+      scene.remove(rp.mesh);
+      rp.mesh.material.dispose();
+      ripples.splice(i, 1);
+      continue;
+    }
+    const sc = 0.4 + t * rp.maxScale * 3.2;
+    rp.mesh.scale.set(sc, sc, sc);
+    rp.mesh.material.opacity = (1.0 - t) * 0.72;
+  }
+
+  for (let i = noteSplashes.length - 1; i >= 0; i--) {
+    const ns = noteSplashes[i];
+    ns.age += dt;
+    ns.vy -= 2.4 * dt;
+    ns.mesh.position.x += ns.vx * dt;
+    ns.mesh.position.y += ns.vy * dt;
+    ns.mesh.position.z += ns.vz * dt;
+    ns.mesh.rotation.y += 2.6 * dt;
+    const fade = Math.max(0.01, 1.0 - ns.age / 1.45);
+    ns.mesh.scale.setScalar(fade);
+    if (ns.age >= 1.45) {
+      scene.remove(ns.mesh);
+      noteSplashes.splice(i, 1);
+    }
+  }
+
+  for (let i = dragTrailPearls.length - 1; i >= 0; i--) {
+    const dp = dragTrailPearls[i];
+    dp.age += dt;
+    dp.mesh.position.y += 0.35 * dt;
+    dp.mesh.scale.setScalar(Math.max(0.01, 1.0 - dp.age / 0.45));
+    dp.mesh.material.opacity = Math.max(0, 0.85 * (1.0 - dp.age / 0.45));
+    if (dp.age >= 0.45) {
+      scene.remove(dp.mesh);
+      dp.mesh.material.dispose();
+      dragTrailPearls.splice(i, 1);
+    }
+  }
+
+  // 10) 透視投影3Dカメラの更新＆レンダリング
+  updateCamera3D(dt);
+  renderer.render(scene, camera);
+}
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+animate();
+
+/* ============================================================================
+   【完了条件4 明記：具体的入力値・発火条件式・到達状態ID・発生する構造変化の3件の対応関係】
+
+   ■ 対応関係 1（有効入力範囲：西側盆地座標への集水入力 → 目標成立状態B）
+   - 具体的入力値:
+     `{ worldX: -3.4, worldZ: 1.0, dragDX: -1.2, dragDZ: 0.2 }`（集水ステップ反復）
+   - 発火条件式:
+     `radialDist (≈ 3.41) <= CONFIG.BASIN_SAFE_RADIUS (7.6)`
+     かつ `targetX (-4.06) < CONFIG.EAST_WEST_SPLIT_X (0.0)` により `westWeightedVolume` が蓄積し、
+     `waterVolume >= 100.0 && totalCreatures >= 24 && syncedSchoolCount >= 3 && basinCenterX < 0.0`
+   - 到達状態ID:
+     `REACHED_WEST_FOUNTAIN_LAGOON`（目標成立状態：西側・噴水大合唱ラグーン）
+   - 発生する構造変化:
+     1) 表示要素の構成: 西側円形段丘ラグーン地形が掘削され、中央2段石造り噴水塔メッシュ・垂直水柱ジェット粒子18個・睡蓮リング8基・おもちゃ16個・4種族36匹の渦巻き群れ・3D音符結晶が出現し、巨人がワルツ回転ダンス状態へ移行する。
+     2) 物理的・論理的ステータス: `waterFlowMode = 'VORTEX_FOUNTAIN'`, `toysPhysicsMode = 'CAROUSEL_ORBIT'`, `giantState = 'STAGE4_DANCE_WALTZ_SPIN'`。
+     3) 次に実行可能な操作: `['LAUNCH_FOUNTAIN_TOY_JET', 'SPIN_LAGOON_CAROUSEL', 'ORBIT_CAMERA_3D']`（噴水ジェット噴射・カルーセル回転加速へ切り替わる）。
+
+   ■ 対応関係 2（有効入力範囲：中央右〜東側水路座標への集水入力 → 目標成立状態A）
+   - 具体的入力値:
+     `{ worldX: +3.4, worldZ: 1.0, dragDX: +1.2, dragDZ: 0.2 }`（集水ステップ反復）
+   - 発火条件式:
+     `radialDist (≈ 3.41) <= CONFIG.BASIN_SAFE_RADIUS (7.6)`
+     かつ `targetX (+4.06) >= CONFIG.EAST_WEST_SPLIT_X (0.0)` により `eastWeightedVolume` が蓄積し、
+     `waterVolume >= 100.0 && totalCreatures >= 24 && syncedSchoolCount >= 3 && basinCenterX >= 0.0`
+   - 到達状態ID:
+     `REACHED_EAST_CHORUS_RIVER`（目標成立状態：東側・蛇行大合唱リバー）
+   - 発生する構造変化:
+     1) 表示要素の構成: 東側台地にS字蛇行河川メッシュが掘削され、木製アーチ太鼓橋・川を跨ぐ花アーチ2基・川下りおもちゃ16個・4種族36匹の群れ・3D音符結晶が出現し、巨人が川辺でホップ＆手拍子ラインダンスを踊る。
+     2) 物理的・論理的ステータス: `waterFlowMode = 'DIRECTIONAL_RIVER'`, `toysPhysicsMode = 'RIVER_DRIFT'`, `giantState = 'STAGE4_DANCE_RIVER_HOP'`。
+     3) 次に実行可能な操作: `['CONDUCT_RIVER_WAVE_CHORUS', 'BOOST_BOAT_PARADE', 'ORBIT_CAMERA_3D']`（群れジャンプウェーブ指揮・ボートパレード加速へ切り替わる）。
+
+   ■ 対応関係 3（有効入力範囲：外縁崖リム領域での外向きドラッグ入力 → 自動補正なし目標不成立状態C）
+   - 具体的入力値:
+     `{ worldX: +8.8, worldZ: 1.8, dragDX: +2.2, dragDZ: 0.6 }`（外縁リム5回崩落入力）
+   - 発火条件式:
+     `radialDist (≈ 8.86) > CONFIG.BASIN_SAFE_RADIUS (7.6) && radialDist <= CONFIG.CLIFF_RIM_MAX_RADIUS (11.4)`
+     かつ `outwardDot (≈ 0.98) >= CONFIG.OUTWARD_DRAG_DOT_MIN (0.25)` により砂岩堤防ブロック5個が順次 `TUMBLING_FALL` となり、
+     `cliffRimIntegrity <= 0`（`basinBreached === true`）
+   - 到達状態ID:
+     `FAILED_CLIFF_DRAIN_SPILL`（自動補正を行わない目標不成立状態：外縁決壊・落下流出破綻）
+   - 発生する構造変化:
+     1) 表示要素の構成: 外縁砂岩堤防ブロック5個がすべて崖下へ物理落下し、台地縁に深いV字決壊溝メッシュが掘削され、水面メッシュが排水消失し、おもちゃ群が乾いた砂底に傾いて座礁し、生き物群が外周の草むらへ退避（水中0匹）し、巨人が座り込んで頭をかく困惑ポーズになる（自動復旧・自動リセットなし）。
+     2) 物理的・論理的ステータス: `basinBreached = true`, `waterVolume = 0`, `waterFlowMode = 'DRAINED_BREACH'`, `toysPhysicsMode = 'GROUNDED_STATIC'`, `giantState = 'PUZZLED_HEADSCRATCH'`。以降こぼれる涙も決壊溝から崖外へ落下流出し続ける。
+     3) 次に実行可能な操作: `['WOBBLE_GROUNDED_TOY', 'ORBIT_CAMERA_3D']`（集水および大合唱操作は無効化され、座礁したおもちゃをつついて揺らす操作と3D視点回転のみ実行可能）。
+   ============================================================================ */
+</script>
+</body>
+</html>
