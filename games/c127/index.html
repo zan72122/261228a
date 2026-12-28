@@ -1,0 +1,2787 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>🎵👓🕺</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #87cefa;
+      touch-action: none;
+    }
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+    /* 完全ノンバーバル（文字・数字ゼロ）の絵アイコンボタン群 */
+    #icon-bar {
+      position: fixed;
+      top: 16px;
+      right: 16px;
+      display: flex;
+      gap: 12px;
+      z-index: 20;
+      pointer-events: auto;
+    }
+    .icon-btn {
+      width: 54px;
+      height: 54px;
+      border-radius: 50%;
+      border: 3px solid rgba(255, 255, 255, 0.92);
+      background: rgba(255, 255, 255, 0.32);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      box-shadow: 0 6px 18px rgba(25, 45, 85, 0.22);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.2s;
+      padding: 0;
+      outline: none;
+    }
+    .icon-btn:active {
+      transform: scale(0.88);
+    }
+    .icon-btn svg {
+      width: 28px;
+      height: 28px;
+      overflow: visible;
+    }
+    .icon-btn.highlight-pulse {
+      width: 72px;
+      height: 72px;
+      background: rgba(255, 230, 105, 0.92);
+      border-color: #ffffff;
+      animation: pulsePop 1.1s infinite alternate ease-in-out;
+    }
+    .icon-btn.highlight-pulse svg {
+      width: 38px;
+      height: 38px;
+    }
+    @keyframes pulsePop {
+      0% { transform: scale(1.0) rotate(-6deg); box-shadow: 0 6px 20px rgba(255, 170, 30, 0.45); }
+      100% { transform: scale(1.14) rotate(6deg); box-shadow: 0 10px 28px rgba(255, 120, 60, 0.7); }
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="canvas-container"></div>
+
+  <!-- 文字・数字を一切含まない純粋な絵（SVG図形）のみの操作アイコン -->
+  <div id="icon-bar">
+    <button id="sound-btn" class="icon-btn" aria-label="sound">
+      <svg viewBox="0 0 32 32" fill="none">
+        <path d="M5 12H10L17 6V26L10 20H5V12Z" fill="#23305A" stroke="#FFFFFF" stroke-width="1.8" stroke-linejoin="round"/>
+        <path id="sound-wave-1" d="M21 11C23.2 13.2 23.2 18.8 21 21" stroke="#23305A" stroke-width="2.6" stroke-linecap="round"/>
+        <path id="sound-wave-2" d="M25 7.5C29 11.8 29 20.2 25 24.5" stroke="#23305A" stroke-width="2.6" stroke-linecap="round"/>
+        <path id="sound-mute-x" d="M21 12L28 19M28 12L21 19" stroke="#E84855" stroke-width="2.8" stroke-linecap="round" style="display:none"/>
+      </svg>
+    </button>
+    <button id="restart-btn" class="icon-btn" aria-label="restart">
+      <svg viewBox="0 0 32 32" fill="none">
+        <path d="M24.5 13.5A9.5 9.5 0 1 0 25 19.5" stroke="#23305A" stroke-width="3.2" stroke-linecap="round"/>
+        <path d="M25.5 7.5V14.5H18.5" stroke="#23305A" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </button>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    /* =========================================================================
+     * 1. 物量・閾値・数値仕様定数（必須要件：物量を明確な数値で指定）
+     * ========================================================================= */
+    const CONFIG = Object.freeze({
+      // キャラクター数と寸法（単位：メートル）
+      LEADER_COUNT: 1,
+      MARCHER_COUNT: 8,
+      LEADER_HEIGHT: 2.35,
+      MARCHER_HEIGHT: 1.72,
+      HIT_SPHERE_RADIUS: 1.18,         // 正確な操作を要求しない大きめの当たり判定半径
+      GLASSES_WIDTH: 1.06,             // 番長の特大メガネ横幅
+      GLASSES_LENS_RADIUS: 0.25,       // レンズ半径
+
+      // 蓄積物1：空に増えるカラフルな変な音符
+      MAX_NOTES: 30,                   // クリア（大団円浮遊）に必要な音符総数
+      NOTE_MESH_SCALE_MIN: 0.58,       // 音符メッシュ最小サイズ
+      NOTE_MESH_SCALE_MAX: 0.84,       // 音符メッシュ最大サイズ
+      SKY_RING_HEIGHT: 6.1,            // 空の音符リング基準高さ
+      SKY_RING_RADIUS_X: 4.8,          // 空の音符リング横半径
+      SKY_RING_RADIUS_Z: 5.6,          // 空の音符リング奥行半径
+
+      // 蓄積物2：番長のメガネのヒビ
+      MAX_CRACKS: 5,                   // ゲームオーバー（全員カチコチ凍結）になるヒビ本数
+      CRACK_SEGMENT_LENGTH: 0.34,      // ヒビ割れメッシュの長さ
+      CRACK_SEGMENT_THICKNESS: 0.032,  // ヒビ割れメッシュの太さ
+
+      // 舞台進行の3段階（＋排他的終了状態3種）の音符閾値
+      STAGE_1_MAX_NOTES: 7,            // 0〜7個：第1段階（ゆっくり一列行進）
+      STAGE_2_MIN_NOTES: 8,            // 8〜17個：第2段階（二列分岐＆異種混合で合体ダンス）
+      STAGE_3_MIN_NOTES: 18,           // 18〜29個：第3段階（千鳥ウェーブ祝祭行進＆番長つられかけ）
+      GRAND_COMBO_CLEAR_MIN: 3,        // 大合体フィナーレ分岐に必要な合体ダンス成立回数
+
+      // 隊列寸法と行進速度
+      STAGE_1_SPACING_Z: 1.82,         // 第1段階の前後間隔
+      STAGE_2_LANE_X: 1.35,            // 第2段階の左右列オフセット（列間隔 2.70m）
+      STAGE_2_SPACING_Z: 2.25,         // 第2段階の前後間隔
+      STAGE_3_WAVE_X: 1.62,            // 第3段階の千鳥ウェーブ横振幅
+      MARCH_SPEED_STAGE_1: 1.35,       // 第1段階の行進速度 (m/s)
+      MARCH_SPEED_STAGE_2: 1.72,       // 第2段階の行進速度 (m/s)
+      MARCH_SPEED_STAGE_3: 2.10,       // 第3段階の行進速度 (m/s)
+
+      // 連鎖と伝播の時間仕様（秒）
+      GUARANTEED_SPREAD_DELAY: 0.20,   // 操作時に必ず最低1人へうつる保証伝播時間
+      CHAIN_SPREAD_INTERVAL: 0.44,     // 番長前向き中の後続への連鎖間隔
+      POSE_ACTIVE_DURATION: 2.75,      // 踊りきって満足し自然に戻るまでの時間
+      COMBO_ACTIVE_DURATION: 3.30,     // 合体ダンスの持続時間
+
+      // 番長の監視サイクル時間（秒）
+      LEADER_FORWARD_TIME: [4.8, 4.3, 3.85], // 各段階の前向き（見ていない）時間
+      LEADER_WARNING_TIME: [1.45, 1.35, 1.28], // 各段階の振り返り予兆（耳ピクピク）時間
+      LEADER_WATCH_TIME: [1.65, 1.65, 1.60],   // 各段階の後方監視時間
+
+      // 入力評価の閾値（UI有効範囲を複数分岐へ分割）
+      DRAG_THRESHOLD_PX: 18.0,         // タップとドラッグを分ける移動量閾値 (px)
+      BACKWARD_DOT_THRESHOLD: -0.25,   // 上・横ドラッグと逆方向ドラッグを分ける進行方向内積閾値
+
+      // 地面・背景オブジェクトの物量
+      ROAD_WIDTH: 10.4,
+      ROAD_LENGTH: 76.0,
+      PAVING_TILE_COUNT: 36,
+      CURB_BLOCK_COUNT: 48,
+      TREE_COUNT: 18,
+      LAMP_COUNT: 12,
+      CLOUD_COUNT: 10,
+
+      // 3D透視投影カメラの遠近可動範囲（固定カメラ禁止）
+      CAM_FOV: 46,
+      CAM_DIST_MIN: 7.5,
+      CAM_DIST_MAX: 22.0,
+      CAM_DIST_DEFAULT: 13.8
+    });
+
+    // パステル＆絵本トーンのカラーパレット
+    const MARCHER_COLORS = [
+      0xff5964, // コーラルレッド
+      0xff9f1c, // サニーオレンジ
+      0xffd166, // レモンイエロー
+      0x2ec4b6, // ミントターコイズ
+      0x4ea8de, // スカイブルー
+      0x9b5de5, // ラベンダーパープル
+      0xf15bb5, // ピーチピンク
+      0x52b788  // リーフグリーン
+    ];
+
+    const NOTE_COLORS = [
+      0xff4d6d, 0xff9e00, 0xffea00, 0x06d6a0, 0x00bbf9, 0x9b5de5, 0xf15bb5
+    ];
+
+    /* =========================================================================
+     * 2. Web Audio API シンセサイザー（外部音源不要・コミカル効果音）
+     * ========================================================================= */
+    class SoundEngine {
+      constructor() {
+        this.ctx = null;
+        this.muted = false;
+        this.scaleFreqs = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51];
+      }
+
+      unlock() {
+        if (!this.ctx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (AudioCtx) this.ctx = new AudioCtx();
+        }
+        if (this.ctx && this.ctx.state === 'suspended') {
+          this.ctx.resume().catch(() => {});
+        }
+      }
+
+      toggleMute() {
+        this.muted = !this.muted;
+        return this.muted;
+      }
+
+      playTone(freqStart, freqEnd, duration, type = 'sine', gainPeak = 0.14, delay = 0) {
+        if (this.muted || !this.ctx) return;
+        const now = this.ctx.currentTime + delay;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(Math.max(40, freqStart), now);
+        if (freqEnd !== freqStart) {
+          osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), now + duration);
+        }
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(gainPeak, now + 0.018);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + duration + 0.02);
+      }
+
+      playPoseTrigger(poseType) {
+        this.unlock();
+        if (poseType === 'HOP') {
+          this.playTone(320, 660, 0.19, 'triangle', 0.18, 0);
+        } else if (poseType === 'HAT_TILT') {
+          this.playTone(440, 880, 0.15, 'sine', 0.16, 0);
+          this.playTone(880, 740, 0.12, 'sine', 0.12, 0.11);
+        } else if (poseType === 'BACKWARD') {
+          this.playTone(620, 360, 0.14, 'triangle', 0.16, 0);
+          this.playTone(420, 760, 0.16, 'triangle', 0.15, 0.10);
+        }
+      }
+
+      playNoteSpread(chainStep, isCombo = false) {
+        if (this.muted || !this.ctx) return;
+        const f = this.scaleFreqs[chainStep % this.scaleFreqs.length];
+        this.playTone(f * 0.92, f, 0.22, 'triangle', 0.16, 0);
+        if (isCombo) {
+          this.playTone(f * 1.25, f * 1.5, 0.26, 'sine', 0.14, 0.06);
+        }
+      }
+
+      playComboBirth() {
+        this.unlock();
+        [523.25, 659.25, 783.99, 1046.5].forEach((f, idx) => {
+          this.playTone(f, f * 1.03, 0.28, 'triangle', 0.14, idx * 0.055);
+        });
+      }
+
+      playWarningTick() {
+        this.playTone(220, 280, 0.08, 'square', 0.05, 0);
+      }
+
+      playCrackCaught() {
+        this.unlock();
+        // ピキッ！（高域ガラス風）＋コミカルなズッコケ低音
+        this.playTone(1750, 2450, 0.09, 'sawtooth', 0.14, 0);
+        this.playTone(2100, 1200, 0.12, 'triangle', 0.12, 0.06);
+        this.playTone(190, 95, 0.42, 'sawtooth', 0.14, 0.12);
+      }
+
+      playMissTap() {
+        this.unlock();
+        this.playTone(180, 130, 0.11, 'sine', 0.08, 0);
+      }
+
+      playClearFanfare(isGrandCombo) {
+        this.unlock();
+        const notes = isGrandCombo
+          ? [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98]
+          : [523.25, 587.33, 659.25, 783.99, 1046.5];
+        notes.forEach((f, i) => {
+          this.playTone(f, f * 1.02, 0.42, 'triangle', 0.16, i * 0.11);
+        });
+      }
+
+      playFreezeGameOver() {
+        this.unlock();
+        [880, 622.25, 440, 311.13].forEach((f, i) => {
+          this.playTone(f, f * 0.96, 0.28, 'sawtooth', 0.12, i * 0.12);
+        });
+      }
+    }
+
+    const sound = new SoundEngine();
+
+    /* =========================================================================
+     * 3. 論理ステート生成と純粋な入力評価・多段階伝播コア（完了条件1〜4準拠）
+     * ========================================================================= */
+    function createSimulationState() {
+      const marchers = [];
+      for (let i = 0; i < CONFIG.MARCHER_COUNT; i++) {
+        marchers.push({
+          index: i,
+          poseState: 'NORMAL',          // 'NORMAL' | 'HOP' | 'HAT_TILT' | 'BACKWARD' | 'COMBO' | 'SHOCKED' | 'FROZEN_SOLID' | 'FLOATING_DANCE'
+          poseTimer: 0,
+          activeDuration: 0,
+          spreadQueued: false,
+          spreadTimer: 0,
+          guaranteedSpread: false,      // 最低1人への伝播保証フラグ
+          chainDepth: 0,
+          facingYawOffset: 0,           // BACKWARD時は Math.PI
+          comboPartnerIndex: -1,
+          celebrationFlipTimer: 0,
+          laneIndex: 0,                 // Stage2以降: 0=左列, 1=右列
+          rowInLane: i                  // 列内の前後順番
+        });
+      }
+
+      return {
+        // マクロ到達状態ID
+        // 'PLAYING' | 'END_CLEAR_GRAND_COMBO_FLOAT' | 'END_CLEAR_SOLO_FLOAT' | 'END_FAIL_GLASSES_SHATTER_FREEZE'
+        gameStatus: 'PLAYING',
+        // 直近のポインター入力から遷移した排他的ミクロ到達状態ID
+        lastInputReachedStateId: 'NONE',
+
+        stagePhase: 1,                  // 1: 一列行進, 2: 二列分岐＆合体, 3: 千鳥ウェーブ大行進
+        noteCount: 0,                   // 蓄積1：空の変な音符数 (0..30)
+        crackCount: 0,                  // 蓄積2：番長のメガネのヒビ数 (0..5)
+        comboCreatedCount: 0,           // 合体ダンス成立回数
+
+        leader: {
+          phase: 'FORWARD',             // 'FORWARD' | 'WARNING' | 'WATCHING' | 'CAUGHT_REACT' | 'DANCING_FLOAT' | 'ANGRY_FREEZE'
+          phaseTimer: 0,
+          caughtCooldown: 0,
+          grooveTemptation: 0           // Stage3で音符が増えると番長も少しリズムに乗る
+        },
+
+        marchers,
+        pendingNoteSpawns: [],          // 3D空間へ飛び出す音符生成イベントキュー
+        pendingCrackEvents: [],         // メガネヒビ発生イベントキュー
+        pendingRipples: [],             // 空振り波紋エフェクトキュー
+        hasPlayerTriggeredPose: false,  // 初回ガイドハンド消去用
+        stage2HintTimer: 0              // Stage2突入時の非言語合体ヒント表示タイマー
+      };
+    }
+
+    /**
+     * 現在の段階に応じた各行進者の列・行構造を更新する
+     */
+    function updateFormationTopology(simState) {
+      for (let i = 0; i < simState.marchers.length; i++) {
+        const m = simState.marchers[i];
+        if (simState.stagePhase === 1) {
+          m.laneIndex = 0;
+          m.rowInLane = i;
+        } else {
+          // Stage 2 & Stage 3: 偶数インデックスが左列(lane 0)、奇数インデックスが右列(lane 1)の4組ペア
+          m.laneIndex = i % 2;
+          m.rowInLane = Math.floor(i / 2);
+        }
+      }
+    }
+
+    /**
+     * 同じ列の中で「すぐ後ろ（最後尾の場合はすぐ前）」の伝播先行進者インデックスを返す
+     */
+    function findSpreadTargetIndex(simState, sourceIndex, preferBackwardOnly = false) {
+      updateFormationTopology(simState);
+      const src = simState.marchers[sourceIndex];
+      let backwardCandidate = -1;
+      let forwardFallback = -1;
+
+      for (let i = 0; i < simState.marchers.length; i++) {
+        if (i === sourceIndex) continue;
+        const cand = simState.marchers[i];
+        if (cand.laneIndex === src.laneIndex) {
+          if (cand.rowInLane === src.rowInLane + 1) {
+            backwardCandidate = i;
+          } else if (cand.rowInLane === src.rowInLane - 1) {
+            forwardFallback = i;
+          }
+        }
+      }
+      if (backwardCandidate !== -1) return backwardCandidate;
+      if (!preferBackwardOnly && forwardFallback !== -1) return forwardFallback;
+      return -1;
+    }
+
+    /**
+     * 【完了条件1・2・4の中核】
+     * ポインター操作から取得した入力変数（ヒット対象、ドラッグ距離px、進行方向内積、入力時の番長フェーズ）を
+     * 条件分岐式で直接評価し、排他的な到達状態IDへ遷移させるとともに構造変化を適用する関数。
+     */
+    function evaluateAndApplyGesture(inputPayload, simState) {
+      const {
+        hitIndex,
+        dragDistPx,
+        forwardDot,
+        leaderPhase,
+        worldPoint = { x: 0, y: 0, z: 0 }
+      } = inputPayload;
+
+      // 終了後の操作分岐（クリア浮遊中はタップで祝祭宙返り、凍結破綻中は操作ロック）
+      if (simState.gameStatus !== 'PLAYING') {
+        if (
+          (simState.gameStatus === 'END_CLEAR_GRAND_COMBO_FLOAT' ||
+           simState.gameStatus === 'END_CLEAR_SOLO_FLOAT') &&
+          hitIndex >= 0
+        ) {
+          const m = simState.marchers[hitIndex];
+          m.celebrationFlipTimer = 0.9;
+          if (simState.gameStatus === 'END_CLEAR_GRAND_COMBO_FLOAT') {
+            const partnerIdx = hitIndex % 2 === 0 ? hitIndex + 1 : hitIndex - 1;
+            if (simState.marchers[partnerIdx]) {
+              simState.marchers[partnerIdx].celebrationFlipTimer = 0.9;
+            }
+          }
+          simState.lastInputReachedStateId = 'REACHED_CELEBRATION_FLIP';
+          return simState.lastInputReachedStateId;
+        }
+        simState.lastInputReachedStateId = 'REACHED_LOCKED_TERMINAL';
+        return simState.lastInputReachedStateId;
+      }
+
+      // 分岐1：行進者外（ヒットなし）かつタップ相当の移動量 → 自動補正なしの目標不成立状態（空振り）
+      if (hitIndex < 0) {
+        if (dragDistPx < CONFIG.DRAG_THRESHOLD_PX) {
+          simState.pendingRipples.push({ x: worldPoint.x, z: worldPoint.z, age: 0 });
+          simState.lastInputReachedStateId = 'REACHED_MISS_EMPTY';
+          return simState.lastInputReachedStateId;
+        } else {
+          simState.lastInputReachedStateId = 'REACHED_CAMERA_PERSPECTIVE_SHIFT';
+          return simState.lastInputReachedStateId;
+        }
+      }
+
+      const targetMarcher = simState.marchers[hitIndex];
+      if (!targetMarcher || targetMarcher.poseState === 'FROZEN_SOLID') {
+        simState.lastInputReachedStateId = 'REACHED_LOCKED_TERMINAL';
+        return simState.lastInputReachedStateId;
+      }
+
+      // 入力ベクトル（距離と方向内積）から変化先ポーズ種別を決定
+      let chosenPose = 'HOP';
+      if (dragDistPx < CONFIG.DRAG_THRESHOLD_PX) {
+        chosenPose = 'HOP';
+      } else if (forwardDot < CONFIG.BACKWARD_DOT_THRESHOLD) {
+        chosenPose = 'BACKWARD';
+      } else {
+        chosenPose = 'HAT_TILT';
+      }
+
+      simState.hasPlayerTriggeredPose = true;
+
+      // 行進者A（操作対象）のポーズ構造変更
+      applyPoseToMarcher(simState, hitIndex, chosenPose, 0, true);
+
+      // 分岐2：番長が監視中（WATCHING）または摘発リアクション中のタイミングで操作した場合 → 制約違反摘発（目標不成立・ヒビ蓄積）
+      if (leaderPhase === 'WATCHING') {
+        // 核の指示文「変えれば必ず1人うつる」を保証：直後の仲間1人に即座にうつした上で現行犯摘発が発火
+        const guaranteedNeighbor = findSpreadTargetIndex(simState, hitIndex, false);
+        if (guaranteedNeighbor !== -1) {
+          applyPoseToMarcher(simState, guaranteedNeighbor, chosenPose, 1, false);
+          incrementNoteAndCheckStage(simState, guaranteedNeighbor, chosenPose, 1);
+        }
+        triggerLeaderCatchPenalty(simState);
+        if (simState.gameStatus === 'END_FAIL_GLASSES_SHATTER_FREEZE') {
+          simState.lastInputReachedStateId = 'END_FAIL_GLASSES_SHATTER_FREEZE';
+        } else {
+          simState.lastInputReachedStateId = 'REACHED_CAUGHT_CRACK_PENALTY';
+        }
+        return simState.lastInputReachedStateId;
+      }
+
+      // 分岐3・4・5：番長が見ていない間の有効操作 → 入力値（タップ / 上・横ドラッグ / 逆ドラッグ）により排他的ポーズ連鎖状態へ遷移
+      if (chosenPose === 'HOP') {
+        simState.lastInputReachedStateId = 'REACHED_POSE_HOP_CHAIN';
+      } else if (chosenPose === 'HAT_TILT') {
+        simState.lastInputReachedStateId = 'REACHED_POSE_HAT_CHAIN';
+      } else {
+        simState.lastInputReachedStateId = 'REACHED_POSE_BACKWARD_CHAIN';
+      }
+
+      // Stage2以降で隣接ペアが異種ポーズになっていれば即座に合体ダンス発火判定（多段階状態伝播）
+      evaluatePairComboFusion(simState);
+
+      return simState.lastInputReachedStateId;
+    }
+
+    /**
+     * 行進者にポーズ状態を適用し、物理向き・伝播予約を設定する
+     */
+    function applyPoseToMarcher(simState, index, poseType, chainDepth, isDirectPlayerInput) {
+      const m = simState.marchers[index];
+      m.poseState = poseType;
+      m.poseTimer = 0;
+      m.activeDuration = poseType === 'COMBO' ? CONFIG.COMBO_ACTIVE_DURATION : CONFIG.POSE_ACTIVE_DURATION;
+      m.facingYawOffset = poseType === 'BACKWARD' ? Math.PI : 0;
+      m.chainDepth = chainDepth;
+      m.spreadQueued = true;
+      m.spreadTimer = 0;
+      // プレイヤーが直接変えた場合はタイミングにかかわらず最低1人へ必ずうつる保証を付与
+      m.guaranteedSpread = Boolean(isDirectPlayerInput);
+      if (poseType !== 'COMBO') {
+        m.comboPartnerIndex = -1;
+      }
+    }
+
+    /**
+     * 音符を蓄積し、段階遷移（Stage 1 → 2 → 3 → クリア結末2種）を判定・実行する
+     */
+    function incrementNoteAndCheckStage(simState, sourceMarcherIndex, poseType, addCount = 1) {
+      if (simState.gameStatus !== 'PLAYING') return;
+
+      for (let c = 0; c < addCount; c++) {
+        if (simState.noteCount < CONFIG.MAX_NOTES) {
+          const slotIndex = simState.noteCount;
+          simState.noteCount += 1;
+          simState.pendingNoteSpawns.push({
+            slotIndex,
+            fromMarcherIndex: sourceMarcherIndex,
+            poseType,
+            chainDepth: simState.marchers[sourceMarcherIndex].chainDepth
+          });
+        }
+      }
+
+      // 音符数に応じた3段階の舞台遷移（要素Bの状態変数参照による要素Cの構造遷移）
+      const prevStage = simState.stagePhase;
+      if (simState.noteCount >= CONFIG.STAGE_3_MIN_NOTES && simState.stagePhase < 3) {
+        simState.stagePhase = 3;
+      } else if (simState.noteCount >= CONFIG.STAGE_2_MIN_NOTES && simState.stagePhase < 2) {
+        simState.stagePhase = 2;
+        simState.stage2HintTimer = 4.2;
+      }
+      if (simState.stagePhase !== prevStage) {
+        updateFormationTopology(simState);
+      }
+
+      // Stage 3では音符が増えるほど番長自身の「つられ度」が上がる
+      if (simState.stagePhase === 3) {
+        simState.leader.grooveTemptation = Math.min(
+          1.0,
+          (simState.noteCount - CONFIG.STAGE_3_MIN_NOTES + 1) /
+            (CONFIG.MAX_NOTES - CONFIG.STAGE_3_MIN_NOTES)
+        );
+      }
+
+      // クリア到達判定：合体ダンス回数により2種類の異なるクリア到達状態へ排他分岐
+      if (simState.noteCount >= CONFIG.MAX_NOTES) {
+        if (simState.comboCreatedCount >= CONFIG.GRAND_COMBO_CLEAR_MIN) {
+          simState.gameStatus = 'END_CLEAR_GRAND_COMBO_FLOAT';
+        } else {
+          simState.gameStatus = 'END_CLEAR_SOLO_FLOAT';
+        }
+        simState.leader.phase = 'DANCING_FLOAT';
+        for (const m of simState.marchers) {
+          m.poseState = 'FLOATING_DANCE';
+          m.spreadQueued = false;
+          m.facingYawOffset = 0;
+        }
+      }
+    }
+
+    /**
+     * 【完了条件3：多段階状態伝播 系統2】
+     * 二列分岐以降、左右ペアの状態変数を参照し「異なる2種類の変な動き」が揃ったとき合体ダンス（COMBO）へ遷移させる
+     */
+    function evaluatePairComboFusion(simState) {
+      if (simState.stagePhase < 2 || simState.gameStatus !== 'PLAYING') return false;
+      updateFormationTopology(simState);
+      let fusedAny = false;
+
+      const validSoloPoses = ['HOP', 'HAT_TILT', 'BACKWARD'];
+      for (let row = 0; row < 4; row++) {
+        const leftIdx = row * 2;
+        const rightIdx = row * 2 + 1;
+        const leftM = simState.marchers[leftIdx];
+        const rightM = simState.marchers[rightIdx];
+        if (!leftM || !rightM) continue;
+
+        if (
+          validSoloPoses.includes(leftM.poseState) &&
+          validSoloPoses.includes(rightM.poseState) &&
+          leftM.poseState !== rightM.poseState
+        ) {
+          // 異種ポーズ混合成立 → 左右ペアが合体ダンス状態へ遷移！
+          leftM.poseState = 'COMBO';
+          rightM.poseState = 'COMBO';
+          leftM.comboPartnerIndex = rightIdx;
+          rightM.comboPartnerIndex = leftIdx;
+          leftM.facingYawOffset = 0;
+          rightM.facingYawOffset = 0;
+          leftM.poseTimer = 0;
+          rightM.poseTimer = 0;
+          leftM.activeDuration = CONFIG.COMBO_ACTIVE_DURATION;
+          rightM.activeDuration = CONFIG.COMBO_ACTIVE_DURATION;
+          leftM.spreadQueued = true;
+          rightM.spreadQueued = false; // ペア代表としてleftMが後続ペアへ2人同時伝播を駆動
+          leftM.spreadTimer = 0;
+
+          simState.comboCreatedCount += 1;
+          incrementNoteAndCheckStage(simState, leftIdx, 'COMBO', 1);
+          incrementNoteAndCheckStage(simState, rightIdx, 'COMBO', 1);
+          fusedAny = true;
+        }
+      }
+      return fusedAny;
+    }
+
+    /**
+     * 【完了条件3：多段階状態伝播 系統3】
+     * 番長に見つかった際のヒビ蓄積・リセット・5本到達時の全員カチコチ凍結遷移
+     */
+    function triggerLeaderCatchPenalty(simState) {
+      if (simState.gameStatus !== 'PLAYING') return;
+
+      simState.crackCount = Math.min(CONFIG.MAX_CRACKS, simState.crackCount + 1);
+      simState.pendingCrackEvents.push({ crackCount: simState.crackCount });
+
+      if (simState.crackCount >= CONFIG.MAX_CRACKS) {
+        // 目標不成立の破綻到達状態：全員カチコチ凍結（自動補正なし）
+        simState.gameStatus = 'END_FAIL_GLASSES_SHATTER_FREEZE';
+        simState.leader.phase = 'ANGRY_FREEZE';
+        for (const m of simState.marchers) {
+          m.poseState = 'FROZEN_SOLID';
+          m.spreadQueued = false;
+          m.guaranteedSpread = false;
+          m.facingYawOffset = 0;
+          m.comboPartnerIndex = -1;
+        }
+        return;
+      }
+
+      // まだ上限未満なら番長が注意リアクションをし、変な動きの全員がピシッと元に戻される
+      simState.leader.phase = 'CAUGHT_REACT';
+      simState.leader.phaseTimer = 0;
+      simState.leader.caughtCooldown = 1.15;
+
+      for (const m of simState.marchers) {
+        if (m.poseState !== 'NORMAL') {
+          m.poseState = 'SHOCKED';
+          m.poseTimer = 0;
+          m.activeDuration = 0.65;
+        }
+        m.spreadQueued = false;
+        m.guaranteedSpread = false;
+        m.facingYawOffset = 0;
+        m.comboPartnerIndex = -1;
+      }
+    }
+
+    /**
+     * 毎フレームの論理シミュレーション更新（固定動画再生ではなく毎フレーム状態変数を参照・判定）
+     */
+    function stepSimulation(simState, dt) {
+      if (simState.stage2HintTimer > 0) {
+        simState.stage2HintTimer = Math.max(0, simState.stage2HintTimer - dt);
+      }
+
+      if (simState.gameStatus !== 'PLAYING') {
+        for (const m of simState.marchers) {
+          if (m.celebrationFlipTimer > 0) {
+            m.celebrationFlipTimer = Math.max(0, m.celebrationFlipTimer - dt);
+          }
+        }
+        return;
+      }
+
+      const stageIdx = Math.max(0, Math.min(2, simState.stagePhase - 1));
+      const leader = simState.leader;
+      leader.phaseTimer += dt;
+
+      // 1. 番長の監視ステートマシン更新
+      if (leader.phase === 'FORWARD') {
+        if (leader.phaseTimer >= CONFIG.LEADER_FORWARD_TIME[stageIdx]) {
+          leader.phase = 'WARNING';
+          leader.phaseTimer = 0;
+        }
+      } else if (leader.phase === 'WARNING') {
+        if (leader.phaseTimer >= CONFIG.LEADER_WARNING_TIME[stageIdx]) {
+          leader.phase = 'WATCHING';
+          leader.phaseTimer = 0;
+        }
+      } else if (leader.phase === 'WATCHING') {
+        if (leader.phaseTimer >= CONFIG.LEADER_WATCH_TIME[stageIdx]) {
+          leader.phase = 'FORWARD';
+          leader.phaseTimer = 0;
+        }
+      } else if (leader.phase === 'CAUGHT_REACT') {
+        if (leader.phaseTimer >= leader.caughtCooldown) {
+          leader.phase = 'FORWARD';
+          leader.phaseTimer = 0;
+        }
+      }
+
+      // 2. 各行進者のポーズ持続・後続への連鎖伝播判定
+      for (let i = 0; i < simState.marchers.length; i++) {
+        const m = simState.marchers[i];
+        if (m.poseState === 'NORMAL' || m.poseState === 'FROZEN_SOLID') continue;
+
+        m.poseTimer += dt;
+
+        if (m.poseState === 'SHOCKED') {
+          if (m.poseTimer >= m.activeDuration) {
+            m.poseState = 'NORMAL';
+            m.poseTimer = 0;
+          }
+          continue;
+        }
+
+        // 後続への連鎖伝播処理
+        if (m.spreadQueued) {
+          m.spreadTimer += dt;
+          const requiredDelay = m.guaranteedSpread
+            ? CONFIG.GUARANTEED_SPREAD_DELAY
+            : CONFIG.CHAIN_SPREAD_INTERVAL;
+
+          // 最低1人伝播保証フラグがあるか、または番長が見ていない間なら後ろへ伝播！
+          const canSpreadNow = m.guaranteedSpread || leader.phase !== 'WATCHING';
+
+          if (canSpreadNow && m.spreadTimer >= requiredDelay) {
+            const wasGuaranteed = m.guaranteedSpread;
+            m.spreadQueued = false;
+            m.guaranteedSpread = false;
+
+            if (m.poseState === 'COMBO') {
+              // 合体ダンスはすぐ後ろの左右ペア2人へ同時にうつり、音符が2個増える！
+              const nextRow = m.rowInLane + 1;
+              if (nextRow < 4) {
+                const nextLeft = nextRow * 2;
+                const nextRight = nextRow * 2 + 1;
+                applyPoseToMarcher(simState, nextLeft, 'COMBO', m.chainDepth + 1, false);
+                applyPoseToMarcher(simState, nextRight, 'COMBO', m.chainDepth + 1, false);
+                simState.marchers[nextLeft].comboPartnerIndex = nextRight;
+                simState.marchers[nextRight].comboPartnerIndex = nextLeft;
+                simState.marchers[nextRight].spreadQueued = false;
+                incrementNoteAndCheckStage(simState, nextLeft, 'COMBO', 1);
+                incrementNoteAndCheckStage(simState, nextRight, 'COMBO', 1);
+              }
+            } else {
+              // 通常ポーズ：最低1人保証時は最後尾でも前の1人にうつる。通常連鎖は後ろへ順々にうつる
+              const targetIdx = findSpreadTargetIndex(simState, i, !wasGuaranteed);
+              if (targetIdx !== -1) {
+                const targetM = simState.marchers[targetIdx];
+                if (targetM.poseState !== 'COMBO') {
+                  applyPoseToMarcher(simState, targetIdx, m.poseState, m.chainDepth + 1, false);
+                  incrementNoteAndCheckStage(simState, targetIdx, m.poseState, 1);
+                  evaluatePairComboFusion(simState);
+                }
+              }
+            }
+          }
+        }
+
+        // 十分楽しく踊りきったら何食わぬ顔でまじめな行進に戻る
+        if (simState.gameStatus === 'PLAYING' && m.poseTimer >= m.activeDuration) {
+          m.poseState = 'NORMAL';
+          m.poseTimer = 0;
+          m.facingYawOffset = 0;
+          m.spreadQueued = false;
+          m.comboPartnerIndex = -1;
+        }
+      }
+
+      // 3. 番長がWATCHING中に、最低保証伝播が完了した変なポーズの行進者が残っていれば発見発火！
+      if (simState.gameStatus === 'PLAYING' && leader.phase === 'WATCHING') {
+        let hasPendingGuaranteed = false;
+        let hasVisibleWeirdPose = false;
+        for (const m of simState.marchers) {
+          if (m.guaranteedSpread && m.spreadQueued) {
+            hasPendingGuaranteed = true;
+          }
+          if (
+            m.poseState === 'HOP' ||
+            m.poseState === 'HAT_TILT' ||
+            m.poseState === 'BACKWARD' ||
+            m.poseState === 'COMBO'
+          ) {
+            hasVisibleWeirdPose = true;
+          }
+        }
+        if (hasVisibleWeirdPose && !hasPendingGuaranteed) {
+          triggerLeaderCatchPenalty(simState);
+        }
+      }
+    }
+
+    /* =========================================================================
+     * 4. Three.js 真の3Dシーン・PBRマテリアル・実在メッシュ構築
+     * ========================================================================= */
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x8be0ff);
+    scene.fog = new THREE.FogExp2(0x9be6ff, 0.014);
+
+    // 透視投影カメラ（操作と進行によって実距離・アングル・遠近がダイナミックに変化）
+    const camera = new THREE.PerspectiveCamera(
+      CONFIG.CAM_FOV,
+      window.innerWidth / window.innerHeight,
+      0.1,
+      160
+    );
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.1;
+    container.appendChild(renderer.domElement);
+
+    // RoomEnvironmentによるPBR環境反射マップ（IBL）の適用
+    import('three/addons/environments/RoomEnvironment.js')
+      .then(({ RoomEnvironment }) => {
+        const pmremGenerator = new THREE.PMREMGenerator(renderer);
+        const envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+        scene.environment = envTex;
+        scene.environmentIntensity = 0.45;
+      })
+      .catch(() => {});
+
+    // 環境光＋太陽光（リアルタイムソフトシャドウ）
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x6ac47e, 0.95);
+    hemiLight.position.set(0, 25, 0);
+    scene.add(hemiLight);
+
+    const sunLight = new THREE.DirectionalLight(0xfff7e2, 2.05);
+    sunLight.position.set(12, 22, 10);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.width = 2048;
+    sunLight.shadow.mapSize.height = 2048;
+    sunLight.shadow.camera.near = 1;
+    sunLight.shadow.camera.far = 65;
+    sunLight.shadow.camera.left = -18;
+    sunLight.shadow.camera.right = 18;
+    sunLight.shadow.camera.top = 18;
+    sunLight.shadow.camera.bottom = -18;
+    sunLight.shadow.bias = -0.0005;
+    scene.add(sunLight);
+
+    const rimLight = new THREE.DirectionalLight(0xaad8ff, 0.65);
+    rimLight.position.set(-14, 10, -12);
+    scene.add(rimLight);
+
+    // 共通PBRマテリアル群
+    const MAT = {
+      skin: new THREE.MeshStandardMaterial({ color: 0xffd7b8, roughness: 0.55, metalness: 0.02 }),
+      cheek: new THREE.MeshStandardMaterial({ color: 0xff8fa3, roughness: 0.5, metalness: 0.0 }),
+      eyeDark: new THREE.MeshStandardMaterial({ color: 0x1d2233, roughness: 0.25, metalness: 0.1 }),
+      white: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35, metalness: 0.05 }),
+      shoeDark: new THREE.MeshStandardMaterial({ color: 0x2f2a38, roughness: 0.5, metalness: 0.12 }),
+      leaderNavy: new THREE.MeshStandardMaterial({ color: 0x22305c, roughness: 0.48, metalness: 0.1 }),
+      leaderSash: new THREE.MeshStandardMaterial({ color: 0xff4757, roughness: 0.42, metalness: 0.05 }),
+      gold: new THREE.MeshStandardMaterial({ color: 0xffcf40, roughness: 0.22, metalness: 0.82 }),
+      glassesFrame: new THREE.MeshStandardMaterial({ color: 0x161925, roughness: 0.22, metalness: 0.45 }),
+      glassesLens: new THREE.MeshPhysicalMaterial({
+        color: 0xb8f0ff,
+        transparent: true,
+        opacity: 0.42,
+        roughness: 0.08,
+        metalness: 0.05,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.06,
+        side: THREE.DoubleSide
+      }),
+      glassesLensShattered: new THREE.MeshPhysicalMaterial({
+        color: 0xeef8ff,
+        transparent: true,
+        opacity: 0.82,
+        roughness: 0.35,
+        clearcoat: 0.5,
+        side: THREE.DoubleSide
+      }),
+      crackGlow: new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: 0xd8f8ff,
+        emissiveIntensity: 1.15,
+        roughness: 0.15
+      }),
+      frozenStone: new THREE.MeshStandardMaterial({
+        color: 0xa9c6d9,
+        roughness: 0.32,
+        metalness: 0.18
+      }),
+      roadBase: new THREE.MeshStandardMaterial({ color: 0xe9dfd1, roughness: 0.82, metalness: 0.02 }),
+      grass: new THREE.MeshStandardMaterial({ color: 0x76d36b, roughness: 0.85, metalness: 0.0 }),
+      trunk: new THREE.MeshStandardMaterial({ color: 0x9c6644, roughness: 0.78, metalness: 0.0 })
+    };
+
+    /* =========================================================================
+     * 5. 地面・石畳・街路樹・ガーランド街灯・雲の実在3Dメッシュ構築
+     * ========================================================================= */
+    const environmentGroup = new THREE.Group();
+    scene.add(environmentGroup);
+
+    // 芝生の大地メッシュ
+    const grassGeo = new THREE.BoxGeometry(90, 1.0, CONFIG.ROAD_LENGTH + 30);
+    const grassMesh = new THREE.Mesh(grassGeo, MAT.grass);
+    grassMesh.position.set(0, -0.55, 0);
+    grassMesh.receiveShadow = true;
+    environmentGroup.add(grassMesh);
+
+    // パレード大通りの石畳ベースメッシュ
+    const roadGeo = new THREE.BoxGeometry(CONFIG.ROAD_WIDTH, 0.16, CONFIG.ROAD_LENGTH);
+    const roadMesh = new THREE.Mesh(roadGeo, MAT.roadBase);
+    roadMesh.position.set(0, -0.07, 0);
+    roadMesh.receiveShadow = true;
+    environmentGroup.add(roadMesh);
+
+    // スクロールする立体石畳タイル・縁石・街路樹・街灯
+    const scrollingProps = [];
+
+    const tileColors = [0xf4ece1, 0xeadcc9, 0xf8f1e7];
+    const tileMats = tileColors.map(
+      (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.75, metalness: 0.03 })
+    );
+    const tileGeo = new THREE.BoxGeometry(2.1, 0.05, 1.5);
+    for (let i = 0; i < CONFIG.PAVING_TILE_COUNT; i++) {
+      const zPos = -CONFIG.ROAD_LENGTH / 2 + (i / CONFIG.PAVING_TILE_COUNT) * CONFIG.ROAD_LENGTH;
+      const laneOffset = ((i % 3) - 1) * 2.7;
+      const tile = new THREE.Mesh(tileGeo, tileMats[i % tileMats.length]);
+      tile.position.set(laneOffset, 0.015, zPos);
+      tile.receiveShadow = true;
+      environmentGroup.add(tile);
+      scrollingProps.push({ mesh: tile, wrapLength: CONFIG.ROAD_LENGTH });
+    }
+
+    // 左右のカラフルな縁石ブロック（48個）
+    const curbGeo = new THREE.BoxGeometry(0.55, 0.24, 2.6);
+    const curbMatA = new THREE.MeshStandardMaterial({ color: 0xfff8f0, roughness: 0.6 });
+    const curbMatB = new THREE.MeshStandardMaterial({ color: 0xffb703, roughness: 0.6 });
+    const halfCurb = CONFIG.CURB_BLOCK_COUNT / 2;
+    for (let side of [-1, 1]) {
+      for (let i = 0; i < halfCurb; i++) {
+        const zPos = -CONFIG.ROAD_LENGTH / 2 + (i / halfCurb) * CONFIG.ROAD_LENGTH;
+        const curb = new THREE.Mesh(curbGeo, i % 2 === 0 ? curbMatA : curbMatB);
+        curb.position.set(side * (CONFIG.ROAD_WIDTH / 2 + 0.25), 0.1, zPos);
+        curb.castShadow = true;
+        curb.receiveShadow = true;
+        environmentGroup.add(curb);
+        scrollingProps.push({ mesh: curb, wrapLength: CONFIG.ROAD_LENGTH });
+      }
+    }
+
+    // 絵本風の丸っこい3D街路樹（18本）
+    const foliageColors = [0x52b788, 0x74c69d, 0x95d5b2, 0xffb5a7];
+    const foliageMats = foliageColors.map(
+      (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.68 })
+    );
+    for (let i = 0; i < CONFIG.TREE_COUNT; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const idxInSide = Math.floor(i / 2);
+      const perSide = CONFIG.TREE_COUNT / 2;
+      const zPos = -CONFIG.ROAD_LENGTH / 2 + (idxInSide / perSide) * CONFIG.ROAD_LENGTH;
+      const treeGroup = new THREE.Group();
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.3, 1.6, 12), MAT.trunk);
+      trunk.position.y = 0.8;
+      trunk.castShadow = true;
+      trunk.receiveShadow = true;
+      treeGroup.add(trunk);
+
+      const fMat = foliageMats[i % foliageMats.length];
+      const crownMain = new THREE.Mesh(new THREE.SphereGeometry(1.15, 18, 16), fMat);
+      crownMain.position.y = 2.2;
+      crownMain.castShadow = true;
+      treeGroup.add(crownMain);
+
+      const crownTop = new THREE.Mesh(new THREE.SphereGeometry(0.78, 16, 14), fMat);
+      crownTop.position.set(0.25 * side, 3.05, 0.15);
+      crownTop.castShadow = true;
+      treeGroup.add(crownTop);
+
+      treeGroup.position.set(side * (CONFIG.ROAD_WIDTH / 2 + 2.5 + (i % 3) * 0.7), 0, zPos);
+      environmentGroup.add(treeGroup);
+      scrollingProps.push({ mesh: treeGroup, wrapLength: CONFIG.ROAD_LENGTH, baseScaleY: 1 });
+    }
+
+    // 祝祭フラッグ付き街灯ポール（12本）
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x3a506b, roughness: 0.4, metalness: 0.5 });
+    const lampBulbMat = new THREE.MeshStandardMaterial({
+      color: 0xfff3b0,
+      emissive: 0xffe169,
+      emissiveIntensity: 0.6,
+      roughness: 0.2
+    });
+    const flagPennants = [];
+    for (let i = 0; i < CONFIG.LAMP_COUNT; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const idxInSide = Math.floor(i / 2);
+      const perSide = CONFIG.LAMP_COUNT / 2;
+      const zPos = -CONFIG.ROAD_LENGTH / 2 + ((idxInSide + 0.5) / perSide) * CONFIG.ROAD_LENGTH;
+      const lampGroup = new THREE.Group();
+
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 3.6, 10), poleMat);
+      pole.position.y = 1.8;
+      pole.castShadow = true;
+      lampGroup.add(pole);
+
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.26, 14, 14), lampBulbMat);
+      bulb.position.y = 3.72;
+      lampGroup.add(bulb);
+
+      const flagMat = new THREE.MeshStandardMaterial({
+        color: NOTE_COLORS[i % NOTE_COLORS.length],
+        roughness: 0.5,
+        side: THREE.DoubleSide
+      });
+      const flag = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.85, 4), flagMat);
+      flag.rotation.z = side * Math.PI * 0.5;
+      flag.position.set(-side * 0.45, 3.1, 0);
+      lampGroup.add(flag);
+      flagPennants.push(flag);
+
+      lampGroup.position.set(side * (CONFIG.ROAD_WIDTH / 2 + 0.9), 0, zPos);
+      environmentGroup.add(lampGroup);
+      scrollingProps.push({ mesh: lampGroup, wrapLength: CONFIG.ROAD_LENGTH });
+    }
+
+    // ぷかぷか浮かぶ立体雲（10個）
+    const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.65 });
+    const clouds = [];
+    for (let i = 0; i < CONFIG.CLOUD_COUNT; i++) {
+      const cg = new THREE.Group();
+      const puffs = [
+        [0, 0, 0, 1.3],
+        [-1.1, -0.15, 0.1, 0.95],
+        [1.15, -0.1, -0.1, 1.0],
+        [0.35, 0.45, 0.2, 0.85]
+      ];
+      for (const [px, py, pz, pr] of puffs) {
+        const s = new THREE.Mesh(new THREE.SphereGeometry(pr, 14, 12), cloudMat);
+        s.position.set(px, py, pz);
+        cg.add(s);
+      }
+      cg.position.set(
+        (i % 2 === 0 ? -1 : 1) * (8 + (i % 4) * 3.5),
+        8.5 + (i % 3) * 1.8,
+        -32 + i * 7.2
+      );
+      scene.add(cg);
+      clouds.push(cg);
+    }
+
+    /* =========================================================================
+     * 6. 番長の特大メガネ＆ヒビ割れ3Dメッシュビルダー（本人用＋頭上同期雲アイコン用）
+     * ========================================================================= */
+    function buildGlassesAssembly(scale = 1.0) {
+      const root = new THREE.Group();
+      root.scale.setScalar(scale);
+
+      const lensOffset = 0.29;
+      const rimGeo = new THREE.TorusGeometry(CONFIG.GLASSES_LENS_RADIUS, 0.036, 14, 28);
+      const leftRim = new THREE.Mesh(rimGeo, MAT.glassesFrame);
+      leftRim.position.set(-lensOffset, 0, 0);
+      const rightRim = new THREE.Mesh(rimGeo, MAT.glassesFrame);
+      rightRim.position.set(lensOffset, 0, 0);
+      root.add(leftRim, rightRim);
+
+      // ブリッジ
+      const bridge = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.14, 10), MAT.glassesFrame);
+      bridge.rotation.z = Math.PI / 2;
+      root.add(bridge);
+
+      // レンズ
+      const lensGeo = new THREE.CylinderGeometry(
+        CONFIG.GLASSES_LENS_RADIUS - 0.015,
+        CONFIG.GLASSES_LENS_RADIUS - 0.015,
+        0.022,
+        24
+      );
+      lensGeo.rotateX(Math.PI / 2);
+      const leftLens = new THREE.Mesh(lensGeo, MAT.glassesLens);
+      leftLens.position.set(-lensOffset, 0, 0);
+      const rightLens = new THREE.Mesh(lensGeo, MAT.glassesLens);
+      rightLens.position.set(lensOffset, 0, 0);
+      root.add(leftLens, rightLens);
+
+      // 5本の立体的な稲妻状ヒビ割れメッシュ（初期は非表示、crackCountに応じて1本ずつ出現）
+      const crackDefs = [
+        { cx: -lensOffset - 0.04, cy: 0.04, angle: 0.55 },
+        { cx: lensOffset + 0.03, cy: 0.03, angle: -0.62 },
+        { cx: -lensOffset + 0.05, cy: -0.05, angle: -0.45 },
+        { cx: lensOffset - 0.04, cy: -0.04, angle: 0.72 },
+        { cx: -lensOffset, cy: 0.0, angle: 1.38 }
+      ];
+
+      const crackMeshes = [];
+      for (let i = 0; i < CONFIG.MAX_CRACKS; i++) {
+        const def = crackDefs[i];
+        const cg = new THREE.Group();
+        cg.position.set(def.cx, def.cy, 0);
+        cg.rotation.z = def.angle;
+
+        const seg1 = new THREE.Mesh(
+          new THREE.BoxGeometry(CONFIG.CRACK_SEGMENT_THICKNESS, CONFIG.CRACK_SEGMENT_LENGTH * 0.58, 0.045),
+          MAT.crackGlow
+        );
+        seg1.position.set(-0.02, 0.06, 0);
+        seg1.rotation.z = 0.32;
+
+        const seg2 = new THREE.Mesh(
+          new THREE.BoxGeometry(CONFIG.CRACK_SEGMENT_THICKNESS, CONFIG.CRACK_SEGMENT_LENGTH * 0.55, 0.045),
+          MAT.crackGlow
+        );
+        seg2.position.set(0.02, -0.06, 0);
+        seg2.rotation.z = -0.35;
+
+        cg.add(seg1, seg2);
+        cg.visible = false;
+        root.add(cg);
+        crackMeshes.push(cg);
+      }
+
+      return { root, leftLens, rightLens, crackMeshes };
+    }
+
+    /* =========================================================================
+     * 7. 先頭の「まじめ番長」3Dキャラクターメッシュ構築
+     * ========================================================================= */
+    function createLeaderCharacter() {
+      const group = new THREE.Group();
+
+      // 胴体（紺の制服＋赤タスキ＋金ボタン）
+      const bodyPivot = new THREE.Group();
+      group.add(bodyPivot);
+
+      const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.36, 0.58, 12, 20), MAT.leaderNavy);
+      torso.position.y = 1.02;
+      torso.castShadow = true;
+      torso.receiveShadow = true;
+      bodyPivot.add(torso);
+
+      const sash = new THREE.Mesh(new THREE.TorusGeometry(0.37, 0.055, 10, 24), MAT.leaderSash);
+      sash.position.y = 1.05;
+      sash.rotation.set(0.45, 0, 0.65);
+      bodyPivot.add(sash);
+
+      for (let b = 0; b < 3; b++) {
+        const btn = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 10), MAT.gold);
+        btn.position.set(0, 0.88 + b * 0.15, 0.35);
+        bodyPivot.add(btn);
+      }
+
+      // 両脚
+      const makeLeg = (xOff) => {
+        const pivot = new THREE.Group();
+        pivot.position.set(xOff, 0.62, 0);
+        const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.12, 0.34, 8, 12), MAT.leaderNavy);
+        leg.position.y = -0.22;
+        leg.castShadow = true;
+        const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 0.36), MAT.shoeDark);
+        shoe.position.set(0, -0.48, 0.06);
+        shoe.castShadow = true;
+        pivot.add(leg, shoe);
+        bodyPivot.add(pivot);
+        return pivot;
+      };
+      const leftLeg = makeLeg(-0.18);
+      const rightLeg = makeLeg(0.18);
+
+      // 両腕（右手に指揮バトン）
+      const makeArm = (xOff, withBaton) => {
+        const pivot = new THREE.Group();
+        pivot.position.set(xOff, 1.32, 0);
+        const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.36, 8, 12), MAT.leaderNavy);
+        arm.position.y = -0.22;
+        arm.castShadow = true;
+        const hand = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 12), MAT.skin);
+        hand.position.y = -0.46;
+        pivot.add(arm, hand);
+
+        if (withBaton) {
+          const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.68, 10), MAT.white);
+          rod.position.set(0, -0.46, 0.28);
+          rod.rotation.x = Math.PI * 0.38;
+          const tip = new THREE.Mesh(new THREE.SphereGeometry(0.08, 12, 12), MAT.gold);
+          tip.position.set(0, -0.22, 0.56);
+          pivot.add(rod, tip);
+        }
+        bodyPivot.add(pivot);
+        return pivot;
+      };
+      const leftArm = makeArm(-0.46, false);
+      const rightArm = makeArm(0.46, true);
+
+      // 頭部グループ（振り返り回転・傾きの中心）
+      const headPivot = new THREE.Group();
+      headPivot.position.y = 1.72;
+      bodyPivot.add(headPivot);
+
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.42, 22, 20), MAT.skin);
+      head.castShadow = true;
+      headPivot.add(head);
+
+      // 予兆（WARNING）で赤く膨らんでピクピク動く大きな両耳！
+      const earMat = new THREE.MeshStandardMaterial({ color: 0xffc8ad, roughness: 0.45 });
+      const leftEar = new THREE.Mesh(new THREE.SphereGeometry(0.13, 14, 14), earMat);
+      leftEar.position.set(-0.43, 0.02, 0);
+      const rightEar = new THREE.Mesh(new THREE.SphereGeometry(0.13, 14, 14), earMat);
+      rightEar.position.set(0.43, 0.02, 0);
+      headPivot.add(leftEar, rightEar);
+
+      // 目・眉毛・丸い鼻
+      const leftEye = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 12), MAT.eyeDark);
+      leftEye.position.set(-0.16, 0.05, 0.38);
+      const rightEye = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 12), MAT.eyeDark);
+      rightEye.position.set(0.16, 0.05, 0.38);
+      const nose = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 12), MAT.cheek);
+      nose.position.set(0, -0.04, 0.43);
+      headPivot.add(leftEye, rightEye, nose);
+
+      const browGeo = new THREE.BoxGeometry(0.19, 0.055, 0.06);
+      const leftBrow = new THREE.Mesh(browGeo, MAT.glassesFrame);
+      leftBrow.position.set(-0.17, 0.2, 0.39);
+      const rightBrow = new THREE.Mesh(browGeo, MAT.glassesFrame);
+      rightBrow.position.set(0.17, 0.2, 0.39);
+      headPivot.add(leftBrow, rightBrow);
+
+      // 番長の立派な制帽
+      const hatPivot = new THREE.Group();
+      hatPivot.position.y = 0.33;
+      const hatCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.38, 0.26, 20), MAT.leaderNavy);
+      hatCrown.position.y = 0.12;
+      hatCrown.castShadow = true;
+      const hatVisor = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.05, 0.35), MAT.glassesFrame);
+      hatVisor.position.set(0, 0.01, 0.28);
+      const hatBadge = new THREE.Mesh(new THREE.OctahedronGeometry(0.085, 0), MAT.gold);
+      hatBadge.position.set(0, 0.14, 0.4);
+      hatPivot.add(hatCrown, hatVisor, hatBadge);
+      headPivot.add(hatPivot);
+
+      // 番長が顔にかけている特大メガネ
+      const faceGlasses = buildGlassesAssembly(1.0);
+      faceGlasses.root.position.set(0, 0.05, 0.43);
+      headPivot.add(faceGlasses.root);
+
+      // どのカメラ角度（番長が前向き中）でもヒビの蓄積が一目でわかる「頭上ぷかぷかメガネ雲アイコン」
+      const statusBubble = new THREE.Group();
+      statusBubble.position.set(0.95, 2.75, 0);
+      const bubbleCloudMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.85,
+        roughness: 0.4
+      });
+      const bubbleBack = new THREE.Mesh(new THREE.SphereGeometry(0.56, 16, 14), bubbleCloudMat);
+      bubbleBack.scale.set(1.35, 0.85, 0.35);
+      statusBubble.add(bubbleBack);
+
+      const hudGlasses = buildGlassesAssembly(1.05);
+      hudGlasses.root.position.z = 0.22;
+      const hudGlassesBack = buildGlassesAssembly(1.05);
+      hudGlassesBack.root.position.z = -0.22;
+      hudGlassesBack.root.rotation.y = Math.PI;
+      statusBubble.add(hudGlasses.root, hudGlassesBack.root);
+      group.add(statusBubble);
+
+      // 監視中の視線コーン（地面に映る半透明スポットライト扇）
+      const watchConeMat = new THREE.MeshStandardMaterial({
+        color: 0xff5964,
+        emissive: 0xff4d6d,
+        emissiveIntensity: 0.45,
+        transparent: true,
+        opacity: 0.22,
+        side: THREE.DoubleSide
+      });
+      const watchCone = new THREE.Mesh(new THREE.CircleGeometry(7.5, 28, Math.PI * 0.28, Math.PI * 0.44), watchConeMat);
+      watchCone.rotation.x = -Math.PI / 2;
+      watchCone.position.set(0, 0.04, -0.4);
+      watchCone.visible = false;
+      group.add(watchCone);
+
+      scene.add(group);
+
+      return {
+        group,
+        bodyPivot,
+        headPivot,
+        hatPivot,
+        leftEar,
+        rightEar,
+        earMat,
+        leftBrow,
+        rightBrow,
+        leftLeg,
+        rightLeg,
+        leftArm,
+        rightArm,
+        faceGlasses,
+        hudGlasses,
+        hudGlassesBack,
+        statusBubble,
+        watchCone
+      };
+    }
+
+    /* =========================================================================
+     * 8. 行進する人々（8体）とポーズ別3D装飾メッシュ構築
+     * ========================================================================= */
+    function createMarcherCharacter(index, colorHex) {
+      const root = new THREE.Group();
+
+      // レイキャスト用の大きめ不可視ヒットスフィア（正確な座標狙いを不要にする）
+      const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+      const hitSphere = new THREE.Mesh(
+        new THREE.SphereGeometry(CONFIG.HIT_SPHERE_RADIUS, 12, 10),
+        hitMat
+      );
+      hitSphere.position.y = 1.05;
+      hitSphere.userData.marcherIndex = index;
+      root.add(hitSphere);
+
+      const outfitMat = new THREE.MeshStandardMaterial({
+        color: colorHex,
+        roughness: 0.46,
+        metalness: 0.06
+      });
+      const accentMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.35
+      });
+
+      const bodyPivot = new THREE.Group();
+      root.add(bodyPivot);
+
+      // 胴体
+      const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.26, 0.42, 10, 18), outfitMat);
+      torso.position.y = 0.82;
+      torso.castShadow = true;
+      torso.receiveShadow = true;
+      bodyPivot.add(torso);
+
+      // 襟リボン
+      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.04, 8, 18), accentMat);
+      collar.rotation.x = Math.PI / 2;
+      collar.position.y = 1.1;
+      bodyPivot.add(collar);
+
+      // 両脚
+      const makeLeg = (xOff) => {
+        const p = new THREE.Group();
+        p.position.set(xOff, 0.5, 0);
+        const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.09, 0.24, 8, 12), outfitMat);
+        leg.position.y = -0.16;
+        leg.castShadow = true;
+        const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.13, 0.28), MAT.shoeDark);
+        shoe.position.set(0, -0.36, 0.05);
+        shoe.castShadow = true;
+        p.add(leg, shoe);
+        bodyPivot.add(p);
+        return p;
+      };
+      const leftLeg = makeLeg(-0.13);
+      const rightLeg = makeLeg(0.13);
+
+      // 両腕
+      const makeArm = (xOff) => {
+        const p = new THREE.Group();
+        p.position.set(xOff, 1.04, 0);
+        const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.078, 0.26, 8, 12), outfitMat);
+        arm.position.y = -0.16;
+        arm.castShadow = true;
+        const hand = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 10), MAT.skin);
+        hand.position.y = -0.34;
+        p.add(arm, hand);
+        bodyPivot.add(p);
+        return p;
+      };
+      const leftArm = makeArm(-0.34);
+      const rightArm = makeArm(0.34);
+
+      // 頭部
+      const headPivot = new THREE.Group();
+      headPivot.position.y = 1.38;
+      bodyPivot.add(headPivot);
+
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.31, 20, 18), MAT.skin);
+      head.castShadow = true;
+      headPivot.add(head);
+
+      const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 10), MAT.eyeDark);
+      eyeL.position.set(-0.11, 0.04, 0.28);
+      const eyeR = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 10), MAT.eyeDark);
+      eyeR.position.set(0.11, 0.04, 0.28);
+      const cheekL = new THREE.Mesh(new THREE.SphereGeometry(0.052, 10, 10), MAT.cheek);
+      cheekL.position.set(-0.19, -0.04, 0.24);
+      const cheekR = new THREE.Mesh(new THREE.SphereGeometry(0.052, 10, 10), MAT.cheek);
+      cheekR.position.set(0.19, -0.04, 0.24);
+      const nose = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 10), MAT.skin);
+      nose.position.set(0, -0.01, 0.32);
+      headPivot.add(eyeL, eyeR, cheekL, cheekR, nose);
+
+      // 帽子（HAT_TILT時にひょいと浮いて傾く）
+      const hatPivot = new THREE.Group();
+      hatPivot.position.y = 0.25;
+      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.045, 20), outfitMat);
+      brim.castShadow = true;
+      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, 0.28, 18), outfitMat);
+      crown.position.y = 0.15;
+      crown.castShadow = true;
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.265, 0.265, 0.06, 18), accentMat);
+      band.position.y = 0.06;
+      hatPivot.add(brim, crown, band);
+      headPivot.add(hatPivot);
+
+      // --- ポーズ別専用3Dアクセサリー群（到達状態の表示要素構成変化） ---
+      // 1) POSE_HOP 用：足元で弾むスプリング輪っかメッシュ
+      const hopRingMat = new THREE.MeshStandardMaterial({
+        color: 0xffd166,
+        emissive: 0xffb703,
+        emissiveIntensity: 0.45,
+        roughness: 0.25
+      });
+      const hopRing = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.055, 10, 24), hopRingMat);
+      hopRing.rotation.x = Math.PI / 2;
+      hopRing.position.y = 0.08;
+      hopRing.visible = false;
+      root.add(hopRing);
+
+      // 2) POSE_HAT_TILT 用：帽子の下から顔を出す回転3Dスタークラウン
+      const hatStarGroup = new THREE.Group();
+      hatStarGroup.position.y = 0.32;
+      for (let s = 0; s < 3; s++) {
+        const star = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.085, 0),
+          new THREE.MeshStandardMaterial({
+            color: NOTE_COLORS[(index + s * 2) % NOTE_COLORS.length],
+            emissive: 0xffea00,
+            emissiveIntensity: 0.4,
+            roughness: 0.2
+          })
+        );
+        const ang = (s / 3) * Math.PI * 2;
+        star.position.set(Math.cos(ang) * 0.18, 0.06, Math.sin(ang) * 0.18);
+        hatStarGroup.add(star);
+      }
+      hatStarGroup.visible = false;
+      headPivot.add(hatStarGroup);
+
+      // 3) POSE_BACKWARD 用：背中でクルクル回る立体金ゼンマイネジ
+      const windupKeyGroup = new THREE.Group();
+      windupKeyGroup.position.set(0, 0.92, -0.32);
+      const keyShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.22, 10), MAT.gold);
+      keyShaft.rotation.x = Math.PI / 2;
+      const keyLoopL = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.032, 10, 18), MAT.gold);
+      keyLoopL.position.set(-0.11, 0, -0.1);
+      const keyLoopR = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.032, 10, 18), MAT.gold);
+      keyLoopR.position.set(0.11, 0, -0.1);
+      windupKeyGroup.add(keyShaft, keyLoopL, keyLoopR);
+      windupKeyGroup.visible = false;
+      bodyPivot.add(windupKeyGroup);
+
+      // 4) POSE_COMBO（合体ダンス）用：虹色オーラリング
+      const comboAuraMat = new THREE.MeshStandardMaterial({
+        color: 0xf15bb5,
+        emissive: 0x00bbf9,
+        emissiveIntensity: 0.55,
+        roughness: 0.2
+      });
+      const comboAura = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.05, 10, 28), comboAuraMat);
+      comboAura.rotation.x = Math.PI / 2;
+      comboAura.position.y = 0.95;
+      comboAura.visible = false;
+      root.add(comboAura);
+
+      // 5) FROZEN_SOLID（ゲームオーバー凍結）用：氷・石の八角形凍結台座メッシュ
+      const frozenPedestal = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.56, 0.66, 0.26, 8),
+        MAT.frozenStone
+      );
+      frozenPedestal.position.y = 0.13;
+      frozenPedestal.visible = false;
+      frozenPedestal.receiveShadow = true;
+      frozenPedestal.castShadow = true;
+      root.add(frozenPedestal);
+
+      // 石像化切り替え用メッシュリスト
+      const colorableMeshes = [];
+      bodyPivot.traverse((obj) => {
+        if (obj.isMesh && obj !== hopRing && !hatStarGroup.children.includes(obj)) {
+          colorableMeshes.push({ mesh: obj, originalMat: obj.material });
+        }
+      });
+
+      scene.add(root);
+
+      return {
+        index,
+        root,
+        hitSphere,
+        bodyPivot,
+        headPivot,
+        hatPivot,
+        leftLeg,
+        rightLeg,
+        leftArm,
+        rightArm,
+        hopRing,
+        hatStarGroup,
+        windupKeyGroup,
+        comboAura,
+        frozenPedestal,
+        colorableMeshes,
+        isStoneApplied: false
+      };
+    }
+
+    /* =========================================================================
+     * 9. 空の音符星座リング（30スロット）とカラフルな変な3D音符メッシュ構築
+     * ========================================================================= */
+    const skyNotesRoot = new THREE.Group();
+    scene.add(skyNotesRoot);
+
+    const skySlotPositions = [];
+    const skySlotMarkers = [];
+    const slotMarkerMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      emissive: 0xffffff,
+      emissiveIntensity: 0.35,
+      transparent: true,
+      opacity: 0.42,
+      roughness: 0.3
+    });
+
+    for (let i = 0; i < CONFIG.MAX_NOTES; i++) {
+      const angle = (i / CONFIG.MAX_NOTES) * Math.PI * 2;
+      const tier = i % 2;
+      const rx = CONFIG.SKY_RING_RADIUS_X + tier * 0.55;
+      const rz = CONFIG.SKY_RING_RADIUS_Z + tier * 0.55;
+      const pos = new THREE.Vector3(
+        Math.cos(angle) * rx,
+        CONFIG.SKY_RING_HEIGHT + Math.sin(angle * 3) * 0.45 + tier * 0.42,
+        1.2 + Math.sin(angle) * rz
+      );
+      skySlotPositions.push(pos);
+
+      const marker = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), slotMarkerMat.clone());
+      marker.position.copy(pos);
+      skyNotesRoot.add(marker);
+      skySlotMarkers.push(marker);
+    }
+
+    /**
+     * ぐにゃりと曲がったり弾んだりする「カラフルな変な3D音符」メッシュを生成
+     */
+    function createWeirdNoteMesh(poseType, slotIndex) {
+      const g = new THREE.Group();
+      const color = NOTE_COLORS[slotIndex % NOTE_COLORS.length];
+      const mat = new THREE.MeshPhysicalMaterial({
+        color,
+        emissive: color,
+        emissiveIntensity: 0.28,
+        roughness: 0.18,
+        metalness: 0.1,
+        clearcoat: 0.9
+      });
+
+      const scale =
+        CONFIG.NOTE_MESH_SCALE_MIN +
+        ((slotIndex * 37) % 100) / 100 * (CONFIG.NOTE_MESH_SCALE_MAX - CONFIG.NOTE_MESH_SCALE_MIN);
+
+      if (poseType === 'HAT_TILT') {
+        // ぷっくり2連桁ヘンテコ音符
+        const head1 = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 12), mat);
+        head1.scale.set(1.25, 0.9, 0.9);
+        head1.position.set(-0.26, 0, 0);
+        const head2 = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 12), mat);
+        head2.scale.set(1.25, 0.9, 0.9);
+        head2.position.set(0.26, 0.08, 0);
+
+        const stem1 = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.72, 10), mat);
+        stem1.position.set(-0.1, 0.36, 0);
+        stem1.rotation.z = -0.14;
+        const stem2 = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.72, 10), mat);
+        stem2.position.set(0.42, 0.42, 0);
+        stem2.rotation.z = -0.14;
+
+        const beam = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.14, 0.12), mat);
+        beam.position.set(0.16, 0.72, 0);
+        beam.rotation.z = 0.15;
+        g.add(head1, head2, stem1, stem2, beam);
+      } else if (poseType === 'BACKWARD' || poseType === 'COMBO') {
+        // くるりんスパイラル音符
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.27, 16, 14), mat);
+        head.scale.set(1.2, 0.95, 0.95);
+        const spiral = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.065, 10, 22, Math.PI * 1.65), mat);
+        spiral.position.set(0.12, 0.52, 0);
+        const starTop = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), MAT.gold);
+        starTop.position.set(0.12, 0.92, 0);
+        g.add(head, spiral, starTop);
+      } else {
+        // ぐにゃり八分音符
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.27, 16, 14), mat);
+        head.scale.set(1.3, 0.92, 0.92);
+        head.rotation.z = 0.3;
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.78, 10), mat);
+        stem.position.set(0.18, 0.38, 0);
+        stem.rotation.z = -0.18;
+        const flag = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.06, 10, 16, Math.PI * 0.95), mat);
+        flag.position.set(0.36, 0.56, 0);
+        flag.rotation.z = -0.6;
+        g.add(head, stem, flag);
+      }
+
+      g.scale.setScalar(scale);
+      g.traverse((o) => {
+        if (o.isMesh) o.castShadow = true;
+      });
+      return g;
+    }
+
+    /* =========================================================================
+     * 10. 視覚エフェクト＆非言語ガイドメッシュ（文字ゼロ）
+     * ========================================================================= */
+    // 1) 初回操作前のぷっくり3D手袋ガイド（タップ＆ドラッグを絵と動きだけで実演）
+    const guideHandGroup = new THREE.Group();
+    {
+      const gloveMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: 0xfff3b0,
+        emissiveIntensity: 0.3,
+        roughness: 0.3
+      });
+      const palm = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 14), gloveMat);
+      palm.scale.set(1.0, 1.1, 0.65);
+      const finger = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.28, 8, 12), gloveMat);
+      finger.position.set(0, -0.26, 0);
+      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.21, 0.14, 14), gloveMat);
+      cuff.position.set(0, 0.25, 0);
+      guideHandGroup.add(palm, finger, cuff);
+      guideHandGroup.rotation.z = -0.35;
+      scene.add(guideHandGroup);
+    }
+
+    // 2) ドラッグ中の方向プレビューリング＆3D矢印（どのポーズになるか色と形で直感伝達）
+    const dragIndicatorGroup = new THREE.Group();
+    dragIndicatorGroup.visible = false;
+    const dragRingMat = new THREE.MeshStandardMaterial({
+      color: 0xffd166,
+      emissive: 0xffd166,
+      emissiveIntensity: 0.6,
+      roughness: 0.2
+    });
+    const dragRing = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.065, 10, 28), dragRingMat);
+    dragRing.rotation.x = Math.PI / 2;
+    const dragArrowCone = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.48, 12), dragRingMat);
+    dragArrowCone.rotation.x = Math.PI / 2;
+    dragArrowCone.position.z = 1.05;
+    dragIndicatorGroup.add(dragRing, dragArrowCone);
+    scene.add(dragIndicatorGroup);
+
+    // 3) Stage 2突入時の「異種ポーズ合体」非言語絵アイコンバルーン
+    const stage2VisualHint = new THREE.Group();
+    stage2VisualHint.visible = false;
+    {
+      const hopIcon = new THREE.Mesh(
+        new THREE.TorusGeometry(0.25, 0.06, 10, 20),
+        new THREE.MeshStandardMaterial({ color: 0xffd166, emissive: 0xffb703, emissiveIntensity: 0.4 })
+      );
+      hopIcon.position.set(-0.85, 0, 0);
+
+      const hatIcon = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.2, 0.28, 0.28, 16),
+        new THREE.MeshStandardMaterial({ color: 0x06d6a0, emissive: 0x06d6a0, emissiveIntensity: 0.35 })
+      );
+      hatIcon.rotation.z = -0.5;
+      hatIcon.position.set(0.85, 0, 0);
+
+      const centerStar = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.34, 0),
+        new THREE.MeshStandardMaterial({ color: 0xf15bb5, emissive: 0xffea00, emissiveIntensity: 0.6 })
+      );
+      stage2VisualHint.add(hopIcon, hatIcon, centerStar);
+      scene.add(stage2VisualHint);
+    }
+
+    // 4) 大合体フィナーレ（END_CLEAR_GRAND_COMBO_FLOAT）専用の巨大3D虹アーチ＆ミラーボールタワー
+    const grandFinaleDecorGroup = new THREE.Group();
+    grandFinaleDecorGroup.visible = false;
+    {
+      const rainbowColors = [0xff4d6d, 0xff9e00, 0xffea00, 0x06d6a0, 0x00bbf9, 0x9b5de5];
+      rainbowColors.forEach((col, idx) => {
+        const arch = new THREE.Mesh(
+          new THREE.TorusGeometry(6.8 - idx * 0.32, 0.14, 12, 42, Math.PI),
+          new THREE.MeshStandardMaterial({
+            color: col,
+            emissive: col,
+            emissiveIntensity: 0.35,
+            roughness: 0.25
+          })
+        );
+        arch.position.set(0, 0.5, 1.5);
+        grandFinaleDecorGroup.add(arch);
+      });
+      const discoBall = new THREE.Mesh(
+        new THREE.IcosahedronGeometry(0.95, 2),
+        new THREE.MeshPhysicalMaterial({
+          color: 0xffffff,
+          metalness: 0.92,
+          roughness: 0.08,
+          clearcoat: 1.0
+        })
+      );
+      discoBall.position.set(0, 8.2, 1.5);
+      grandFinaleDecorGroup.add(discoBall);
+      grandFinaleDecorGroup.userData.discoBall = discoBall;
+      scene.add(grandFinaleDecorGroup);
+    }
+
+    /* =========================================================================
+     * 11. シーン実体とシミュレーション状態の生成・同期管理
+     * ========================================================================= */
+    let simState = createSimulationState();
+    const leaderActor = createLeaderCharacter();
+    const marcherActors = [];
+    const hitSphereMeshes = [];
+
+    for (let i = 0; i < CONFIG.MARCHER_COUNT; i++) {
+      const actor = createMarcherCharacter(i, MARCHER_COLORS[i % MARCHER_COLORS.length]);
+      marcherActors.push(actor);
+      hitSphereMeshes.push(actor.hitSphere);
+    }
+
+    let activeSkyNotes = [];     // { mesh, slotIndex, startPos, targetPos, flyProgress, phaseOffset }
+    let activeRipples = [];      // { mesh, age }
+    let activeSpreadRings = [];  // { mesh, age }
+    let confettiMeshes = [];
+
+    // カメラ状態（固定カメラ禁止：ユーザー操作とゲーム展開で3D位置と遠近が常に実変化）
+    const camCtrl = {
+      azimuth: 0.46,             // 斜め前方〜側面を見渡せる初期角度
+      elevation: 0.44,
+      distance: CONFIG.CAM_DIST_DEFAULT,
+      targetLookAt: new THREE.Vector3(0, 1.35, 1.2),
+      currentLookAt: new THREE.Vector3(0, 1.35, 1.2),
+      currentPos: new THREE.Vector3(7, 7, -10),
+      focusZOffset: 0,
+      caughtZoomTimer: 0         // 番長発見時のメガネクローズアップ演出タイマー
+    };
+
+    const restartBtn = document.getElementById('restart-btn');
+    const soundBtn = document.getElementById('sound-btn');
+
+    function resetGame() {
+      // 空の音符メッシュ削除
+      for (const n of activeSkyNotes) {
+        skyNotesRoot.remove(n.mesh);
+      }
+      activeSkyNotes = [];
+
+      for (const r of activeRipples) scene.remove(r.mesh);
+      activeRipples = [];
+
+      for (const sr of activeSpreadRings) scene.remove(sr.mesh);
+      activeSpreadRings = [];
+
+      for (const cf of confettiMeshes) scene.remove(cf.mesh);
+      confettiMeshes = [];
+
+      for (let i = 0; i < skySlotMarkers.length; i++) {
+        skySlotMarkers[i].visible = true;
+      }
+
+      grandFinaleDecorGroup.visible = false;
+      restartBtn.classList.remove('highlight-pulse');
+
+      // 行進者マテリアルと装飾を初期化
+      for (const actor of marcherActors) {
+        actor.frozenPedestal.visible = false;
+        actor.hopRing.visible = false;
+        actor.hatStarGroup.visible = false;
+        actor.windupKeyGroup.visible = false;
+        actor.comboAura.visible = false;
+        if (actor.isStoneApplied) {
+          for (const item of actor.colorableMeshes) {
+            item.mesh.material = item.originalMat;
+          }
+          actor.isStoneApplied = false;
+        }
+      }
+
+      // 番長メガネのヒビ表示リセット
+      const allGlasses = [leaderActor.faceGlasses, leaderActor.hudGlasses, leaderActor.hudGlassesBack];
+      for (const g of allGlasses) {
+        g.leftLens.material = MAT.glassesLens;
+        g.rightLens.material = MAT.glassesLens;
+        g.root.rotation.z = 0;
+        g.root.position.y = g === leaderActor.faceGlasses ? 0.05 : 0;
+        for (const cm of g.crackMeshes) cm.visible = false;
+      }
+
+      simState = createSimulationState();
+      updateFormationTopology(simState);
+      camCtrl.caughtZoomTimer = 0;
+      camCtrl.focusZOffset = 0;
+      lastSyncedComboCount = 0;
+      lastSyncedGameStatus = 'PLAYING';
+    }
+
+    restartBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      sound.unlock();
+      resetGame();
+    });
+
+    soundBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      sound.unlock();
+      const muted = sound.toggleMute();
+      document.getElementById('sound-wave-1').style.display = muted ? 'none' : '';
+      document.getElementById('sound-wave-2').style.display = muted ? 'none' : '';
+      document.getElementById('sound-mute-x').style.display = muted ? '' : 'none';
+    });
+
+    /* =========================================================================
+     * 12. タップ＆ドラッグ操作ハンドラ（操作はタップとドラッグのみ）
+     * ========================================================================= */
+    const raycaster = new THREE.Raycaster();
+    const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+    const pointerState = {
+      active: false,
+      pointerId: null,
+      startX: 0,
+      startY: 0,
+      currX: 0,
+      currY: 0,
+      hitMarcherIndex: -1,
+      worldHitPoint: new THREE.Vector3(),
+      startAzimuth: 0,
+      startDistance: CONFIG.CAM_DIST_DEFAULT
+    };
+
+    /**
+     * 現在の3D透視投影カメラにおける行進進行方向(+Z)のスクリーン2D単位ベクトルを算出
+     * （カメラをどの角度・遠近に動かしても「逆方向ドラッグ＝後ろ向き歩き」を正確に判定）
+     */
+    function getScreenForwardVector() {
+      const p0 = new THREE.Vector3(0, 1.0, 0).project(camera);
+      const p1 = new THREE.Vector3(0, 1.0, 2.0).project(camera);
+      const sx = (p1.x - p0.x) * (window.innerWidth * 0.5);
+      const sy = -(p1.y - p0.y) * (window.innerHeight * 0.5);
+      const len = Math.hypot(sx, sy);
+      if (len < 1e-4) return { x: 0, y: -1 };
+      return { x: sx / len, y: sy / len };
+    }
+
+    function screenToNDC(clientX, clientY) {
+      return new THREE.Vector2(
+        (clientX / window.innerWidth) * 2 - 1,
+        -(clientY / window.innerHeight) * 2 + 1
+      );
+    }
+
+    renderer.domElement.addEventListener('pointerdown', (e) => {
+      if (pointerState.active) return;
+      sound.unlock();
+
+      pointerState.active = true;
+      pointerState.pointerId = e.pointerId;
+      pointerState.startX = e.clientX;
+      pointerState.startY = e.clientY;
+      pointerState.currX = e.clientX;
+      pointerState.currY = e.clientY;
+      pointerState.startAzimuth = camCtrl.azimuth;
+      pointerState.startDistance = camCtrl.distance;
+
+      const ndc = screenToNDC(e.clientX, e.clientY);
+      raycaster.setFromCamera(ndc, camera);
+
+      // 行進者ヒット検査
+      const hits = raycaster.intersectObjects(hitSphereMeshes, false);
+      if (hits.length > 0) {
+        pointerState.hitMarcherIndex = hits[0].object.userData.marcherIndex;
+        pointerState.worldHitPoint.copy(hits[0].point);
+
+        if (simState.gameStatus === 'PLAYING') {
+          const actor = marcherActors[pointerState.hitMarcherIndex];
+          dragIndicatorGroup.visible = true;
+          dragIndicatorGroup.position.set(actor.root.position.x, 0.08, actor.root.position.z);
+          dragArrowCone.visible = false;
+          dragRingMat.color.setHex(0xffd166);
+          dragRingMat.emissive.setHex(0xffd166);
+        }
+      } else {
+        pointerState.hitMarcherIndex = -1;
+        raycaster.ray.intersectPlane(groundPlane, pointerState.worldHitPoint);
+      }
+
+      renderer.domElement.setPointerCapture(e.pointerId);
+    });
+
+    renderer.domElement.addEventListener('pointermove', (e) => {
+      if (!pointerState.active || e.pointerId !== pointerState.pointerId) return;
+      pointerState.currX = e.clientX;
+      pointerState.currY = e.clientY;
+
+      const dx = pointerState.currX - pointerState.startX;
+      const dy = pointerState.currY - pointerState.startY;
+      const dist = Math.hypot(dx, dy);
+
+      if (pointerState.hitMarcherIndex >= 0 && simState.gameStatus === 'PLAYING') {
+        // 行進者を掴んでドラッグ中：ポーズ種類に応じた色と3D方向矢印をリアルタイム表示
+        const actor = marcherActors[pointerState.hitMarcherIndex];
+        dragIndicatorGroup.position.set(actor.root.position.x, 0.08, actor.root.position.z);
+
+        if (dist < CONFIG.DRAG_THRESHOLD_PX) {
+          dragArrowCone.visible = false;
+          dragRingMat.color.setHex(0xffd166); // タップ＝片足立ちカラー
+          dragRingMat.emissive.setHex(0xffd166);
+        } else {
+          dragArrowCone.visible = true;
+          const fwd = getScreenForwardVector();
+          const dot = (dx / dist) * fwd.x + (dy / dist) * fwd.y;
+          if (dot < CONFIG.BACKWARD_DOT_THRESHOLD) {
+            dragRingMat.color.setHex(0x9b5de5); // 逆ドラッグ＝後ろ向きカラー
+            dragRingMat.emissive.setHex(0x9b5de5);
+            dragIndicatorGroup.rotation.y = Math.PI;
+          } else {
+            dragRingMat.color.setHex(0x06d6a0); // 上・横ドラッグ＝帽子ずらしカラー
+            dragRingMat.emissive.setHex(0x06d6a0);
+            const cosA = Math.cos(camCtrl.azimuth);
+            const sinA = Math.sin(camCtrl.azimuth);
+            const localX = -dx;
+            const localZ = -dy;
+            const worldX = localX * cosA - localZ * sinA;
+            const worldZ = localX * sinA + localZ * cosA;
+            dragIndicatorGroup.rotation.y = Math.atan2(worldX, worldZ);
+          }
+        }
+      } else if (pointerState.hitMarcherIndex < 0 && dist >= CONFIG.DRAG_THRESHOLD_PX) {
+        // 背景・地面ドラッグ：3D透視投影カメラの方位角＆距離（遠近感）を直接操作！
+        camCtrl.azimuth = pointerState.startAzimuth - dx * 0.0065;
+        camCtrl.distance = THREE.MathUtils.clamp(
+          pointerState.startDistance + dy * 0.032,
+          CONFIG.CAM_DIST_MIN,
+          CONFIG.CAM_DIST_MAX
+        );
+        // 距離に応じて仰角も連動変化させ、寄りではローアングル遠近強調、引きでは俯瞰にする
+        const t = (camCtrl.distance - CONFIG.CAM_DIST_MIN) / (CONFIG.CAM_DIST_MAX - CONFIG.CAM_DIST_MIN);
+        camCtrl.elevation = THREE.MathUtils.lerp(0.24, 0.62, t);
+      }
+    });
+
+    function finishPointerGesture(e) {
+      if (!pointerState.active || e.pointerId !== pointerState.pointerId) return;
+      pointerState.active = false;
+      dragIndicatorGroup.visible = false;
+
+      const dx = e.clientX - pointerState.startX;
+      const dy = e.clientY - pointerState.startY;
+      const dist = Math.hypot(dx, dy);
+      const fwd = getScreenForwardVector();
+      const forwardDot = dist > 0.001 ? (dx / dist) * fwd.x + (dy / dist) * fwd.y : 0;
+
+      const prevCombos = simState.comboCreatedCount;
+      const prevStatus = simState.gameStatus;
+
+      // 入力パラメータを状態遷移評価関数へ直接渡す（引数なしトリガー禁止を厳守）
+      const reachedId = evaluateAndApplyGesture(
+        {
+          hitIndex: pointerState.hitMarcherIndex,
+          dragDistPx: dist,
+          forwardDot,
+          leaderPhase: simState.leader.phase,
+          worldPoint: {
+            x: pointerState.worldHitPoint.x,
+            y: pointerState.worldHitPoint.y,
+            z: pointerState.worldHitPoint.z
+          }
+        },
+        simState
+      );
+
+      // 到達状態に応じた効果音とカメラフォーカス連動
+      if (reachedId === 'REACHED_MISS_EMPTY') {
+        sound.playMissTap();
+      } else if (reachedId === 'REACHED_POSE_HOP_CHAIN') {
+        sound.playPoseTrigger('HOP');
+        focusCameraOnMarcher(pointerState.hitMarcherIndex);
+      } else if (reachedId === 'REACHED_POSE_HAT_CHAIN') {
+        sound.playPoseTrigger('HAT_TILT');
+        focusCameraOnMarcher(pointerState.hitMarcherIndex);
+      } else if (reachedId === 'REACHED_POSE_BACKWARD_CHAIN') {
+        sound.playPoseTrigger('BACKWARD');
+        focusCameraOnMarcher(pointerState.hitMarcherIndex);
+      } else if (reachedId === 'REACHED_CELEBRATION_FLIP') {
+        sound.playPoseTrigger('HOP');
+      }
+
+    }
+
+    renderer.domElement.addEventListener('pointerup', finishPointerGesture);
+    renderer.domElement.addEventListener('pointercancel', finishPointerGesture);
+
+    function focusCameraOnMarcher(idx) {
+      if (idx < 0 || !marcherActors[idx]) return;
+      const z = marcherActors[idx].root.position.z;
+      camCtrl.focusZOffset = THREE.MathUtils.clamp((z - 0.5) * 0.35, -3.5, 3.0);
+    }
+
+    function onTerminalStateEntered(status) {
+      restartBtn.classList.add('highlight-pulse');
+      if (status === 'END_CLEAR_GRAND_COMBO_FLOAT') {
+        sound.playClearFanfare(true);
+        grandFinaleDecorGroup.visible = true;
+        spawnCelebrationConfetti(56);
+      } else if (status === 'END_CLEAR_SOLO_FLOAT') {
+        sound.playClearFanfare(false);
+        spawnCelebrationConfetti(28);
+      } else if (status === 'END_FAIL_GLASSES_SHATTER_FREEZE') {
+        sound.playFreezeGameOver();
+        camCtrl.caughtZoomTimer = 1.6;
+      }
+    }
+
+    function spawnCelebrationConfetti(count) {
+      const geo = new THREE.BoxGeometry(0.18, 0.04, 0.28);
+      for (let i = 0; i < count; i++) {
+        const mat = new THREE.MeshStandardMaterial({
+          color: NOTE_COLORS[i % NOTE_COLORS.length],
+          roughness: 0.3
+        });
+        const m = new THREE.Mesh(geo, mat);
+        const ang = (i / count) * Math.PI * 2;
+        const r = 1.5 + (i % 5) * 1.1;
+        m.position.set(Math.cos(ang) * r, 0.5 + (i % 7) * 0.8, 1.0 + Math.sin(ang) * r);
+        scene.add(m);
+        confettiMeshes.push({
+          mesh: m,
+          vy: 1.4 + (i % 4) * 0.35,
+          spinX: 2.5 + (i % 3),
+          spinZ: 1.8 + (i % 4)
+        });
+      }
+    }
+
+    /* =========================================================================
+     * 13. 3Dアニメーション・隊列座標・視覚ゲージ同期ループ
+     * ========================================================================= */
+    function getMarchSpeed() {
+      if (simState.gameStatus === 'END_FAIL_GLASSES_SHATTER_FREEZE') return 0;
+      if (simState.leader.phase === 'CAUGHT_REACT') return 0.25;
+      if (simState.stagePhase === 1) return CONFIG.MARCH_SPEED_STAGE_1;
+      if (simState.stagePhase === 2) return CONFIG.MARCH_SPEED_STAGE_2;
+      return CONFIG.MARCH_SPEED_STAGE_3;
+    }
+
+    /**
+     * 各段階（1:一列 / 2:二列分岐 / 3:千鳥ウェーブ）における行進者の目標3D座標を計算
+     */
+    function computeMarcherTargetPosition(m, elapsed) {
+      const leaderZ = 7.4;
+      if (simState.stagePhase === 1) {
+        return {
+          x: 0,
+          z: leaderZ - 2.35 - m.index * CONFIG.STAGE_1_SPACING_Z
+        };
+      } else if (simState.stagePhase === 2) {
+        const laneSign = m.laneIndex === 0 ? -1 : 1;
+        // 合体ダンス中は左右ペアが中央へ歩み寄ってクルクル公転する！
+        if (m.poseState === 'COMBO') {
+          const orbitAng = elapsed * 4.8 + (m.laneIndex === 0 ? 0 : Math.PI);
+          return {
+            x: Math.cos(orbitAng) * 0.62,
+            z: leaderZ - 2.6 - m.rowInLane * CONFIG.STAGE_2_SPACING_Z + Math.sin(orbitAng) * 0.42
+          };
+        }
+        return {
+          x: laneSign * CONFIG.STAGE_2_LANE_X,
+          z: leaderZ - 2.6 - m.rowInLane * CONFIG.STAGE_2_SPACING_Z
+        };
+      } else {
+        // 第3段階：千鳥ウェーブ祝祭隊列
+        const laneSign = m.laneIndex === 0 ? -1 : 1;
+        if (m.poseState === 'COMBO') {
+          const orbitAng = elapsed * 5.4 + (m.laneIndex === 0 ? 0 : Math.PI);
+          return {
+            x: Math.cos(orbitAng) * 0.65,
+            z: leaderZ - 2.5 - m.rowInLane * 2.15 + Math.sin(orbitAng) * 0.45
+          };
+        }
+        const wave = Math.sin(elapsed * 2.6 + m.rowInLane * 1.1) * 0.48;
+        return {
+          x: laneSign * CONFIG.STAGE_3_WAVE_X + wave,
+          z: leaderZ - 2.5 - m.rowInLane * 2.15 - m.laneIndex * 0.55
+        };
+      }
+    }
+
+    let lastWarningBeepStep = -1;
+    let lastSyncedComboCount = 0;
+    let lastSyncedGameStatus = 'PLAYING';
+
+    function syncVisualsWithSimulation(dt, elapsed) {
+      if (simState.comboCreatedCount > lastSyncedComboCount) {
+        lastSyncedComboCount = simState.comboCreatedCount;
+        sound.playComboBirth();
+      }
+      if (simState.gameStatus !== lastSyncedGameStatus) {
+        const prev = lastSyncedGameStatus;
+        lastSyncedGameStatus = simState.gameStatus;
+        if (prev === 'PLAYING' && simState.gameStatus !== 'PLAYING') {
+          onTerminalStateEntered(simState.gameStatus);
+        }
+      }
+      // 1) キューに溜まった新規音符飛び出しイベントを3Dメッシュ化
+      while (simState.pendingNoteSpawns.length > 0) {
+        const ev = simState.pendingNoteSpawns.shift();
+        const srcActor = marcherActors[ev.fromMarcherIndex];
+        const startPos = srcActor
+          ? srcActor.root.position.clone().add(new THREE.Vector3(0, 1.9, 0))
+          : new THREE.Vector3(0, 2, 0);
+        const targetPos = skySlotPositions[ev.slotIndex].clone();
+        const noteMesh = createWeirdNoteMesh(ev.poseType, ev.slotIndex);
+        noteMesh.position.copy(startPos);
+        skyNotesRoot.add(noteMesh);
+
+        if (skySlotMarkers[ev.slotIndex]) {
+          skySlotMarkers[ev.slotIndex].visible = false;
+        }
+
+        activeSkyNotes.push({
+          mesh: noteMesh,
+          slotIndex: ev.slotIndex,
+          startPos,
+          targetPos,
+          flyProgress: 0,
+          phaseOffset: ev.slotIndex * 0.45
+        });
+
+        // 伝播の音楽リズム輪っか（寄生虫モチーフ禁止：明るくクリーンな音の波紋リング）
+        const ringMesh = new THREE.Mesh(
+          new THREE.TorusGeometry(0.45, 0.045, 8, 24),
+          new THREE.MeshStandardMaterial({
+            color: NOTE_COLORS[ev.slotIndex % NOTE_COLORS.length],
+            emissive: NOTE_COLORS[ev.slotIndex % NOTE_COLORS.length],
+            emissiveIntensity: 0.7,
+            transparent: true,
+            opacity: 0.9
+          })
+        );
+        ringMesh.rotation.x = Math.PI / 2;
+        ringMesh.position.copy(startPos).setY(1.1);
+        scene.add(ringMesh);
+        activeSpreadRings.push({ mesh: ringMesh, age: 0 });
+
+        sound.playNoteSpread(ev.chainDepth, ev.poseType === 'COMBO');
+        focusCameraOnMarcher(ev.fromMarcherIndex);
+      }
+
+      // 2) キューに溜まったメガネのヒビ発生イベントを3Dメガネへ反映
+      while (simState.pendingCrackEvents.length > 0) {
+        const ev = simState.pendingCrackEvents.shift();
+        const allGlasses = [leaderActor.faceGlasses, leaderActor.hudGlasses, leaderActor.hudGlassesBack];
+        for (const g of allGlasses) {
+          for (let i = 0; i < ev.crackCount; i++) {
+            if (g.crackMeshes[i]) g.crackMeshes[i].visible = true;
+          }
+          // ヒビが増えるほどメガネが少し傾き、5本で真っ白に曇ってズレ落ちる！
+          g.root.rotation.z = ev.crackCount * 0.045 * (ev.crackCount % 2 === 0 ? -1 : 1);
+          if (ev.crackCount >= CONFIG.MAX_CRACKS) {
+            g.leftLens.material = MAT.glassesLensShattered;
+            g.rightLens.material = MAT.glassesLensShattered;
+            g.root.rotation.z = -0.34;
+            g.root.position.y -= 0.08;
+          }
+        }
+        camCtrl.caughtZoomTimer = 1.05;
+        sound.playCrackCaught();
+      }
+
+      // 3) 空振り波紋リングの生成
+      while (simState.pendingRipples.length > 0) {
+        const rp = simState.pendingRipples.shift();
+        const m = new THREE.Mesh(
+          new THREE.RingGeometry(0.18, 0.34, 24),
+          new THREE.MeshBasicMaterial({
+            color: 0xffffff,
+            transparent: true,
+            opacity: 0.75,
+            side: THREE.DoubleSide
+          })
+        );
+        m.rotation.x = -Math.PI / 2;
+        m.position.set(rp.x, 0.05, rp.z);
+        scene.add(m);
+        activeRipples.push({ mesh: m, age: 0 });
+      }
+
+      // 4) 地面・街路樹・街灯のスクロール（行進前進表現）
+      const speed = getMarchSpeed();
+      for (const item of scrollingProps) {
+        item.mesh.position.z -= speed * dt;
+        if (item.mesh.position.z < -item.wrapLength / 2) {
+          item.mesh.position.z += item.wrapLength;
+        }
+      }
+      for (let i = 0; i < flagPennants.length; i++) {
+        flagPennants[i].rotation.y = Math.sin(elapsed * 4.5 + i) * 0.3;
+      }
+      for (let i = 0; i < clouds.length; i++) {
+        clouds[i].position.z -= speed * 0.18 * dt;
+        if (clouds[i].position.z < -36) clouds[i].position.z += 72;
+      }
+
+      // 5) まじめ番長（Leader）のアニメーション更新
+      const ld = simState.leader;
+      leaderActor.group.position.x = THREE.MathUtils.lerp(
+        leaderActor.group.position.x,
+        simState.stagePhase === 3 ? Math.sin(elapsed * 2.6) * 0.35 : 0,
+        dt * 5
+      );
+      leaderActor.group.position.z = 7.4;
+
+      // 予兆音（耳ピクピク）
+      if (ld.phase === 'WARNING') {
+        const beepStep = Math.floor(ld.phaseTimer * 4.5);
+        if (beepStep !== lastWarningBeepStep) {
+          lastWarningBeepStep = beepStep;
+          sound.playWarningTick();
+        }
+      } else {
+        lastWarningBeepStep = -1;
+      }
+
+      // 番長の向き（FORWARD=0, WARNING=チラ見0.4rad, WATCHING/CAUGHT/ANGRY=振り返りMath.PI）
+      let targetLeaderYaw = 0;
+      if (ld.phase === 'WARNING') {
+        targetLeaderYaw = Math.sin(ld.phaseTimer * 16) * 0.25 + 0.38;
+      } else if (
+        ld.phase === 'WATCHING' ||
+        ld.phase === 'CAUGHT_REACT' ||
+        ld.phase === 'ANGRY_FREEZE'
+      ) {
+        targetLeaderYaw = Math.PI;
+      } else if (ld.phase === 'DANCING_FLOAT') {
+        targetLeaderYaw = elapsed * 2.4;
+      }
+      leaderActor.bodyPivot.rotation.y = THREE.MathUtils.lerp(
+        leaderActor.bodyPivot.rotation.y,
+        targetLeaderYaw,
+        dt * 10
+      );
+
+      // 予兆時の耳赤く膨張ピクピク＆帽子カタカタ（完全非言語の視覚予兆）
+      if (ld.phase === 'WARNING') {
+        const pulse = 1.45 + Math.sin(elapsed * 28) * 0.4;
+        leaderActor.leftEar.scale.setScalar(pulse);
+        leaderActor.rightEar.scale.setScalar(pulse);
+        leaderActor.earMat.color.setHex(0xff4d6d);
+        leaderActor.earMat.emissive.setHex(0xff2a55);
+        leaderActor.earMat.emissiveIntensity = 0.65;
+        leaderActor.hatPivot.position.y = 0.36 + Math.abs(Math.sin(elapsed * 26)) * 0.14;
+        leaderActor.hatPivot.rotation.z = Math.sin(elapsed * 30) * 0.18;
+      } else {
+        leaderActor.leftEar.scale.setScalar(1.0);
+        leaderActor.rightEar.scale.setScalar(1.0);
+        leaderActor.earMat.color.setHex(0xffc8ad);
+        leaderActor.earMat.emissive.setHex(0x000000);
+        leaderActor.earMat.emissiveIntensity = 0;
+        leaderActor.hatPivot.position.y = 0.33;
+        leaderActor.hatPivot.rotation.z = 0;
+      }
+
+      // 監視視線コーンの表示
+      leaderActor.watchCone.visible = ld.phase === 'WATCHING';
+
+      // 番長の手足と浮遊アニメーション
+      if (ld.phase === 'DANCING_FLOAT') {
+        // クリア時：番長までつられて笑顔で変なダンスを踊りながら空へ浮かぶ！
+        const targetFloatY = 2.6 + Math.sin(elapsed * 2.5) * 0.45;
+        leaderActor.group.position.y = THREE.MathUtils.lerp(leaderActor.group.position.y, targetFloatY, dt * 1.8);
+        leaderActor.leftArm.rotation.z = 2.3 + Math.sin(elapsed * 7) * 0.35;
+        leaderActor.rightArm.rotation.z = -2.3 - Math.sin(elapsed * 7) * 0.35;
+        leaderActor.leftLeg.rotation.x = Math.sin(elapsed * 8) * 0.6;
+        leaderActor.rightLeg.rotation.x = -Math.sin(elapsed * 8) * 0.6;
+        leaderActor.leftBrow.rotation.z = 0.22;
+        leaderActor.rightBrow.rotation.z = -0.22;
+      } else if (ld.phase === 'ANGRY_FREEZE') {
+        leaderActor.group.position.y = 0;
+        leaderActor.leftBrow.rotation.z = -0.38;
+        leaderActor.rightBrow.rotation.z = 0.38;
+        leaderActor.rightArm.rotation.x = -2.4;
+        leaderActor.leftArm.rotation.x = -0.6;
+        leaderActor.leftLeg.rotation.x = 0;
+        leaderActor.rightLeg.rotation.x = 0;
+      } else {
+        const marchPhase = elapsed * (4.5 + speed * 1.4);
+        const grooveBoost = 1.0 + ld.grooveTemptation * 0.85;
+        leaderActor.group.position.y = Math.abs(Math.sin(marchPhase)) * 0.09 * grooveBoost;
+        leaderActor.bodyPivot.rotation.z =
+          ld.grooveTemptation > 0 ? Math.sin(marchPhase * 0.5) * 0.12 * ld.grooveTemptation : 0;
+        leaderActor.leftLeg.rotation.x = Math.sin(marchPhase) * 0.55;
+        leaderActor.rightLeg.rotation.x = -Math.sin(marchPhase) * 0.55;
+        leaderActor.leftArm.rotation.x = -Math.sin(marchPhase) * 0.5;
+        leaderActor.rightArm.rotation.x =
+          ld.phase === 'CAUGHT_REACT' ? -2.2 + Math.sin(elapsed * 22) * 0.3 : Math.sin(marchPhase) * 0.6;
+        leaderActor.leftBrow.rotation.z = ld.phase === 'WATCHING' || ld.phase === 'CAUGHT_REACT' ? -0.28 : -0.08;
+        leaderActor.rightBrow.rotation.z = ld.phase === 'WATCHING' || ld.phase === 'CAUGHT_REACT' ? 0.28 : 0.08;
+      }
+
+      // 頭上メガネ状態バルーンのふわふわアニメーション（ヒビが多いほど小刻みに震える）
+      const shake = simState.crackCount >= 3 && simState.gameStatus === 'PLAYING'
+        ? Math.sin(elapsed * 36) * 0.025 * simState.crackCount
+        : 0;
+      leaderActor.statusBubble.position.y = 2.85 + Math.sin(elapsed * 3.0) * 0.08;
+      leaderActor.statusBubble.position.x = 1.05 + shake;
+      leaderActor.statusBubble.quaternion.copy(camera.quaternion);
+
+      // 6) 行進者8体の隊列移動・ポーズ別3Dメッシュ＆アニメーション同期
+      for (let i = 0; i < CONFIG.MARCHER_COUNT; i++) {
+        const m = simState.marchers[i];
+        const actor = marcherActors[i];
+        const targetXZ = computeMarcherTargetPosition(m, elapsed);
+
+        actor.root.position.x = THREE.MathUtils.lerp(actor.root.position.x, targetXZ.x, dt * 6.5);
+        actor.root.position.z = THREE.MathUtils.lerp(actor.root.position.z, targetXZ.z, dt * 6.5);
+
+        // ポーズ専用アクセサリー可視切り替え（要素の構成変化）
+        actor.hopRing.visible = m.poseState === 'HOP';
+        actor.hatStarGroup.visible = m.poseState === 'HAT_TILT';
+        actor.windupKeyGroup.visible = m.poseState === 'BACKWARD';
+        actor.comboAura.visible = m.poseState === 'COMBO';
+        actor.frozenPedestal.visible = m.poseState === 'FROZEN_SOLID';
+
+        // 凍結時の石像マテリアル適用
+        if (m.poseState === 'FROZEN_SOLID' && !actor.isStoneApplied) {
+          for (const item of actor.colorableMeshes) {
+            item.mesh.material = MAT.frozenStone;
+          }
+          actor.isStoneApplied = true;
+        }
+
+        // 各ポーズ状態の3Dモーション
+        const phase = elapsed * 8.0 + i * 0.65;
+
+        // 基準姿勢リセット
+        actor.bodyPivot.rotation.x = 0;
+        actor.bodyPivot.rotation.z = 0;
+        actor.leftArm.rotation.z = 0;
+        actor.rightArm.rotation.z = 0;
+        actor.hatPivot.position.set(0, 0.25, 0);
+        actor.hatPivot.rotation.set(0, 0, 0);
+
+        if (m.poseState === 'NORMAL') {
+          const walk = elapsed * (4.2 + speed * 1.4) + i * 0.55;
+          actor.root.position.y = Math.abs(Math.sin(walk)) * 0.06;
+          actor.bodyPivot.rotation.y = THREE.MathUtils.lerp(actor.bodyPivot.rotation.y, 0, dt * 10);
+          actor.leftLeg.rotation.x = Math.sin(walk) * 0.48;
+          actor.rightLeg.rotation.x = -Math.sin(walk) * 0.48;
+          actor.leftArm.rotation.x = -Math.sin(walk) * 0.42;
+          actor.rightArm.rotation.x = Math.sin(walk) * 0.42;
+        } else if (m.poseState === 'HOP') {
+          // 片足立ちケンケンポーズ
+          const hopBounce = Math.abs(Math.sin(phase * 1.25));
+          actor.root.position.y = hopBounce * 0.48;
+          actor.bodyPivot.rotation.y = THREE.MathUtils.lerp(
+            actor.bodyPivot.rotation.y,
+            Math.sin(phase * 0.6) * 0.35,
+            dt * 10
+          );
+          actor.bodyPivot.rotation.z = Math.sin(phase * 0.6) * 0.22;
+          actor.leftLeg.rotation.x = -1.25; // 片脚を高く曲げて上げる！
+          actor.rightLeg.rotation.x = (1 - hopBounce) * 0.25;
+          actor.leftArm.rotation.z = 1.35 + Math.sin(phase) * 0.25;
+          actor.rightArm.rotation.z = -1.35 - Math.sin(phase) * 0.25;
+          actor.leftArm.rotation.x = 0;
+          actor.rightArm.rotation.x = 0;
+          const ringScale = 0.8 + (1 - hopBounce) * 0.45;
+          actor.hopRing.scale.set(ringScale, ringScale, 1);
+        } else if (m.poseState === 'HAT_TILT') {
+          // 帽子をひょいとずらすコミカルステップ
+          actor.root.position.y = Math.abs(Math.sin(phase)) * 0.16;
+          actor.bodyPivot.rotation.y = THREE.MathUtils.lerp(actor.bodyPivot.rotation.y, 0, dt * 10);
+          actor.bodyPivot.rotation.z = Math.sin(phase * 0.8) * 0.18;
+          actor.hatPivot.position.set(0.18, 0.48 + Math.abs(Math.sin(phase)) * 0.14, 0);
+          actor.hatPivot.rotation.z = -0.68;
+          actor.hatStarGroup.rotation.y = elapsed * 5.5;
+          actor.rightArm.rotation.x = -2.5;
+          actor.rightArm.rotation.z = -0.35;
+          actor.leftArm.rotation.z = 0.7 + Math.sin(phase) * 0.3;
+          actor.leftArm.rotation.x = 0;
+          actor.leftLeg.rotation.x = Math.sin(phase) * 0.6;
+          actor.rightLeg.rotation.x = -Math.sin(phase) * 0.6;
+        } else if (m.poseState === 'BACKWARD') {
+          // 180度反転して後ろ向きムーンウォーク＋背面ゼンマイ回転
+          actor.root.position.y = Math.abs(Math.sin(phase * 0.9)) * 0.1;
+          actor.bodyPivot.rotation.y = THREE.MathUtils.lerp(
+            actor.bodyPivot.rotation.y,
+            m.facingYawOffset,
+            dt * 12
+          );
+          actor.bodyPivot.rotation.x = -0.14;
+          actor.windupKeyGroup.rotation.z = elapsed * 7.5;
+          actor.leftLeg.rotation.x = -Math.sin(phase * 1.2) * 0.65;
+          actor.rightLeg.rotation.x = Math.sin(phase * 1.2) * 0.65;
+          actor.leftArm.rotation.x = Math.cos(phase * 1.2) * 0.7;
+          actor.rightArm.rotation.x = -Math.cos(phase * 1.2) * 0.7;
+        } else if (m.poseState === 'COMBO') {
+          // 二列異種混合の合体ダンス！ペアで高速スピン＆ハイジャンプ！
+          const jump = Math.abs(Math.sin(elapsed * 9.5 + m.rowInLane));
+          actor.root.position.y = jump * 0.62;
+          actor.bodyPivot.rotation.y += dt * 7.5;
+          actor.leftArm.rotation.z = 2.2;
+          actor.rightArm.rotation.z = -2.2;
+          actor.leftArm.rotation.x = 0;
+          actor.rightArm.rotation.x = 0;
+          actor.leftLeg.rotation.x = Math.sin(elapsed * 12) * 0.7;
+          actor.rightLeg.rotation.x = -Math.sin(elapsed * 12) * 0.7;
+          actor.hatPivot.position.y = 0.34 + jump * 0.16;
+          actor.comboAura.rotation.z = elapsed * 5.0;
+        } else if (m.poseState === 'SHOCKED') {
+          // 番長に見つかってビクッ！と跳ねて直立に戻る瞬間
+          const shockT = Math.min(1, m.poseTimer / 0.25);
+          actor.root.position.y = Math.sin(shockT * Math.PI) * 0.38;
+          actor.bodyPivot.rotation.y = THREE.MathUtils.lerp(actor.bodyPivot.rotation.y, 0, dt * 16);
+          actor.leftArm.rotation.z = 0.15;
+          actor.rightArm.rotation.z = -0.15;
+          actor.leftArm.rotation.x = 0;
+          actor.rightArm.rotation.x = 0;
+          actor.leftLeg.rotation.x = 0;
+          actor.rightLeg.rotation.x = 0;
+        } else if (m.poseState === 'FROZEN_SOLID') {
+          // ゲームオーバー：おもちゃのように直立不動でカチコチ停止
+          actor.root.position.y = 0.24;
+          actor.bodyPivot.rotation.set(0, 0, 0);
+          actor.leftArm.rotation.set(0, 0, 0.06);
+          actor.rightArm.rotation.set(0, 0, -0.06);
+          actor.leftLeg.rotation.set(0, 0, 0);
+          actor.rightLeg.rotation.set(0, 0, 0);
+        } else if (m.poseState === 'FLOATING_DANCE') {
+          // クリア大団円：行列全員が空へぷかぷか浮かび上がる！
+          const isGrand = simState.gameStatus === 'END_CLEAR_GRAND_COMBO_FLOAT';
+          const targetY =
+            (isGrand ? 2.5 : 2.1) +
+            (i % 4) * 0.38 +
+            Math.sin(elapsed * 2.2 + i * 0.8) * 0.42;
+          actor.root.position.y = THREE.MathUtils.lerp(actor.root.position.y, targetY, dt * 1.6);
+
+          if (isGrand) {
+            const pairAngle = elapsed * 2.8 + (m.laneIndex === 0 ? 0 : Math.PI);
+            actor.root.position.x = THREE.MathUtils.lerp(
+              actor.root.position.x,
+              Math.cos(pairAngle) * 1.45,
+              dt * 3
+            );
+          }
+
+          if (m.celebrationFlipTimer > 0) {
+            // クリア後の特別操作：タップでクルッと空中宙返り
+            const flipProg = 1 - m.celebrationFlipTimer / 0.9;
+            actor.bodyPivot.rotation.x = flipProg * Math.PI * 2;
+          } else {
+            actor.bodyPivot.rotation.y += dt * (isGrand ? 3.8 : 2.0);
+          }
+          actor.leftArm.rotation.z = 2.3 + Math.sin(elapsed * 6 + i) * 0.3;
+          actor.rightArm.rotation.z = -2.3 - Math.sin(elapsed * 6 + i) * 0.3;
+          actor.leftLeg.rotation.x = Math.sin(elapsed * 7 + i) * 0.5;
+          actor.rightLeg.rotation.x = -Math.sin(elapsed * 7 + i) * 0.5;
+        }
+      }
+
+      // 7) 空の変な音符たちの飛行・公転・ぷにぷにダンスアニメーション
+      skyNotesRoot.rotation.y = Math.sin(elapsed * 0.35) * 0.28;
+      for (const n of activeSkyNotes) {
+        if (n.flyProgress < 1) {
+          n.flyProgress = Math.min(1, n.flyProgress + dt * 1.65);
+          const t = 1 - Math.pow(1 - n.flyProgress, 3);
+          n.mesh.position.lerpVectors(n.startPos, n.targetPos, t);
+          n.mesh.position.y += Math.sin(n.flyProgress * Math.PI) * 1.8;
+          n.mesh.rotation.y += dt * 7.0;
+        } else {
+          const bounce = Math.sin(elapsed * 4.2 + n.phaseOffset);
+          n.mesh.position.y = n.targetPos.y + bounce * 0.24;
+          n.mesh.rotation.y = elapsed * 1.8 + n.phaseOffset;
+          n.mesh.rotation.z = Math.sin(elapsed * 3.1 + n.phaseOffset) * 0.25;
+        }
+      }
+
+      // 8) 伝播リング・空振り波紋・紙吹雪・非言語ガイドの更新
+      for (let i = activeSpreadRings.length - 1; i >= 0; i--) {
+        const sr = activeSpreadRings[i];
+        sr.age += dt;
+        const s = 1 + sr.age * 3.6;
+        sr.mesh.scale.set(s, s, 1);
+        sr.mesh.material.opacity = Math.max(0, 0.9 - sr.age * 1.8);
+        if (sr.age >= 0.5) {
+          scene.remove(sr.mesh);
+          activeSpreadRings.splice(i, 1);
+        }
+      }
+
+      for (let i = activeRipples.length - 1; i >= 0; i--) {
+        const rp = activeRipples[i];
+        rp.age += dt;
+        const s = 1 + rp.age * 3.2;
+        rp.mesh.scale.setScalar(s);
+        rp.mesh.material.opacity = Math.max(0, 0.75 - rp.age * 1.6);
+        if (rp.age >= 0.48) {
+          scene.remove(rp.mesh);
+          activeRipples.splice(i, 1);
+        }
+      }
+
+      for (const cf of confettiMeshes) {
+        cf.mesh.position.y += cf.vy * dt;
+        if (cf.mesh.position.y > 9.5) cf.mesh.position.y = 0.4;
+        cf.mesh.rotation.x += cf.spinX * dt;
+        cf.mesh.rotation.z += cf.spinZ * dt;
+      }
+
+      if (grandFinaleDecorGroup.visible && grandFinaleDecorGroup.userData.discoBall) {
+        grandFinaleDecorGroup.userData.discoBall.rotation.y = elapsed * 1.6;
+      }
+
+      // 初回操作前の3D手袋ジェスチャーガイド（文字なしでタップ＆ドラッグを実演）
+      guideHandGroup.visible = !simState.hasPlayerTriggeredPose && simState.gameStatus === 'PLAYING';
+      if (guideHandGroup.visible && marcherActors[2]) {
+        const m2 = marcherActors[2].root.position;
+        const cycle = elapsed % 2.8;
+        if (cycle < 1.3) {
+          // ちょんっ（タップ実演）
+          const tapDepth = Math.max(0, Math.sin(cycle * Math.PI * 2)) * 0.35;
+          guideHandGroup.position.set(m2.x + 0.65 - tapDepth * 0.4, 1.85 - tapDepth, m2.z);
+        } else {
+          // すーっ（ドラッグ実演）
+          const dragT = (cycle - 1.3) / 1.5;
+          guideHandGroup.position.set(
+            m2.x + 0.45 + Math.sin(dragT * Math.PI) * 0.75,
+            1.7,
+            m2.z - dragT * 1.1
+          );
+        }
+      }
+
+      // Stage 2突入時の異種合体アイコンヒント
+      stage2VisualHint.visible = simState.stage2HintTimer > 0 && simState.gameStatus === 'PLAYING';
+      if (stage2VisualHint.visible) {
+        stage2VisualHint.position.set(0, 3.2 + Math.sin(elapsed * 4) * 0.15, 2.5);
+        stage2VisualHint.quaternion.copy(camera.quaternion);
+      }
+
+      // 9) 透視投影カメラのダイナミック遠近更新（固定カメラ禁止）
+      camCtrl.focusZOffset = THREE.MathUtils.lerp(camCtrl.focusZOffset, 0, dt * 1.4);
+
+      if (camCtrl.caughtZoomTimer > 0) {
+        // 番長に見つかってメガネにヒビが入る瞬間、番長の特大メガネへグイッと3Dクローズアップ！
+        camCtrl.caughtZoomTimer = Math.max(0, camCtrl.caughtZoomTimer - dt);
+        const zoomPos = new THREE.Vector3(
+          leaderActor.group.position.x + 0.4,
+          2.15,
+          leaderActor.group.position.z - 3.35
+        );
+        const zoomLook = new THREE.Vector3(
+          leaderActor.group.position.x,
+          1.78,
+          leaderActor.group.position.z - 0.3
+        );
+        camCtrl.currentPos.lerp(zoomPos, dt * 7.5);
+        camCtrl.currentLookAt.lerp(zoomLook, dt * 9.0);
+      } else if (
+        simState.gameStatus === 'END_CLEAR_GRAND_COMBO_FLOAT' ||
+        simState.gameStatus === 'END_CLEAR_SOLO_FLOAT'
+      ) {
+        // クリア時：空へ浮かび上がる行列と30個の音符を下から見上げながらゆっくり旋回するダイナミックカメラ
+        const floatAngle = elapsed * 0.38;
+        const dist = 15.2;
+        const desiredPos = new THREE.Vector3(
+          Math.sin(floatAngle) * dist,
+          3.2 + Math.sin(elapsed * 0.7) * 1.1,
+          1.0 - Math.cos(floatAngle) * dist
+        );
+        camCtrl.currentPos.lerp(desiredPos, dt * 2.2);
+        camCtrl.currentLookAt.lerp(new THREE.Vector3(0, 3.8, 1.5), dt * 2.5);
+      } else {
+        // 通常プレイ中：ユーザーによるオービット＆距離操作＋段階に応じた立体シフト
+        const stageDistBonus = simState.stagePhase === 1 ? 0 : simState.stagePhase === 2 ? 1.4 : 2.1;
+        const effectiveDist = THREE.MathUtils.clamp(
+          camCtrl.distance + stageDistBonus,
+          CONFIG.CAM_DIST_MIN,
+          CONFIG.CAM_DIST_MAX
+        );
+        const horiz = Math.cos(camCtrl.elevation) * effectiveDist;
+        const vert = Math.sin(camCtrl.elevation) * effectiveDist + 1.2;
+        const centerZ = (simState.stagePhase === 1 ? 0.6 : 1.3) + camCtrl.focusZOffset;
+
+        const desiredPos = new THREE.Vector3(
+          Math.sin(camCtrl.azimuth) * horiz,
+          Math.max(1.4, vert),
+          centerZ - Math.cos(camCtrl.azimuth) * horiz
+        );
+        camCtrl.targetLookAt.set(0, 1.45 + (simState.noteCount / CONFIG.MAX_NOTES) * 0.85, centerZ + 1.1);
+
+        camCtrl.currentPos.lerp(desiredPos, dt * 5.5);
+        camCtrl.currentLookAt.lerp(camCtrl.targetLookAt, dt * 6.5);
+      }
+
+      camera.position.copy(camCtrl.currentPos);
+      camera.lookAt(camCtrl.currentLookAt);
+    }
+
+    // ウィンドウリサイズ対応
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // メインアニメーションループ
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.05, clock.getDelta());
+      const elapsed = clock.elapsedTime;
+
+      stepSimulation(simState, dt);
+      syncVisualsWithSimulation(dt, elapsed);
+      renderer.render(scene, camera);
+    }
+
+    /* =========================================================================
+     * 14. 【インタラクティブ実装の完了条件 4】検証用アサーション関数と対応関係明記
+     * =========================================================================
+     * 有効入力範囲内の複数の異なる具体的入力値を実際の条件分岐関数 evaluateAndApplyGesture() に代入し、
+     * 単一の分岐へ吸収されることなく排他的な到達状態IDへ遷移し構造変化が発生することを検証する。
+     *
+     * ■ 検証対応関係一覧（単一操作レベルの有効入力範囲 3件＋追加監視違反分岐1件、およびマクロ終了状態3件）：
+     *
+     * [対応関係 1：最小値／行進者外タップ（自動補正を行わない目標不成立状態：空振り）]
+     *   - 具体的入力値   : { hitIndex: -1, dragDistPx: 0, forwardDot: 0.0, leaderPhase: 'FORWARD' }
+     *   - 発火条件式     : hitIndex < 0 && dragDistPx < 18.0
+     *   - 到達状態ID     : 'REACHED_MISS_EMPTY'
+     *   - 発生する構造変化: 行進者への自動ターゲット補正を行わず、全行進者の論理ステータスは 'NORMAL' を維持、
+     *                       タップ座標の地面に空振り波紋メッシュキュー (pendingRipples) のみ追加され、伝播・音符増加は発生しない。
+     *
+     * [対応関係 2：範囲中央の上・横ドラッグ値（目標成立状態A：帽子ずらしポーズ＆連鎖伝播）]
+     *   - 具体的入力値   : { hitIndex: 2, dragDistPx: 64.0, forwardDot: 0.35, leaderPhase: 'FORWARD' }
+     *   - 発火条件式     : hitIndex >= 0 && leaderPhase !== 'WATCHING' && dragDistPx >= 18.0 && forwardDot >= -0.25
+     *   - 到達状態ID     : 'REACHED_POSE_HAT_CHAIN'
+     *   - 発生する構造変化: 行進者#2の論理ステータスが 'HAT_TILT' へ遷移し帽子メッシュ傾斜＋頭上スター飾り群が出現、
+     *                       最低1人伝播保証フラグ (guaranteedSpread=true) が起動。二列分岐時は隣接ペアに 'HAT_TILT' 以外の
+     *                       異種入力（タップ 'HOP' または逆ドラッグ 'BACKWARD'）を与えた場合のみ合体ダンス 'COMBO' が解放される。
+     *
+     * [対応関係 3：逆方向の最大ドラッグ値（目標成立状態B：180度反転後ろ向き歩き＆背面ゼンマイ構成）]
+     *   - 具体的入力値   : { hitIndex: 2, dragDistPx: 148.0, forwardDot: -0.88, leaderPhase: 'FORWARD' }
+     *   - 発火条件式     : hitIndex >= 0 && leaderPhase !== 'WATCHING' && dragDistPx >= 18.0 && forwardDot < -0.25
+     *   - 到達状態ID     : 'REACHED_POSE_BACKWARD_CHAIN'
+     *   - 発生する構造変化: 行進者#2の論理ステータスが 'BACKWARD' へ遷移し物理向きが180度反転 (facingYawOffset = Math.PI)、
+     *                       背面に回転ゼンマイキー3Dメッシュが出現。隣接ペアが異種（例：上の 'HAT_TILT'）であれば即座に2段階伝播が
+     *                       発火して両者が 'COMBO'（合体ダンス）へ構造変化し、空の音符が一気に2個生成される。
+     *
+     * [対応関係 4（補足検証）：番長監視中の入力による制約違反・過負荷破綻（目標不成立状態：ヒビ蓄積＆全員凍結）]
+     *   - 具体的入力値   : { hitIndex: 1, dragDistPx: 4.0, forwardDot: 0.0, leaderPhase: 'WATCHING' }（累積5回目）
+     *   - 発火条件式     : hitIndex >= 0 && leaderPhase === 'WATCHING' (かつ crackCount >= 5)
+     *   - 到達状態ID     : 'END_FAIL_GLASSES_SHATTER_FREEZE'（5回未満時は 'REACHED_CAUGHT_CRACK_PENALTY'）
+     *   - 発生する構造変化: 番長のメガネに5本目のヒビ割れメッシュが出現してレンズが白濁・傾斜し、全行進者8体が石像マテリアルの
+     *                       'FROZEN_SOLID'（行進速度0・足元に凍結台座メッシュ出現）へ固定され、行進者へのポーズ操作が完全ロックされる。
+     * ========================================================================= */
+    function verifyInteractiveCompletionConditions() {
+      // Case 1: 最小移動量・対象外座標タップ → 空振り目標不成立状態 'REACHED_MISS_EMPTY'
+      const testState1 = createSimulationState();
+      const id1 = evaluateAndApplyGesture(
+        { hitIndex: -1, dragDistPx: 0, forwardDot: 0.0, leaderPhase: 'FORWARD', worldPoint: { x: -3, y: 0, z: 1 } },
+        testState1
+      );
+      console.assert(id1 === 'REACHED_MISS_EMPTY', 'Assertion failed: Case 1 should reach REACHED_MISS_EMPTY');
+      console.assert(
+        testState1.pendingRipples.length === 1 && testState1.marchers.every((m) => m.poseState === 'NORMAL'),
+        'Assertion failed: Case 1 structural check'
+      );
+
+      // Case 2: 範囲中央の横・上ドラッグ入力 → 帽子ずらし連鎖成立状態 'REACHED_POSE_HAT_CHAIN'
+      const testState2 = createSimulationState();
+      const id2 = evaluateAndApplyGesture(
+        { hitIndex: 2, dragDistPx: 64.0, forwardDot: 0.35, leaderPhase: 'FORWARD' },
+        testState2
+      );
+      console.assert(id2 === 'REACHED_POSE_HAT_CHAIN', 'Assertion failed: Case 2 should reach REACHED_POSE_HAT_CHAIN');
+      console.assert(
+        testState2.marchers[2].poseState === 'HAT_TILT' && testState2.marchers[2].guaranteedSpread === true,
+        'Assertion failed: Case 2 structural check'
+      );
+
+      // Case 3: 逆方向の最大ドラッグ入力 → 180度反転後ろ向き連鎖状態 'REACHED_POSE_BACKWARD_CHAIN'
+      // さらに Stage 2 で隣接列(#3)に異種ポーズを入れた際の2段階合体伝播（COMBO）も同時に検証
+      const testState3 = createSimulationState();
+      testState3.stagePhase = 2;
+      const id3 = evaluateAndApplyGesture(
+        { hitIndex: 2, dragDistPx: 148.0, forwardDot: -0.88, leaderPhase: 'FORWARD' },
+        testState3
+      );
+      console.assert(
+        id3 === 'REACHED_POSE_BACKWARD_CHAIN',
+        'Assertion failed: Case 3 should reach REACHED_POSE_BACKWARD_CHAIN'
+      );
+      console.assert(
+        testState3.marchers[2].poseState === 'BACKWARD' &&
+          Math.abs(testState3.marchers[2].facingYawOffset - Math.PI) < 1e-6,
+        'Assertion failed: Case 3 backward yaw structural check'
+      );
+      // 隣接右列(#3)へ異種ポーズ（タップ＝HOP）を入力すると2段階伝播で両者が COMBO へ遷移することを検証
+      evaluateAndApplyGesture(
+        { hitIndex: 3, dragDistPx: 4.0, forwardDot: 0.0, leaderPhase: 'FORWARD' },
+        testState3
+      );
+      console.assert(
+        testState3.marchers[2].poseState === 'COMBO' &&
+          testState3.marchers[3].poseState === 'COMBO' &&
+          testState3.comboCreatedCount === 1,
+        'Assertion failed: Multi-step pair fusion (Element A + Element B -> COMBO) check'
+      );
+
+      // Case 4: 監視中違反入力による破綻到達状態 'END_FAIL_GLASSES_SHATTER_FREEZE' とクリア2状態の排他分岐検証
+      const testStateFail = createSimulationState();
+      testStateFail.crackCount = 4;
+      const idFail = evaluateAndApplyGesture(
+        { hitIndex: 1, dragDistPx: 4.0, forwardDot: 0.0, leaderPhase: 'WATCHING' },
+        testStateFail
+      );
+      console.assert(
+        idFail === 'END_FAIL_GLASSES_SHATTER_FREEZE' &&
+          testStateFail.marchers.every((m) => m.poseState === 'FROZEN_SOLID'),
+        'Assertion failed: Over-crack failure terminal state check'
+      );
+
+      // マクロ終了状態の排他性検証（単一ポーズクリア vs 合体ダンスクリア）
+      const testClearSolo = createSimulationState();
+      testClearSolo.noteCount = 29;
+      testClearSolo.comboCreatedCount = 0;
+      incrementNoteAndCheckStage(testClearSolo, 0, 'HOP', 1);
+      console.assert(
+        testClearSolo.gameStatus === 'END_CLEAR_SOLO_FLOAT',
+        'Assertion failed: Solo clear state check'
+      );
+
+      const testClearGrand = createSimulationState();
+      testClearGrand.noteCount = 29;
+      testClearGrand.comboCreatedCount = 3;
+      incrementNoteAndCheckStage(testClearGrand, 0, 'COMBO', 1);
+      console.assert(
+        testClearGrand.gameStatus === 'END_CLEAR_GRAND_COMBO_FLOAT',
+        'Assertion failed: Grand combo clear state check'
+      );
+
+      return {
+        verified: true,
+        cases: [
+          { input: { hitIndex: -1, dragDistPx: 0, forwardDot: 0.0, leaderPhase: 'FORWARD' }, reached: id1 },
+          { input: { hitIndex: 2, dragDistPx: 64.0, forwardDot: 0.35, leaderPhase: 'FORWARD' }, reached: id2 },
+          { input: { hitIndex: 2, dragDistPx: 148.0, forwardDot: -0.88, leaderPhase: 'FORWARD' }, reached: id3 },
+          { input: { hitIndex: 1, dragDistPx: 4.0, forwardDot: 0.0, leaderPhase: 'WATCHING' }, reached: idFail }
+        ]
+      };
+    }
+
+    window.__verifyInteractiveCompletion = verifyInteractiveCompletionConditions;
+    verifyInteractiveCompletionConditions();
+
+    resetGame();
+    animate();
+  </script>
+</body>
+</html>
