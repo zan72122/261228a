@@ -1,0 +1,3238 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Eraser Slope 3D</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 35%, #fff8eb 0%, #f3e2c7 60%, #dec49f 100%);
+      touch-action: none;
+    }
+    #stage-wrap {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      touch-action: none;
+    }
+    #game-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+      cursor: grab;
+    }
+    #game-canvas:active {
+      cursor: grabbing;
+    }
+    #hud-controls {
+      position: fixed;
+      top: 16px;
+      right: 16px;
+      display: flex;
+      gap: 12px;
+      z-index: 20;
+      pointer-events: auto;
+    }
+    .icon-btn {
+      width: 54px;
+      height: 54px;
+      border-radius: 50%;
+      border: 3px solid rgba(130, 88, 48, 0.35);
+      background: linear-gradient(180deg, #fffdf9 0%, #f5e6cf 100%);
+      box-shadow: 0 6px 16px rgba(92, 58, 24, 0.22), inset 0 2px 3px rgba(255, 255, 255, 0.9);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: transform 0.14s ease, box-shadow 0.14s ease, background 0.18s ease;
+      touch-action: manipulation;
+    }
+    .icon-btn:hover {
+      transform: translateY(-2px) scale(1.04);
+    }
+    .icon-btn:active {
+      transform: translateY(1px) scale(0.94);
+      box-shadow: 0 3px 8px rgba(92, 58, 24, 0.2);
+    }
+    .icon-btn svg {
+      width: 28px;
+      height: 28px;
+      stroke: #6e4726;
+      fill: none;
+      stroke-width: 2.5;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .icon-btn.muted {
+      background: linear-gradient(180deg, #efe5d8 0%, #dccab2 100%);
+    }
+    .icon-btn.muted svg {
+      stroke: #9e7e60;
+    }
+    #progress-dots {
+      position: fixed;
+      top: 20px;
+      left: 20px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 16px;
+      border-radius: 999px;
+      background: rgba(255, 251, 242, 0.82);
+      border: 2px solid rgba(145, 98, 52, 0.22);
+      box-shadow: 0 4px 14px rgba(85, 52, 20, 0.12);
+      z-index: 15;
+      pointer-events: none;
+    }
+    .stage-cluster {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      padding: 0 4px;
+    }
+    .stage-divider {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: rgba(145, 98, 52, 0.28);
+    }
+    .p-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: rgba(180, 148, 112, 0.32);
+      border: 2px solid rgba(132, 92, 54, 0.35);
+      transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.25s ease, border-color 0.25s ease;
+    }
+    .p-dot.done {
+      background: #ef4b4b;
+      border-color: #b82525;
+      transform: scale(1.12);
+    }
+    .p-dot.current {
+      background: #ffd24c;
+      border-color: #d48817;
+      transform: scale(1.28);
+      box-shadow: 0 0 0 4px rgba(255, 210, 76, 0.35);
+    }
+    .p-flag-icon {
+      width: 18px;
+      height: 18px;
+      margin-left: 4px;
+      stroke: #c78b3c;
+      fill: none;
+      stroke-width: 2.3;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      transition: transform 0.3s ease, stroke 0.3s ease;
+    }
+    .p-flag-icon.reached {
+      stroke: #e53935;
+      fill: #ff6b6b;
+      transform: scale(1.25) rotate(-6deg);
+    }
+    #ornament-tray {
+      position: fixed;
+      bottom: 18px;
+      left: 20px;
+      display: flex;
+      gap: 8px;
+      padding: 9px 14px;
+      border-radius: 999px;
+      background: rgba(255, 251, 242, 0.82);
+      border: 2px solid rgba(145, 98, 52, 0.22);
+      box-shadow: 0 4px 14px rgba(85, 52, 20, 0.12);
+      z-index: 15;
+      pointer-events: none;
+    }
+    .orn-pip {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: rgba(190, 165, 135, 0.26);
+      border: 2px dashed rgba(140, 104, 68, 0.36);
+      transition: transform 0.32s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.25s ease, border 0.25s ease;
+    }
+    .orn-pip.collected {
+      border-style: solid;
+      border-color: #ffffff;
+      transform: scale(1.22);
+      box-shadow: 0 2px 8px rgba(245, 166, 35, 0.45);
+    }
+    @media (max-width: 640px) {
+      .icon-btn {
+        width: 46px;
+        height: 46px;
+      }
+      .icon-btn svg {
+        width: 24px;
+        height: 24px;
+      }
+      #progress-dots {
+        top: 14px;
+        left: 12px;
+        padding: 7px 11px;
+        gap: 5px;
+      }
+      .p-dot {
+        width: 10px;
+        height: 10px;
+      }
+      #ornament-tray {
+        bottom: 12px;
+        left: 12px;
+        padding: 7px 11px;
+      }
+      .orn-pip {
+        width: 15px;
+        height: 15px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="stage-wrap">
+    <canvas id="game-canvas"></canvas>
+  </div>
+
+  <!-- 非言語ドット進行インジケータ（文字・数字ゼロ） -->
+  <div id="progress-dots" aria-hidden="true">
+    <div class="stage-cluster">
+      <div class="p-dot" data-sec="0"></div>
+      <div class="p-dot" data-sec="1"></div>
+      <div class="p-dot" data-sec="2"></div>
+    </div>
+    <div class="stage-divider"></div>
+    <div class="stage-cluster">
+      <div class="p-dot" data-sec="3"></div>
+      <div class="p-dot" data-sec="4"></div>
+      <div class="p-dot" data-sec="5"></div>
+    </div>
+    <div class="stage-divider"></div>
+    <div class="stage-cluster">
+      <div class="p-dot" data-sec="6"></div>
+      <div class="p-dot" data-sec="7"></div>
+      <div class="p-dot" data-sec="8"></div>
+    </div>
+    <svg class="p-flag-icon" id="hud-flag-icon" viewBox="0 0 24 24">
+      <path d="M5 21V4" />
+      <path d="M5 4l13 4-13 4z" />
+    </svg>
+  </div>
+
+  <!-- 非言語・拾った飾りインジケータ（文字・数字ゼロ、全6枠） -->
+  <div id="ornament-tray" aria-hidden="true">
+    <div class="orn-pip" data-orn="0" data-color="#ffbe2e"></div>
+    <div class="orn-pip" data-orn="1" data-color="#ff7eb6"></div>
+    <div class="orn-pip" data-orn="2" data-color="#ff5277"></div>
+    <div class="orn-pip" data-orn="3" data-color="#3cd070"></div>
+    <div class="orn-pip" data-orn="4" data-color="#4aa3ff"></div>
+    <div class="orn-pip" data-orn="5" data-color="#ffa726"></div>
+  </div>
+
+  <!-- 非言語SVGアイコンボタンのみ（文字・数字ゼロ） -->
+  <div id="hud-controls">
+    <button type="button" class="icon-btn" id="btn-mute" aria-label="Audio">
+      <svg id="svg-sound-on" viewBox="0 0 24 24">
+        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="#f3c68f" />
+        <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+        <path d="M18.8 5.8a9 9 0 0 1 0 12.4" />
+      </svg>
+      <svg id="svg-sound-off" viewBox="0 0 24 24" style="display:none;">
+        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="#d3c2ae" />
+        <line x1="22" y1="9" x2="16" y2="15" />
+        <line x1="16" y1="9" x2="22" y2="15" />
+      </svg>
+    </button>
+    <button type="button" class="icon-btn" id="btn-reset" aria-label="Reset">
+      <svg viewBox="0 0 24 24">
+        <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+        <polyline points="3 3 3 8 8 8" />
+      </svg>
+    </button>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script>
+  (function () {
+    'use strict';
+
+    /* =====================================================================
+     * 1. プロシージャルWebAudio効果音（文字なし・外部音源ファイルなし）
+     * ===================================================================== */
+    const SoundEngine = {
+      ctx: null,
+      muted: false,
+      lastScrubTime: 0,
+      lastRollTime: 0,
+
+      unlock: function () {
+        if (!this.ctx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) {
+            this.ctx = new AC();
+          }
+        }
+        if (this.ctx && this.ctx.state === 'suspended') {
+          this.ctx.resume();
+        }
+      },
+
+      playScrub: function (intensity) {
+        if (this.muted || !this.ctx) return;
+        const now = this.ctx.currentTime;
+        if (now - this.lastScrubTime < 0.065) return;
+        this.lastScrubTime = now;
+
+        const dur = 0.075;
+        const bufferSize = Math.floor(this.ctx.sampleRate * dur);
+        const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+          const env = Math.sin((i / bufferSize) * Math.PI);
+          data[i] = (Math.random() * 2 - 1) * env * 0.35;
+        }
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = buffer;
+
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        const pitchOffset = ((Math.sin(now * 26) + 1) * 0.5) * 420;
+        filter.frequency.setValueAtTime(980 + pitchOffset + Math.min(1, intensity) * 260, now);
+        filter.Q.setValueAtTime(3.2, now);
+
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(0.16, now);
+        gain.gain.exponentialRampToValueAtTime(0.008, now + dur);
+
+        noise.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.ctx.destination);
+        noise.start(now);
+
+        // キュキュッというゴムの愛嬌音
+        const squeak = this.ctx.createOscillator();
+        const sqGain = this.ctx.createGain();
+        squeak.type = 'sine';
+        const baseFreq = 580 + ((Math.cos(now * 29) + 1) * 140);
+        squeak.frequency.setValueAtTime(baseFreq, now);
+        squeak.frequency.exponentialRampToValueAtTime(baseFreq * 1.24, now + 0.055);
+        sqGain.gain.setValueAtTime(0.055, now);
+        sqGain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+        squeak.connect(sqGain);
+        sqGain.connect(this.ctx.destination);
+        squeak.start(now);
+        squeak.stop(now + 0.062);
+      },
+
+      playPopErase: function (shavingCount) {
+        if (this.muted || !this.ctx) return;
+        const now = this.ctx.currentTime;
+        const notes = [523.25, 659.25, 783.99];
+        notes.forEach((freq, idx) => {
+          const osc = this.ctx.createOscillator();
+          const g = this.ctx.createGain();
+          osc.type = idx === 2 ? 'triangle' : 'sine';
+          const t0 = now + idx * 0.038;
+          osc.frequency.setValueAtTime(freq, t0);
+          osc.frequency.exponentialRampToValueAtTime(freq * 1.18, t0 + 0.11);
+          g.gain.setValueAtTime(0.15, t0);
+          g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.14);
+          osc.connect(g);
+          g.connect(this.ctx.destination);
+          osc.start(t0);
+          osc.stop(t0 + 0.15);
+        });
+        // 消しカスがポンポン飛び出す小粒音
+        const pops = Math.min(6, shavingCount || 4);
+        for (let i = 0; i < pops; i++) {
+          const osc = this.ctx.createOscillator();
+          const g = this.ctx.createGain();
+          const t0 = now + 0.06 + i * 0.032;
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(420 + i * 55, t0);
+          osc.frequency.exponentialRampToValueAtTime(260 + i * 35, t0 + 0.05);
+          g.gain.setValueAtTime(0.045, t0);
+          g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.055);
+          osc.connect(g);
+          g.connect(this.ctx.destination);
+          osc.start(t0);
+          osc.stop(t0 + 0.06);
+        }
+      },
+
+      playRollTick: function (speedRatio) {
+        if (this.muted || !this.ctx) return;
+        const now = this.ctx.currentTime;
+        const interval = Math.max(0.055, 0.13 - speedRatio * 0.06);
+        if (now - this.lastRollTime < interval) return;
+        this.lastRollTime = now;
+
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'triangle';
+        const f = 220 + Math.random() * 65 + speedRatio * 90;
+        osc.frequency.setValueAtTime(f, now);
+        osc.frequency.exponentialRampToValueAtTime(f * 0.72, now + 0.035);
+        g.gain.setValueAtTime(0.055, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+        osc.connect(g);
+        g.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.045);
+      },
+
+      playOrnamentChime: function () {
+        if (this.muted || !this.ctx) return;
+        const now = this.ctx.currentTime;
+        const arp = [783.99, 987.77, 1174.66, 1567.98];
+        arp.forEach((f, i) => {
+          const osc = this.ctx.createOscillator();
+          const g = this.ctx.createGain();
+          osc.type = 'sine';
+          const t0 = now + i * 0.055;
+          osc.frequency.setValueAtTime(f, t0);
+          g.gain.setValueAtTime(0.14, t0);
+          g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.34);
+          osc.connect(g);
+          g.connect(this.ctx.destination);
+          osc.start(t0);
+          osc.stop(t0 + 0.35);
+        });
+      },
+
+      playSpringBoing: function () {
+        if (this.muted || !this.ctx) return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(210, now);
+        osc.frequency.exponentialRampToValueAtTime(640, now + 0.18);
+        osc.frequency.exponentialRampToValueAtTime(460, now + 0.28);
+        osc.frequency.exponentialRampToValueAtTime(720, now + 0.38);
+        g.gain.setValueAtTime(0.18, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+        osc.connect(g);
+        g.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.44);
+      },
+
+      playSnagWobble: function () {
+        if (this.muted || !this.ctx) return;
+        const now = this.ctx.currentTime;
+        const notes = [330, 277.18];
+        notes.forEach((f, i) => {
+          const osc = this.ctx.createOscillator();
+          const g = this.ctx.createGain();
+          osc.type = 'triangle';
+          const t0 = now + i * 0.09;
+          osc.frequency.setValueAtTime(f, t0);
+          g.gain.setValueAtTime(0.12, t0);
+          g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.11);
+          osc.connect(g);
+          g.connect(this.ctx.destination);
+          osc.start(t0);
+          osc.stop(t0 + 0.12);
+        });
+      },
+
+      playGoalFanfare: function () {
+        if (this.muted || !this.ctx) return;
+        const now = this.ctx.currentTime;
+        const melody = [
+          { f: 523.25, t: 0.00, d: 0.16 },
+          { f: 659.25, t: 0.14, d: 0.16 },
+          { f: 783.99, t: 0.28, d: 0.16 },
+          { f: 1046.50, t: 0.44, d: 0.46 },
+          { f: 880.00, t: 0.64, d: 0.18 },
+          { f: 1046.50, t: 0.82, d: 0.65 }
+        ];
+        melody.forEach((n) => {
+          const osc = this.ctx.createOscillator();
+          const g = this.ctx.createGain();
+          osc.type = 'triangle';
+          const t0 = now + n.t;
+          osc.frequency.setValueAtTime(n.f, t0);
+          g.gain.setValueAtTime(0.16, t0);
+          g.gain.exponentialRampToValueAtTime(0.001, t0 + n.d);
+          osc.connect(g);
+          g.connect(this.ctx.destination);
+          osc.start(t0);
+          osc.stop(t0 + n.d + 0.02);
+        });
+      }
+    };
+
+    /* =====================================================================
+     * 2. 核の指示文に完全準拠したコース物量・3段階・全9区間・飾り6個定義
+     * ===================================================================== */
+    const BALL_RADIUS = 0.36;
+    const PAD_HIT_RADIUS = 1.08;
+
+    const GOAL_PLAZA_POS = { x: 7.45, y: 0.36, z: 2.90 };
+    const GOAL_BALL_STOP_POS = { x: 6.48, y: 0.36, z: 2.90 };
+
+    /*
+     * 第1段階：第1〜3区間（一本坂と最初の二択足場｜本流消しカス 4+4+4 = 12粒｜飾り 2個）
+     * 第2段階：第4〜6区間（重なり足場と3択・寄り道の谷｜本流消しカス 5+5+6 = +16 → 累計28粒｜飾り 3個）
+     * 第3段階：第7〜9区間（厚塗り色鉛筆足場と最終スロープ｜本流消しカス 6+7+8 = +21 → 累計49粒｜飾り 1個、計6個）
+     */
+    const COURSE_SECTIONS = [
+      // --- 第1段階（区間1〜3） ---
+      {
+        index: 0,
+        stage: 1,
+        center: { x: -7.10, y: 3.90, z: -3.50 },
+        platformSize: { w: 2.2, d: 2.0 },
+        bookColor: 0x7cb9e8,
+        pads: [
+          {
+            id: 'sec1_main',
+            role: 'main',
+            pos: { x: -5.92, y: 4.02, z: -3.50 },
+            rotY: Math.PI * 0.5,
+            length: 1.45,
+            thickness: 0.16,
+            layers: 1,
+            color: 0x5c6470,
+            requiredRub: 0.82,
+            shavings: 4
+          }
+        ],
+        mainPath: [
+          { x: -5.85, y: 3.90, z: -3.50 },
+          { x: -4.55, y: 3.66, z: -3.50 },
+          { x: -3.20, y: 3.45, z: -3.50 }
+        ],
+        valley: null
+      },
+      {
+        index: 1,
+        stage: 1,
+        center: { x: -3.20, y: 3.45, z: -3.50 },
+        platformSize: { w: 2.3, d: 2.1 },
+        bookColor: 0xf6c28b,
+        pads: [
+          {
+            id: 'sec2_main',
+            role: 'main',
+            pos: { x: -1.98, y: 3.57, z: -3.50 },
+            rotY: Math.PI * 0.5,
+            length: 1.42,
+            thickness: 0.16,
+            layers: 1,
+            color: 0xe66c40,
+            requiredRub: 0.85,
+            shavings: 4
+          },
+          {
+            id: 'sec2_valley',
+            role: 'valley',
+            pos: { x: -3.20, y: 3.57, z: -2.38 },
+            rotY: 0,
+            length: 1.42,
+            thickness: 0.16,
+            layers: 1,
+            color: 0xf5b82e,
+            requiredRub: 0.85,
+            shavings: 4
+          }
+        ],
+        mainPath: [
+          { x: -1.90, y: 3.45, z: -3.50 },
+          { x: -0.65, y: 3.22, z: -3.50 },
+          { x: 0.65, y: 3.00, z: -3.50 }
+        ],
+        valley: {
+          id: 'valley_1',
+          ornamentIndex: 0,
+          ornamentType: 'star',
+          ornamentColor: 0xffbe2e,
+          ornamentPos: { x: -3.20, y: 2.86, z: -1.68 },
+          pocketPos: { x: -3.20, y: 2.52, z: -0.95 },
+          exitPadPos: { x: -2.18, y: 2.64, z: -1.18 },
+          entryPath: [
+            { x: -3.20, y: 3.42, z: -2.35 },
+            { x: -3.20, y: 2.86, z: -1.68 },
+            { x: -3.20, y: 2.52, z: -0.95 }
+          ],
+          returnPath: [
+            { x: -3.20, y: 2.52, z: -0.95 },
+            { x: -1.45, y: 3.38, z: -2.15 },
+            { x: 0.65, y: 3.00, z: -3.50 }
+          ]
+        }
+      },
+      {
+        index: 2,
+        stage: 1,
+        center: { x: 0.65, y: 3.00, z: -3.50 },
+        platformSize: { w: 2.3, d: 2.1 },
+        bookColor: 0xa5d6a7,
+        pads: [
+          {
+            id: 'sec3_main',
+            role: 'main',
+            pos: { x: 1.85, y: 3.12, z: -3.10 },
+            rotY: Math.PI * 0.36,
+            length: 1.45,
+            thickness: 0.16,
+            layers: 1,
+            color: 0x5c6470,
+            requiredRub: 0.85,
+            shavings: 4
+          },
+          {
+            id: 'sec3_valley',
+            role: 'valley',
+            pos: { x: 0.65, y: 3.12, z: -4.62 },
+            rotY: 0,
+            length: 1.42,
+            thickness: 0.16,
+            layers: 1,
+            color: 0xff7eb6,
+            requiredRub: 0.85,
+            shavings: 4
+          }
+        ],
+        mainPath: [
+          { x: 1.92, y: 2.98, z: -3.02 },
+          { x: 3.65, y: 2.76, z: -1.85 },
+          { x: 4.35, y: 2.55, z: -0.45 }
+        ],
+        valley: {
+          id: 'valley_2',
+          ornamentIndex: 1,
+          ornamentType: 'flower',
+          ornamentColor: 0xff7eb6,
+          ornamentPos: { x: 1.85, y: 2.58, z: -5.05 },
+          pocketPos: { x: 3.10, y: 2.24, z: -5.10 },
+          exitPadPos: { x: 3.72, y: 2.36, z: -4.25 },
+          entryPath: [
+            { x: 0.65, y: 2.96, z: -4.65 },
+            { x: 1.85, y: 2.58, z: -5.05 },
+            { x: 3.10, y: 2.24, z: -5.10 }
+          ],
+          returnPath: [
+            { x: 3.10, y: 2.24, z: -5.10 },
+            { x: 4.15, y: 3.05, z: -2.75 },
+            { x: 4.35, y: 2.55, z: -0.45 }
+          ]
+        }
+      },
+
+      // --- 第2段階（区間4〜6：重なり足場と3択・寄り道の谷コース） ---
+      {
+        index: 3,
+        stage: 2,
+        center: { x: 4.35, y: 2.55, z: -0.45 },
+        platformSize: { w: 2.4, d: 2.2 },
+        bookColor: 0xffab91,
+        pads: [
+          {
+            id: 'sec4_main',
+            role: 'main',
+            pos: { x: 3.10, y: 2.69, z: -0.45 },
+            rotY: Math.PI * 0.5,
+            length: 1.48,
+            thickness: 0.16,
+            layers: 2, // 2段重ね足場
+            color: 0xd95f3b,
+            requiredRub: 0.95,
+            shavings: 5
+          },
+          {
+            id: 'sec4_valley',
+            role: 'valley',
+            pos: { x: 5.48, y: 2.67, z: 0.32 },
+            rotY: -Math.PI * 0.25,
+            length: 1.42,
+            thickness: 0.16,
+            layers: 1,
+            color: 0xff5277,
+            requiredRub: 0.90,
+            shavings: 5
+          }
+        ],
+        mainPath: [
+          { x: 3.02, y: 2.55, z: -0.45 },
+          { x: 1.72, y: 2.32, z: -0.45 },
+          { x: 0.40, y: 2.10, z: -0.45 }
+        ],
+        valley: {
+          id: 'valley_3',
+          ornamentIndex: 2,
+          ornamentType: 'heart',
+          ornamentColor: 0xff5277,
+          ornamentPos: { x: 5.88, y: 2.08, z: 1.05 },
+          pocketPos: { x: 6.15, y: 1.72, z: 1.78 },
+          exitPadPos: { x: 5.15, y: 1.84, z: 1.75 },
+          entryPath: [
+            { x: 5.50, y: 2.50, z: 0.38 },
+            { x: 5.88, y: 2.08, z: 1.05 },
+            { x: 6.15, y: 1.72, z: 1.78 }
+          ],
+          returnPath: [
+            { x: 6.15, y: 1.72, z: 1.78 },
+            { x: 3.25, y: 2.75, z: 0.72 },
+            { x: 0.40, y: 2.10, z: -0.45 }
+          ]
+        }
+      },
+      {
+        index: 4,
+        stage: 2,
+        center: { x: 0.40, y: 2.10, z: -0.45 },
+        platformSize: { w: 2.5, d: 2.3 },
+        bookColor: 0xce93d8,
+        pads: [
+          {
+            id: 'sec5_main',
+            role: 'main',
+            pos: { x: -0.78, y: 2.22, z: -0.45 },
+            rotY: Math.PI * 0.5,
+            length: 1.46,
+            thickness: 0.17,
+            layers: 1,
+            color: 0xe87a3d,
+            requiredRub: 0.90,
+            shavings: 5
+          },
+          {
+            id: 'sec5_valley',
+            role: 'valley',
+            pos: { x: 0.40, y: 2.22, z: 0.70 },
+            rotY: 0,
+            length: 1.44,
+            thickness: 0.17,
+            layers: 1,
+            color: 0x3cd070,
+            requiredRub: 0.90,
+            shavings: 5
+          },
+          {
+            id: 'sec5_outer',
+            role: 'outer',
+            pos: { x: 0.40, y: 2.22, z: -1.56 },
+            rotY: 0,
+            length: 1.36,
+            thickness: 0.16,
+            layers: 1,
+            color: 0x9fa8da,
+            requiredRub: 0.90,
+            shavings: 2
+          }
+        ],
+        mainPath: [
+          { x: -0.85, y: 2.10, z: -0.45 },
+          { x: -2.20, y: 1.88, z: -0.45 },
+          { x: -3.55, y: 1.68, z: -0.45 }
+        ],
+        valley: {
+          id: 'valley_4',
+          ornamentIndex: 3,
+          ornamentType: 'clover',
+          ornamentColor: 0x3cd070,
+          ornamentPos: { x: 0.40, y: 1.68, z: 1.38 },
+          pocketPos: { x: 0.40, y: 1.30, z: 2.05 },
+          exitPadPos: { x: -0.62, y: 1.42, z: 1.85 },
+          entryPath: [
+            { x: 0.40, y: 2.05, z: 0.74 },
+            { x: 0.40, y: 1.68, z: 1.38 },
+            { x: 0.40, y: 1.30, z: 2.05 }
+          ],
+          returnPath: [
+            { x: 0.40, y: 1.30, z: 2.05 },
+            { x: -1.75, y: 2.26, z: 0.85 },
+            { x: -3.55, y: 1.68, z: -0.45 }
+          ]
+        }
+      },
+      {
+        index: 5,
+        stage: 2,
+        center: { x: -3.55, y: 1.68, z: -0.45 },
+        platformSize: { w: 2.5, d: 2.3 },
+        bookColor: 0x80cbc4,
+        pads: [
+          {
+            id: 'sec6_main',
+            role: 'main',
+            pos: { x: -3.55, y: 1.81, z: 0.74 },
+            rotY: 0,
+            length: 1.48,
+            thickness: 0.17,
+            layers: 2,
+            color: 0xe56b38,
+            requiredRub: 0.95,
+            shavings: 6
+          },
+          {
+            id: 'sec6_valley',
+            role: 'valley',
+            pos: { x: -4.76, y: 1.80, z: -0.45 },
+            rotY: Math.PI * 0.5,
+            length: 1.44,
+            thickness: 0.17,
+            layers: 1,
+            color: 0x4aa3ff,
+            requiredRub: 0.90,
+            shavings: 5
+          },
+          {
+            id: 'sec6_outer',
+            role: 'outer',
+            pos: { x: -3.55, y: 1.80, z: -1.56 },
+            rotY: 0,
+            length: 1.36,
+            thickness: 0.16,
+            layers: 1,
+            color: 0xb39ddb,
+            requiredRub: 0.90,
+            shavings: 2
+          }
+        ],
+        mainPath: [
+          { x: -3.55, y: 1.65, z: 0.82 },
+          { x: -3.68, y: 1.46, z: 1.88 },
+          { x: -3.80, y: 1.28, z: 2.90 }
+        ],
+        valley: {
+          id: 'valley_5',
+          ornamentIndex: 4,
+          ornamentType: 'gem',
+          ornamentColor: 0x4aa3ff,
+          ornamentPos: { x: -5.55, y: 1.26, z: -0.45 },
+          pocketPos: { x: -6.35, y: 0.92, z: -0.45 },
+          exitPadPos: { x: -6.10, y: 1.04, z: 0.56 },
+          entryPath: [
+            { x: -4.82, y: 1.64, z: -0.45 },
+            { x: -5.55, y: 1.26, z: -0.45 },
+            { x: -6.35, y: 0.92, z: -0.45 }
+          ],
+          returnPath: [
+            { x: -6.35, y: 0.92, z: -0.45 },
+            { x: -5.20, y: 1.88, z: 1.35 },
+            { x: -3.80, y: 1.28, z: 2.90 }
+          ]
+        }
+      },
+
+      // --- 第3段階（区間7〜9：厚塗り色鉛筆足場と消しカスだらけの最終スロープ → ゴール旗） ---
+      {
+        index: 6,
+        stage: 3,
+        center: { x: -3.80, y: 1.28, z: 2.90 },
+        platformSize: { w: 2.5, d: 2.3 },
+        bookColor: 0xffe082,
+        pads: [
+          {
+            id: 'sec7_main',
+            role: 'main',
+            pos: { x: -2.55, y: 1.43, z: 2.90 },
+            rotY: Math.PI * 0.5,
+            length: 1.54,
+            thickness: 0.23,
+            layers: 3, // 厚塗り色鉛筆束
+            color: 0xec407a,
+            requiredRub: 1.22,
+            shavings: 6
+          },
+          {
+            id: 'sec7_valley',
+            role: 'valley',
+            pos: { x: -3.80, y: 1.43, z: 4.06 },
+            rotY: 0,
+            length: 1.50,
+            thickness: 0.22,
+            layers: 2,
+            color: 0xffa726,
+            requiredRub: 1.15,
+            shavings: 6
+          }
+        ],
+        mainPath: [
+          { x: -2.48, y: 1.28, z: 2.90 },
+          { x: -1.25, y: 1.10, z: 2.90 },
+          { x: 0.00, y: 0.94, z: 2.90 }
+        ],
+        valley: {
+          id: 'valley_6',
+          ornamentIndex: 5,
+          ornamentType: 'crown',
+          ornamentColor: 0xffa726,
+          ornamentPos: { x: -3.30, y: 0.86, z: 4.82 },
+          pocketPos: { x: -2.25, y: 0.52, z: 5.20 },
+          exitPadPos: { x: -1.28, y: 0.64, z: 4.80 },
+          entryPath: [
+            { x: -3.80, y: 1.24, z: 4.12 },
+            { x: -3.30, y: 0.86, z: 4.82 },
+            { x: -2.25, y: 0.52, z: 5.20 }
+          ],
+          returnPath: [
+            { x: -2.25, y: 0.52, z: 5.20 },
+            { x: -0.95, y: 1.56, z: 4.10 },
+            { x: 0.00, y: 0.94, z: 2.90 }
+          ]
+        }
+      },
+      {
+        index: 7,
+        stage: 3,
+        center: { x: 0.00, y: 0.94, z: 2.90 },
+        platformSize: { w: 2.5, d: 2.3 },
+        bookColor: 0x90caf9,
+        pads: [
+          {
+            id: 'sec8_main',
+            role: 'main',
+            pos: { x: 1.25, y: 1.09, z: 2.90 },
+            rotY: Math.PI * 0.5,
+            length: 1.56,
+            thickness: 0.24,
+            layers: 3,
+            color: 0x26a69a,
+            requiredRub: 1.28,
+            shavings: 7
+          },
+          {
+            id: 'sec8_outer_n',
+            role: 'outer',
+            pos: { x: 0.00, y: 1.07, z: 1.78 },
+            rotY: 0,
+            length: 1.38,
+            thickness: 0.18,
+            layers: 2,
+            color: 0xab47bc,
+            requiredRub: 1.05,
+            shavings: 3
+          },
+          {
+            id: 'sec8_outer_s',
+            role: 'outer',
+            pos: { x: 0.00, y: 1.07, z: 4.02 },
+            rotY: 0,
+            length: 1.38,
+            thickness: 0.18,
+            layers: 2,
+            color: 0x7e57c2,
+            requiredRub: 1.05,
+            shavings: 3
+          }
+        ],
+        mainPath: [
+          { x: 1.32, y: 0.94, z: 2.90 },
+          { x: 2.45, y: 0.78, z: 2.90 },
+          { x: 3.55, y: 0.64, z: 2.90 }
+        ],
+        valley: null
+      },
+      {
+        index: 8,
+        stage: 3,
+        center: { x: 3.55, y: 0.64, z: 2.90 },
+        platformSize: { w: 2.6, d: 2.4 },
+        bookColor: 0xf48fb1,
+        pads: [
+          {
+            id: 'sec9_main',
+            role: 'main',
+            pos: { x: 4.82, y: 0.80, z: 2.90 },
+            rotY: Math.PI * 0.5,
+            length: 1.66,
+            thickness: 0.26,
+            layers: 3, // 最終特大厚塗り色鉛筆ゲート（8粒）
+            color: 0xff7043,
+            requiredRub: 1.35,
+            shavings: 8
+          }
+        ],
+        mainPath: [
+          { x: 4.90, y: 0.64, z: 2.90 },
+          { x: 5.72, y: 0.48, z: 2.90 },
+          { x: GOAL_BALL_STOP_POS.x, y: GOAL_BALL_STOP_POS.y, z: GOAL_BALL_STOP_POS.z }
+        ],
+        valley: null,
+        isFinale: true
+      }
+    ];
+
+    /* =====================================================================
+     * 3. 入力変数に基づく純粋状態遷移評価エンジン（モック禁止・分岐検証対応）
+     * ===================================================================== */
+    function evaluateFootholdStroke(input, sectionSnapshot) {
+      const gestureType = input.gestureType || 'DRAG_ERASE';
+      const sx = Number(input.strokeX);
+      const sz = Number(input.strokeZ);
+      const rubDist = Number(input.rubDistance || 0);
+
+      // 谷ポケット待機中のタップ／出口消去分岐
+      if (sectionSnapshot.ballMode === 'IN_VALLEY_POCKET' && sectionSnapshot.valley) {
+        const sp = sectionSnapshot.valley.pocketPos;
+        const ep = sectionSnapshot.valley.exitPadPos;
+        const distSpring = Math.hypot(sx - sp.x, sz - sp.z);
+        const distExit = Math.hypot(sx - ep.x, sz - ep.z);
+        if (
+          (gestureType === 'TAP' && distSpring <= 1.45) ||
+          (gestureType === 'DRAG_ERASE' && distExit <= 1.15 && rubDist >= 0.45)
+        ) {
+          return {
+            terminalStateId: 'STATE_VALLEY_RETURN_LAUNCH',
+            matchedPadId: 'valley_exit',
+            conditionFormula: "(gestureType === 'TAP' && distSpring <= 1.45) || (distExit <= 1.15 && rubDistance >= 0.45)",
+            evaluatedMetrics: { distSpring: Number(distSpring.toFixed(3)), distExit: Number(distExit.toFixed(3)), rubDistance: rubDist },
+            shavingsSpawned: gestureType === 'DRAG_ERASE' ? 3 : 0,
+            sectionAdvances: true,
+            nextBallMode: 'SPRING_RETURNING_TO_MAIN',
+            nextAvailableActions: ['DRAG_ERASE_MAIN_PAD', 'DRAG_ERASE_VALLEY_PAD', 'ORBIT_CAMERA']
+          };
+        }
+      }
+
+      // くぼみ引っかかり中のボール救済タップ
+      if (sectionSnapshot.ballMode === 'SNAGGED_IN_NOTCH' && gestureType === 'TAP') {
+        const distBall = Math.hypot(sx - sectionSnapshot.ballPos.x, sz - sectionSnapshot.ballPos.z);
+        if (distBall <= 1.25) {
+          return {
+            terminalStateId: 'STATE_NUDGE_RECOVERED',
+            matchedPadId: null,
+            conditionFormula: "ballMode === 'SNAGGED_IN_NOTCH' && gestureType === 'TAP' && distBall <= 1.25",
+            evaluatedMetrics: { distBall: Number(distBall.toFixed(3)) },
+            shavingsSpawned: 0,
+            sectionAdvances: false,
+            nextBallMode: 'REST_ON_FOOTHOLD',
+            nextAvailableActions: ['DRAG_ERASE_MAIN_PAD', 'DRAG_ERASE_VALLEY_PAD', 'ORBIT_CAMERA']
+          };
+        }
+      }
+
+      // アクティブな足場との最短距離を検索
+      let nearestPad = null;
+      let nearestPadDist = Infinity;
+      for (let i = 0; i < sectionSnapshot.pads.length; i++) {
+        const p = sectionSnapshot.pads[i];
+        if (p.status === 'ERASED') continue;
+        const d = Math.hypot(sx - p.pos.x, sz - p.pos.z);
+        if (d < nearestPadDist) {
+          nearestPadDist = d;
+          nearestPad = p;
+        }
+      }
+
+      const effectiveRemainingRub = nearestPad
+        ? Math.max(0.25, nearestPad.requiredRub - (nearestPad.accumulatedRub || 0))
+        : Infinity;
+
+      // 分岐1：目標不成立状態（自動補正なし・空振りまたは浅こすり段差引っかかり）
+      if (!nearestPad || nearestPadDist > PAD_HIT_RADIUS || rubDist < effectiveRemainingRub || nearestPad.role === 'outer') {
+        const isOnPadPartial = Boolean(nearestPad && nearestPadDist <= PAD_HIT_RADIUS && rubDist < effectiveRemainingRub);
+        const isOuterTrap = Boolean(nearestPad && nearestPadDist <= PAD_HIT_RADIUS && nearestPad.role === 'outer' && rubDist >= effectiveRemainingRub);
+        const spawned = isOuterTrap ? nearestPad.shavings : (isOnPadPartial ? 2 : 1);
+        return {
+          terminalStateId: 'STATE_SNAGGED_OR_WHIFF',
+          matchedPadId: nearestPad && nearestPadDist <= PAD_HIT_RADIUS ? nearestPad.id : null,
+          subReason: isOuterTrap ? 'OUTER_DEADEND_SNAG' : (isOnPadPartial ? 'SHALLOW_NOTCH_SNAG' : 'OFF_TARGET_WHIFF'),
+          conditionFormula: 'nearestPadDist > 1.08 || rubDistance < effectiveRemainingRub || nearestPad.role === "outer"',
+          evaluatedMetrics: {
+            nearestPadId: nearestPad ? nearestPad.id : null,
+            nearestPadRole: nearestPad ? nearestPad.role : null,
+            nearestPadDist: Number(nearestPadDist.toFixed(3)),
+            rubDistance: Number(rubDist.toFixed(3)),
+            requiredRub: nearestPad ? nearestPad.requiredRub : null
+          },
+          shavingsSpawned: spawned,
+          sectionAdvances: false,
+          padBecomesNotched: isOnPadPartial || isOuterTrap,
+          nextBallMode: (isOnPadPartial || isOuterTrap) ? 'SNAGGED_IN_NOTCH' : 'WHIFF_WOBBLE',
+          structuralChanges: {
+            visualComposition: '足場は完全消滅せず欠け段差3Dメッシュ(notchMesh)とボール頭上の3Dぷるぷる救済リングが出現し、少量の消しカス(1〜2粒)のみ発生。次区間への赤リボン延伸・飾り移動は非発生',
+            physicalLogicalStatus: '自動前進補正なし(sectionAdvances = false, currentSection据え置き)、pad.status = "NOTCHED"、ball.mode = "SNAGGED_IN_NOTCH" でくぼみに停止',
+            nextAvailableActions: ['DRAG_FINISH_NOTCHED_PAD', 'TAP_NUDGE_BALL', 'ORBIT_CAMERA']
+          },
+          nextAvailableActions: ['DRAG_FINISH_NOTCHED_PAD', 'TAP_NUDGE_BALL', 'ORBIT_CAMERA']
+        };
+      }
+
+      // 分岐2：目標成立状態②（別側足場消去 → 別の谷へ転がり3D飾り回収＆バネ定規待機）
+      if (nearestPad.role === 'valley') {
+        return {
+          terminalStateId: 'STATE_VALLEY_DETOUR_ORNAMENT',
+          matchedPadId: nearestPad.id,
+          conditionFormula: 'nearestPad.role === "valley" && nearestPadDist <= 1.08 && rubDistance >= effectiveRemainingRub',
+          evaluatedMetrics: {
+            nearestPadId: nearestPad.id,
+            nearestPadRole: nearestPad.role,
+            nearestPadDist: Number(nearestPadDist.toFixed(3)),
+            rubDistance: Number(rubDist.toFixed(3)),
+            requiredRub: nearestPad.requiredRub
+          },
+          shavingsSpawned: nearestPad.shavings,
+          sectionAdvances: false,
+          ornamentCollectedIndex: sectionSnapshot.valley ? sectionSnapshot.valley.ornamentIndex : null,
+          nextBallMode: 'IN_VALLEY_POCKET',
+          structuralChanges: {
+            visualComposition: '別側3D足場メッシュが消滅し机面に白い消え跡3Dデカール生成、コース端へ3D消しカス(' + nearestPad.shavings + '粒)が積層、谷ルートへ大回りする3D赤リボン走行軌跡が生成、谷の3D飾りがゴール旗台座ソケットへ移動装着され、谷底3Dバネ定規に発光ジャンプビーコンが出現',
+            physicalLogicalStatus: 'valleyPad.status = "ERASED"、ball.mode = "IN_VALLEY_POCKET"、collectedOrnaments が +1 更新、springRuler.status = "ARMED"',
+            nextAvailableActions: ['TAP_VALLEY_SPRING_RULER', 'DRAG_ERASE_VALLEY_EXIT', 'ORBIT_CAMERA']
+          },
+          nextAvailableActions: ['TAP_VALLEY_SPRING_RULER', 'DRAG_ERASE_VALLEY_EXIT', 'ORBIT_CAMERA']
+        };
+      }
+
+      // 分岐3：目標成立状態①（本流足場消去 → 正面スロープ前進、第9区間ではゴール旗前停止）
+      const isGoalFinale = Boolean(sectionSnapshot.isFinale);
+      const reachedStateId = isGoalFinale ? 'STATE_GOAL_FLAG_STOP' : 'STATE_MAIN_SLOPE_ADVANCE';
+      const nextActions = isGoalFinale
+        ? ['DRAG_SWEEP_SHAVINGS', 'TAP_RESET_BUTTON', 'ORBIT_CAMERA']
+        : ['DRAG_ERASE_MAIN_PAD', 'DRAG_ERASE_VALLEY_PAD', 'ORBIT_CAMERA'];
+
+      return {
+        terminalStateId: reachedStateId,
+        matchedPadId: nearestPad.id,
+        conditionFormula: 'nearestPad.role === "main" && nearestPadDist <= 1.08 && rubDistance >= effectiveRemainingRub',
+        evaluatedMetrics: {
+          nearestPadId: nearestPad.id,
+          nearestPadRole: nearestPad.role,
+          nearestPadDist: Number(nearestPadDist.toFixed(3)),
+          rubDistance: Number(rubDist.toFixed(3)),
+          requiredRub: nearestPad.requiredRub
+        },
+        shavingsSpawned: nearestPad.shavings,
+        sectionAdvances: true,
+        isGoalFinale: isGoalFinale,
+        nextBallMode: isGoalFinale ? 'GOAL_STOPPED' : 'REST_ON_FOOTHOLD',
+        structuralChanges: {
+          visualComposition: isGoalFinale
+            ? '最終厚塗り3D足場が消滅し8粒の3D消しカスが飛び出して机上が消しカスで満杯になり、最終スロープからゴール旗前まで3D赤リボン軌跡が到達、ゴール旗が祝福揺動し全消しカスが紙吹雪バウンドする'
+            : '本流3D足場メッシュが消滅し机面に白い消え跡3Dデカール生成、コース端へ3D消しカス(' + nearestPad.shavings + '粒)が物理積層し、次区間までの正面スロープに沿った3D赤リボン走行軌跡メッシュが延伸生成される',
+          physicalLogicalStatus: isGoalFinale
+            ? 'mainPad.status = "ERASED"、ball.mode = "GOAL_STOPPED"、goalFlag.status = "CELEBRATION_WAVING"'
+            : 'mainPad.status = "ERASED"、sectionAdvances = true (currentSection + 1 進行)、ball.mode = "REST_ON_FOOTHOLD"',
+          nextAvailableActions: nextActions
+        },
+        nextAvailableActions: nextActions
+      };
+    }
+
+    /* =====================================================================
+     * 4. プロシージャル文字なしテクスチャ生成（木目・ノート柄・定規目盛り線・消しゴム柄）
+     * ===================================================================== */
+    function createWoodTexture() {
+      const c = document.createElement('canvas');
+      c.width = 512;
+      c.height = 512;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#c58f56';
+      ctx.fillRect(0, 0, 512, 512);
+      for (let i = 0; i < 90; i++) {
+        const y = (i / 90) * 512;
+        ctx.strokeStyle = i % 2 === 0 ? 'rgba(176, 123, 69, 0.16)' : 'rgba(245, 216, 178, 0.18)';
+        ctx.lineWidth = 2 + (i % 5);
+        ctx.beginPath();
+        for (let x = 0; x <= 512; x += 32) {
+          const wy = y + Math.sin(x * 0.02 + i * 0.7) * 5;
+          if (x === 0) ctx.moveTo(x, wy);
+          else ctx.lineTo(x, wy);
+        }
+        ctx.stroke();
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.encoding = THREE.sRGBEncoding;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(3, 2);
+      return tex;
+    }
+
+    function createRulerTexture() {
+      // 定規の目盛り線のみ（文字・数字ゼロ！）
+      const c = document.createElement('canvas');
+      c.width = 512;
+      c.height = 128;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#f3cf98';
+      ctx.fillRect(0, 0, 512, 128);
+      ctx.fillStyle = 'rgba(212, 155, 78, 0.25)';
+      ctx.fillRect(0, 0, 512, 18);
+
+      ctx.strokeStyle = 'rgba(110, 68, 30, 0.55)';
+      for (let i = 1; i < 32; i++) {
+        const x = (i / 32) * 512;
+        const h = i % 4 === 0 ? 28 : 15;
+        ctx.lineWidth = i % 4 === 0 ? 3 : 2;
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, h);
+        ctx.stroke();
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.encoding = THREE.sRGBEncoding;
+      return tex;
+    }
+
+    function createEraserSleeveTexture() {
+      // 青・白・黄色の幾何学ストライプと星マークのみ（文字・数字ゼロ！）
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 256;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#2d8cf0';
+      ctx.fillRect(0, 0, 256, 256);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 26, 256, 30);
+      ctx.fillRect(0, 200, 256, 30);
+      ctx.fillStyle = '#ffd54f';
+      ctx.fillRect(0, 64, 256, 14);
+      ctx.fillRect(0, 178, 256, 14);
+
+      // 中央に星アイコン
+      ctx.fillStyle = '#fff59d';
+      const cx = 128, cy = 128, spikes = 5, outerR = 32, innerR = 15;
+      ctx.beginPath();
+      for (let i = 0; i < spikes * 2; i++) {
+        const r = i % 2 === 0 ? outerR : innerR;
+        const a = (i * Math.PI) / spikes - Math.PI * 0.5;
+        const px = cx + Math.cos(a) * r;
+        const py = cy + Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      const tex = new THREE.CanvasTexture(c);
+      tex.encoding = THREE.sRGBEncoding;
+      return tex;
+    }
+
+    function createNotebookPatternTexture(hexColor) {
+      // 水玉＆チェックの表紙テクスチャ（文字・数字ゼロ！）
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 256;
+      const ctx = c.getContext('2d');
+      const col = new THREE.Color(hexColor);
+      ctx.fillStyle = '#' + col.getHexString();
+      ctx.fillRect(0, 0, 256, 256);
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+      for (let y = 24; y < 256; y += 48) {
+        for (let x = 24; x < 256; x += 48) {
+          ctx.beginPath();
+          ctx.arc(x, y, 7, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.10)';
+      ctx.fillRect(0, 0, 26, 256);
+      const tex = new THREE.CanvasTexture(c);
+      tex.encoding = THREE.sRGBEncoding;
+      return tex;
+    }
+
+    function createStudioEnvMap(renderer) {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      pmrem.compileEquirectangularShader();
+      const envScene = new THREE.Scene();
+      envScene.background = new THREE.Color(0x5c4634);
+
+      const floorM = new THREE.Mesh(
+        new THREE.PlaneGeometry(40, 40),
+        new THREE.MeshBasicMaterial({ color: 0x3b2819, side: THREE.DoubleSide })
+      );
+      floorM.rotation.x = Math.PI * 0.5;
+      floorM.position.y = -6;
+      envScene.add(floorM);
+
+      const panelMat1 = new THREE.MeshBasicMaterial({ color: 0xfff6e8, side: THREE.DoubleSide });
+      const p1 = new THREE.Mesh(new THREE.PlaneGeometry(13, 9), panelMat1);
+      p1.position.set(-6, 11, 6);
+      p1.lookAt(0, 0, 0);
+      envScene.add(p1);
+
+      const panelMat2 = new THREE.MeshBasicMaterial({ color: 0xffd699, side: THREE.DoubleSide });
+      const p2 = new THREE.Mesh(new THREE.PlaneGeometry(12, 8), panelMat2);
+      p2.position.set(8, 9, -5);
+      p2.lookAt(0, 0, 0);
+      envScene.add(p2);
+
+      const rt = pmrem.fromScene(envScene, 0.04);
+      pmrem.dispose();
+      return rt.texture;
+    }
+
+    /* =====================================================================
+     * 5. Three.js 本物3Dシーン初期化・実在3Dメッシュ構築
+     * ===================================================================== */
+    const canvas = document.getElementById('game-canvas');
+    const stageWrap = document.getElementById('stage-wrap');
+
+    const renderer = new THREE.WebGLRenderer({
+      canvas: canvas,
+      antialias: true,
+      powerPreference: 'high-performance'
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(stageWrap.clientWidth || window.innerWidth, stageWrap.clientHeight || window.innerHeight);
+    renderer.outputEncoding = THREE.sRGBEncoding;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 0.96;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xedd8b8);
+    scene.fog = new THREE.Fog(0xedd8b8, 34, 64);
+    scene.environment = createStudioEnvMap(renderer);
+
+    const camera = new THREE.PerspectiveCamera(
+      42,
+      (stageWrap.clientWidth || window.innerWidth) / (stageWrap.clientHeight || window.innerHeight),
+      0.1,
+      80
+    );
+
+    // 照明（環境光 + 太陽光シャドウ + 暖色デスクランプ）
+    const hemiLight = new THREE.HemisphereLight(0xfff6e5, 0x8f6843, 0.50);
+    hemiLight.position.set(0, 18, 0);
+    scene.add(hemiLight);
+
+    const dirLight = new THREE.DirectionalLight(0xfff3de, 1.12);
+    dirLight.position.set(-8, 16, 10);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.width = 2048;
+    dirLight.shadow.mapSize.height = 2048;
+    dirLight.shadow.camera.near = 2;
+    dirLight.shadow.camera.far = 38;
+    dirLight.shadow.camera.left = -13;
+    dirLight.shadow.camera.right = 13;
+    dirLight.shadow.camera.top = 11;
+    dirLight.shadow.camera.bottom = -11;
+    dirLight.shadow.bias = -0.0005;
+    scene.add(dirLight);
+
+    const warmLamp = new THREE.PointLight(0xffd194, 0.55, 28);
+    warmLamp.position.set(9, 8.5, -5);
+    scene.add(warmLamp);
+
+    // 共有テクスチャとPBRマテリアル
+    const woodTex = createWoodTexture();
+    const rulerTex = createRulerTexture();
+    const sleeveTex = createEraserSleeveTexture();
+
+    const deskMat = new THREE.MeshStandardMaterial({
+      map: woodTex,
+      roughness: 0.62,
+      metalness: 0.04
+    });
+    const rulerMat = new THREE.MeshStandardMaterial({
+      map: rulerTex,
+      roughness: 0.45,
+      metalness: 0.05
+    });
+    const creamPageMat = new THREE.MeshStandardMaterial({
+      color: 0xfffaf0,
+      roughness: 0.78,
+      metalness: 0.01
+    });
+
+    // 机の天板と縁フレーム（実在3Dメッシュ）
+    const deskGroup = new THREE.Group();
+    const deskTop = new THREE.Mesh(new THREE.BoxGeometry(26, 0.7, 17.5), deskMat);
+    deskTop.position.set(0, -0.35, 0.2);
+    deskTop.receiveShadow = true;
+    deskGroup.add(deskTop);
+
+    // 机の奥に置く文房具インテリア（鉛筆立て・積みノート・デスクマット）
+    const matPad = new THREE.Mesh(
+      new THREE.BoxGeometry(20.5, 0.06, 13.8),
+      new THREE.MeshStandardMaterial({ color: 0xf2dfc0, roughness: 0.85, metalness: 0.02 })
+    );
+    matPad.position.set(0.1, 0.03, 0.15);
+    matPad.receiveShadow = true;
+    deskGroup.add(matPad);
+
+    // 背景の可愛い鉛筆立て（文字なし）
+    const cupGroup = new THREE.Group();
+    cupGroup.position.set(-10.2, 0.0, -6.2);
+    const cupMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.95, 0.82, 2.1, 24),
+      new THREE.MeshStandardMaterial({ color: 0xff8a65, roughness: 0.4, metalness: 0.08 })
+    );
+    cupMesh.position.y = 1.05;
+    cupMesh.castShadow = true;
+    cupMesh.receiveShadow = true;
+    cupGroup.add(cupMesh);
+    const decoPencilColors = [0xffca28, 0x42a5f5, 0x66bb6a];
+    decoPencilColors.forEach((pCol, idx) => {
+      const p = new THREE.Group();
+      const shaft = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.13, 0.13, 2.4, 6),
+        new THREE.MeshStandardMaterial({ color: pCol, roughness: 0.45 })
+      );
+      shaft.castShadow = true;
+      const cone = new THREE.Mesh(
+        new THREE.ConeGeometry(0.13, 0.36, 6),
+        new THREE.MeshStandardMaterial({ color: 0xf5deb3, roughness: 0.7 })
+      );
+      cone.position.y = 1.38;
+      p.add(shaft, cone);
+      p.position.set((idx - 1) * 0.28, 1.9, (idx % 2) * 0.18 - 0.08);
+      p.rotation.z = (idx - 1) * 0.14;
+      p.rotation.x = 0.08 * idx;
+      cupGroup.add(p);
+    });
+    deskGroup.add(cupGroup);
+    scene.add(deskGroup);
+
+    // 動的オブジェクト格納グループ
+    const staticCourseGroup = new THREE.Group();
+    const dynamicGroup = new THREE.Group();
+    scene.add(staticCourseGroup);
+    scene.add(dynamicGroup);
+
+    /* =====================================================================
+     * 6. 木製定規スロープ・ノート土台・別の谷ポケット・ゴール旗の3D構築
+     * ===================================================================== */
+    function buildBookPlatform(center, w, d, topY, coverHex) {
+      const h = Math.max(0.24, topY - 0.05);
+      const grp = new THREE.Group();
+      const coverMat = new THREE.MeshStandardMaterial({
+        map: createNotebookPatternTexture(coverHex),
+        roughness: 0.55,
+        metalness: 0.04
+      });
+
+      // 下段と上段の本を重ねて高さを表現
+      const layers = Math.max(1, Math.min(4, Math.round(h / 0.95)));
+      const layerH = h / layers;
+      for (let i = 0; i < layers; i++) {
+        const lw = w + (layers - 1 - i) * 0.22;
+        const ld = d + (layers - 1 - i) * 0.22;
+        const ly = 0.05 + i * layerH + layerH * 0.5;
+        const lMat = i === layers - 1
+          ? coverMat
+          : new THREE.MeshStandardMaterial({
+              color: new THREE.Color(coverHex).offsetHSL(0.08 * (i + 1), -0.05, 0.04),
+              roughness: 0.62
+            });
+
+        const coverBox = new THREE.Mesh(new THREE.BoxGeometry(lw, layerH * 0.92, ld), lMat);
+        coverBox.position.set(center.x, ly, center.z);
+        coverBox.castShadow = true;
+        coverBox.receiveShadow = true;
+        grp.add(coverBox);
+
+        const pagesBox = new THREE.Mesh(new THREE.BoxGeometry(lw * 0.94, layerH * 0.74, ld * 0.94), creamPageMat);
+        pagesBox.position.set(center.x + 0.04, ly, center.z);
+        grp.add(pagesBox);
+      }
+      return grp;
+    }
+
+    function buildRulerRampSegment(pA, pB, width) {
+      const grp = new THREE.Group();
+      const vA = new THREE.Vector3(pA.x, pA.y, pA.z);
+      const vB = new THREE.Vector3(pB.x, pB.y, pB.z);
+      const diff = new THREE.Vector3().subVectors(vB, vA);
+      const len = diff.length();
+      if (len < 0.05) return grp;
+
+      const mid = new THREE.Vector3().addVectors(vA, vB).multiplyScalar(0.5);
+      const plank = new THREE.Mesh(new THREE.BoxGeometry(width, 0.11, len + 0.24), rulerMat);
+      plank.castShadow = true;
+      plank.receiveShadow = true;
+
+      // 両脇の低い木製ガイド縁（消しカスが縁の外に溜まりやすく見た目もコースらしい）
+      const railMat = new THREE.MeshStandardMaterial({ color: 0xd79f5e, roughness: 0.52 });
+      const railL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.18, len + 0.2), railMat);
+      railL.position.set(-width * 0.48, 0.08, 0);
+      const railR = railL.clone();
+      railR.position.x = width * 0.48;
+
+      const holder = new THREE.Group();
+      holder.add(plank, railL, railR);
+      holder.position.copy(mid);
+      holder.position.y -= 0.055;
+
+      // vA -> vB 方向へZ軸を向ける（傾き込み）
+      const dir = diff.clone().normalize();
+      const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+      holder.quaternion.copy(quat);
+      // ロール角を水平に補正
+      const forwardXZ = new THREE.Vector3(dir.x, 0, dir.z);
+      if (forwardXZ.lengthSq() > 0.0001) {
+        const yaw = Math.atan2(dir.x, dir.z);
+        const pitch = -Math.asin(Math.max(-0.99, Math.min(0.99, dir.y)));
+        holder.rotation.set(0, 0, 0);
+        holder.rotation.order = 'YXZ';
+        holder.rotation.y = yaw;
+        holder.rotation.x = pitch;
+      }
+      grp.add(holder);
+      return grp;
+    }
+
+    // ゴール旗と6つの飾りソケット台座を構築
+    let goalFlagClothMesh = null;
+    let goalPedestalSockets = [];
+    let goalStarTopper = null;
+
+    function buildStaticCourse() {
+      COURSE_SECTIONS.forEach((sec) => {
+        // 本の土台
+        staticCourseGroup.add(
+          buildBookPlatform(sec.center, sec.platformSize.w, sec.platformSize.d, sec.center.y, sec.bookColor)
+        );
+
+        // 本流スロープ（定規の坂）
+        const pts = [sec.center].concat(sec.mainPath);
+        for (let i = 0; i < pts.length - 1; i++) {
+          staticCourseGroup.add(buildRulerRampSegment(pts[i], pts[i + 1], 1.18));
+        }
+
+        // 別の谷（脇ポケットとスロープ）
+        if (sec.valley) {
+          const vPts = [sec.center].concat(sec.valley.entryPath);
+          for (let i = 0; i < vPts.length - 1; i++) {
+            staticCourseGroup.add(buildRulerRampSegment(vPts[i], vPts[i + 1], 1.02));
+          }
+          // 谷底のパステルノート台座と柔らかいクッション壁
+          staticCourseGroup.add(
+            buildBookPlatform(sec.valley.pocketPos, 1.95, 1.95, sec.valley.pocketPos.y, sec.valley.ornamentColor)
+          );
+          const rimMat = new THREE.MeshStandardMaterial({
+            color: 0xfff3d6,
+            roughness: 0.55,
+            metalness: 0.05
+          });
+          const rim = new THREE.Mesh(new THREE.TorusGeometry(0.78, 0.11, 12, 28), rimMat);
+          rim.rotation.x = Math.PI * 0.5;
+          rim.position.set(sec.valley.pocketPos.x, sec.valley.pocketPos.y + 0.09, sec.valley.pocketPos.z);
+          rim.castShadow = true;
+          rim.receiveShadow = true;
+          staticCourseGroup.add(rim);
+        }
+      });
+
+      // ゴール旗プラザ（円形木製台座＋6つの飾りソケット＋文字なし星付き3D旗）
+      const plazaGrp = new THREE.Group();
+      plazaGrp.position.set(GOAL_PLAZA_POS.x, 0, GOAL_PLAZA_POS.z);
+
+      const coaster = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.85, 1.98, 0.36, 36),
+        new THREE.MeshStandardMaterial({ color: 0xe6b980, roughness: 0.48, metalness: 0.06 })
+      );
+      coaster.position.y = 0.18;
+      coaster.castShadow = true;
+      coaster.receiveShadow = true;
+      plazaGrp.add(coaster);
+
+      const innerRing = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.42, 1.42, 0.04, 32),
+        new THREE.MeshStandardMaterial({ color: 0xfff5e1, roughness: 0.6 })
+      );
+      innerRing.position.y = 0.37;
+      innerRing.receiveShadow = true;
+      plazaGrp.add(innerRing);
+
+      // ボールが止まる旗前スポットの赤い星マット目印（文字なし）
+      const stopSpot = new THREE.Mesh(
+        new THREE.RingGeometry(0.24, 0.42, 28),
+        new THREE.MeshStandardMaterial({ color: 0xef5350, roughness: 0.5, side: THREE.DoubleSide })
+      );
+      stopSpot.rotation.x = -Math.PI * 0.5;
+      stopSpot.position.set(GOAL_BALL_STOP_POS.x - GOAL_PLAZA_POS.x, 0.395, 0);
+      plazaGrp.add(stopSpot);
+
+      // 旗ポール
+      const pole = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.075, 0.09, 2.85, 16),
+        new THREE.MeshStandardMaterial({ color: 0xd49b4b, roughness: 0.32, metalness: 0.38 })
+      );
+      pole.position.set(0.32, 0.36 + 1.42, 0);
+      pole.castShadow = true;
+      plazaGrp.add(pole);
+
+      // 旗てっぺんの立体ゴールドスター
+      goalStarTopper = createOrnamentGeometryMesh('star', 0xffca28, 0.26);
+      goalStarTopper.position.set(0.32, 0.36 + 2.95, 0);
+      plazaGrp.add(goalStarTopper);
+
+      // 3D布旗（頂点アニメーション可能な分割Plane・紅白ストライプ柄・文字なし）
+      const flagCanvas = document.createElement('canvas');
+      flagCanvas.width = 256;
+      flagCanvas.height = 128;
+      const fctx = flagCanvas.getContext('2d');
+      fctx.fillStyle = '#ef4444';
+      fctx.fillRect(0, 0, 256, 128);
+      fctx.fillStyle = '#fff8e7';
+      fctx.fillRect(0, 26, 256, 24);
+      fctx.fillRect(0, 78, 256, 24);
+      fctx.fillStyle = '#ffd54f';
+      fctx.beginPath();
+      fctx.arc(64, 64, 22, 0, Math.PI * 2);
+      fctx.fill();
+      const flagTex = new THREE.CanvasTexture(flagCanvas);
+      flagTex.encoding = THREE.sRGBEncoding;
+
+      const flagGeo = new THREE.PlaneGeometry(1.35, 0.82, 14, 6);
+      flagGeo.translate(0.675, 0, 0);
+      const flagMat = new THREE.MeshStandardMaterial({
+        map: flagTex,
+        roughness: 0.55,
+        metalness: 0.05,
+        side: THREE.DoubleSide
+      });
+      goalFlagClothMesh = new THREE.Mesh(flagGeo, flagMat);
+      goalFlagClothMesh.position.set(0.36, 0.36 + 2.32, 0);
+      goalFlagClothMesh.castShadow = true;
+      plazaGrp.add(goalFlagClothMesh);
+
+      // 6つの飾りソケット台座
+      goalPedestalSockets = [];
+      for (let i = 0; i < 6; i++) {
+        const ang = -Math.PI * 0.68 + (i / 5) * Math.PI * 1.36;
+        const sx = 0.22 + Math.cos(ang) * 1.24;
+        const sz = Math.sin(ang) * 1.24;
+        const sock = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.22, 0.25, 0.10, 20),
+          new THREE.MeshStandardMaterial({ color: 0xf2d29b, roughness: 0.35, metalness: 0.28 })
+        );
+        sock.position.set(sx, 0.41, sz);
+        sock.receiveShadow = true;
+        plazaGrp.add(sock);
+        goalPedestalSockets.push(new THREE.Vector3(GOAL_PLAZA_POS.x + sx, 0.66, GOAL_PLAZA_POS.z + sz));
+      }
+
+      staticCourseGroup.add(plazaGrp);
+    }
+
+    /* =====================================================================
+     * 7. 飾り・鉛筆足場・バネ定規・消しゴム・赤いボール・消しカス・3Dリボン生成ヘルパー
+     * ===================================================================== */
+    function createOrnamentGeometryMesh(type, hexColor, scaleVal) {
+      const s = scaleVal || 0.34;
+      const grp = new THREE.Group();
+      const mat = new THREE.MeshStandardMaterial({
+        color: hexColor,
+        roughness: 0.22,
+        metalness: 0.25,
+        emissive: hexColor,
+        emissiveIntensity: 0.16
+      });
+
+      if (type === 'star') {
+        const shape = new THREE.Shape();
+        const spikes = 5;
+        for (let i = 0; i < spikes * 2; i++) {
+          const r = i % 2 === 0 ? s : s * 0.46;
+          const a = (i * Math.PI) / spikes - Math.PI * 0.5;
+          const x = Math.cos(a) * r;
+          const y = Math.sin(a) * r;
+          if (i === 0) shape.moveTo(x, y);
+          else shape.lineTo(x, y);
+        }
+        shape.closePath();
+        const geo = new THREE.ExtrudeGeometry(shape, { depth: s * 0.38, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.04, bevelSegments: 2 });
+        geo.center();
+        const m = new THREE.Mesh(geo, mat);
+        m.castShadow = true;
+        grp.add(m);
+      } else if (type === 'flower') {
+        const centerM = new THREE.Mesh(
+          new THREE.SphereGeometry(s * 0.38, 16, 16),
+          new THREE.MeshStandardMaterial({ color: 0xffd54f, roughness: 0.3 })
+        );
+        grp.add(centerM);
+        for (let i = 0; i < 5; i++) {
+          const a = (i / 5) * Math.PI * 2;
+          const petal = new THREE.Mesh(new THREE.SphereGeometry(s * 0.42, 14, 14), mat);
+          petal.scale.set(1.0, 0.85, 0.55);
+          petal.position.set(Math.cos(a) * s * 0.52, Math.sin(a) * s * 0.52, 0);
+          petal.castShadow = true;
+          grp.add(petal);
+        }
+      } else if (type === 'heart') {
+        const hs = s * 0.55;
+        const shape = new THREE.Shape();
+        shape.moveTo(0, -hs * 0.9);
+        shape.bezierCurveTo(hs * 1.2, -hs * 0.1, hs * 1.1, hs * 1.1, 0, hs * 0.55);
+        shape.bezierCurveTo(-hs * 1.1, hs * 1.1, -hs * 1.2, -hs * 0.1, 0, -hs * 0.9);
+        const geo = new THREE.ExtrudeGeometry(shape, { depth: s * 0.36, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.04, bevelSegments: 2 });
+        geo.center();
+        const m = new THREE.Mesh(geo, mat);
+        m.castShadow = true;
+        grp.add(m);
+      } else if (type === 'clover') {
+        for (let i = 0; i < 4; i++) {
+          const a = (i / 4) * Math.PI * 2 + Math.PI * 0.25;
+          const leaf = new THREE.Mesh(new THREE.SphereGeometry(s * 0.42, 14, 14), mat);
+          leaf.scale.set(1, 1, 0.55);
+          leaf.position.set(Math.cos(a) * s * 0.42, Math.sin(a) * s * 0.42, 0);
+          leaf.castShadow = true;
+          grp.add(leaf);
+        }
+      } else if (type === 'gem') {
+        const gem = new THREE.Mesh(new THREE.OctahedronGeometry(s * 0.88, 0), mat);
+        gem.castShadow = true;
+        grp.add(gem);
+      } else {
+        // crown
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(s * 0.72, s * 0.58, s * 0.52, 16), mat);
+        base.castShadow = true;
+        grp.add(base);
+        for (let i = 0; i < 5; i++) {
+          const a = (i / 5) * Math.PI * 2;
+          const spike = new THREE.Mesh(new THREE.ConeGeometry(s * 0.2, s * 0.52, 10), mat);
+          spike.position.set(Math.cos(a) * s * 0.54, s * 0.46, Math.sin(a) * s * 0.54);
+          grp.add(spike);
+        }
+      }
+      return grp;
+    }
+
+    function createPencilPadMesh(padDef) {
+      const grp = new THREE.Group();
+      grp.position.set(padDef.pos.x, padDef.pos.y, padDef.pos.z);
+      grp.rotation.y = padDef.rotY || 0;
+
+      const baseCol = new THREE.Color(padDef.color);
+      const layers = padDef.layers || 1;
+      const r = padDef.thickness || 0.16;
+      const len = padDef.length || 1.44;
+
+      const fullGroup = new THREE.Group();
+      const paletteOffsets = [0, 0.09, -0.11];
+
+      for (let l = 0; l < layers; l++) {
+        const c = baseCol.clone().offsetHSL(paletteOffsets[l % 3], 0.04, l * 0.04);
+        const barMat = new THREE.MeshStandardMaterial({
+          color: c,
+          roughness: 0.58,
+          metalness: 0.04
+        });
+        const bar = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 8), barMat);
+        bar.rotation.z = Math.PI * 0.5;
+        const yOff = l === 0 ? 0 : (l === 1 ? r * 1.45 : r * 0.72);
+        const zOff = l === 2 ? r * 1.25 : 0;
+        bar.position.set(0, yOff, zOff);
+        bar.castShadow = true;
+        bar.receiveShadow = true;
+        fullGroup.add(bar);
+
+        // 両端の色鉛筆芯風コーンキャップ
+        const capMat = new THREE.MeshStandardMaterial({ color: 0xf7e1bc, roughness: 0.7 });
+        const capL = new THREE.Mesh(new THREE.ConeGeometry(r * 0.96, 0.24, 8), capMat);
+        capL.rotation.z = Math.PI * 0.5;
+        capL.position.set(-len * 0.5 - 0.11, yOff, zOff);
+        const capR = new THREE.Mesh(new THREE.ConeGeometry(r * 0.96, 0.24, 8), capMat);
+        capR.rotation.z = -Math.PI * 0.5;
+        capR.position.set(len * 0.5 + 0.11, yOff, zOff);
+        fullGroup.add(capL, capR);
+      }
+      grp.add(fullGroup);
+
+      // 浅こすり時の「欠け段差3Dメッシュ（NOTCHED）」
+      const notchGroup = new THREE.Group();
+      notchGroup.visible = false;
+      const stubMat = new THREE.MeshStandardMaterial({ color: baseCol, roughness: 0.65 });
+      const stubLen = len * 0.30;
+      const stubL = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.9, r * 0.95, stubLen, 8), stubMat);
+      stubL.rotation.z = Math.PI * 0.5;
+      stubL.position.set(-len * 0.35, -0.02, 0);
+      stubL.castShadow = true;
+      const stubR = stubL.clone();
+      stubR.position.set(len * 0.35, -0.02, 0);
+      const dentBridge = new THREE.Mesh(
+        new THREE.BoxGeometry(len * 0.42, r * 0.48, r * 1.4),
+        new THREE.MeshStandardMaterial({ color: 0xe6d6c3, roughness: 0.85 })
+      );
+      dentBridge.position.set(0, -r * 0.55, 0);
+      notchGroup.add(stubL, stubR, dentBridge);
+      grp.add(notchGroup);
+
+      // 誘導用の淡い光輪リング
+      const hintRing = new THREE.Mesh(
+        new THREE.RingGeometry(0.32, 0.46, 24),
+        new THREE.MeshBasicMaterial({
+          color: padDef.role === 'valley' ? padDef.color : 0xffe066,
+          transparent: true,
+          opacity: 0.0,
+          side: THREE.DoubleSide
+        })
+      );
+      hintRing.rotation.x = -Math.PI * 0.5;
+      hintRing.position.y = -r * 0.72;
+      grp.add(hintRing);
+
+      return {
+        root: grp,
+        fullGroup: fullGroup,
+        notchGroup: notchGroup,
+        hintRing: hintRing
+      };
+    }
+
+    // 3D消しゴムメッシュ（文字・数字ゼロ、ストライプ紙ケース付き）
+    function createEraser3D() {
+      const grp = new THREE.Group();
+      const rubberMat = new THREE.MeshStandardMaterial({
+        color: 0xfffdf8,
+        roughness: 0.58,
+        metalness: 0.02
+      });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.42, 1.24), rubberMat);
+      body.castShadow = true;
+      grp.add(body);
+
+      // 先端と後端の丸み
+      const tipFront = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.76, 16), rubberMat);
+      tipFront.rotation.z = Math.PI * 0.5;
+      tipFront.position.z = 0.62;
+      tipFront.castShadow = true;
+      const tipBack = tipFront.clone();
+      tipBack.position.z = -0.62;
+      grp.add(tipFront, tipBack);
+
+      // ストライプ紙スリーブ
+      const sleeveMat = new THREE.MeshStandardMaterial({
+        map: sleeveTex,
+        roughness: 0.45,
+        metalness: 0.04
+      });
+      const sleeve = new THREE.Mesh(new THREE.BoxGeometry(0.80, 0.46, 0.82), sleeveMat);
+      sleeve.position.z = -0.06;
+      sleeve.castShadow = true;
+      grp.add(sleeve);
+
+      grp.position.set(-5.92, 4.75, -3.50);
+      return grp;
+    }
+
+    // 赤い3Dボールメッシュ（回転が視覚的に分かる文字なし白ライン模様入り）
+    function createRedBall3D() {
+      const ballCanvas = document.createElement('canvas');
+      ballCanvas.width = 256;
+      ballCanvas.height = 128;
+      const ctx = ballCanvas.getContext('2d');
+      ctx.fillStyle = '#e53935';
+      ctx.fillRect(0, 0, 256, 128);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+      ctx.fillRect(0, 56, 256, 16);
+      ctx.fillStyle = 'rgba(255, 195, 195, 0.35)';
+      ctx.beginPath();
+      ctx.arc(64, 32, 14, 0, Math.PI * 2);
+      ctx.arc(192, 96, 14, 0, Math.PI * 2);
+      ctx.fill();
+
+      const tex = new THREE.CanvasTexture(ballCanvas);
+      tex.encoding = THREE.sRGBEncoding;
+      const mat = new THREE.MeshStandardMaterial({
+        map: tex,
+        roughness: 0.18,
+        metalness: 0.08
+      });
+
+      const holder = new THREE.Group();
+      const sphere = new THREE.Mesh(new THREE.SphereGeometry(BALL_RADIUS, 28, 24), mat);
+      sphere.castShadow = true;
+      sphere.receiveShadow = true;
+      holder.add(sphere);
+
+      // くぼみ引っかかり時に頭上に出るコミカルな3Dぷるぷる救済リング
+      const snagRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.46, 0.055, 10, 28),
+        new THREE.MeshStandardMaterial({
+          color: 0xffb300,
+          emissive: 0xff8f00,
+          emissiveIntensity: 0.45,
+          roughness: 0.3
+        })
+      );
+      snagRing.rotation.x = Math.PI * 0.5;
+      snagRing.position.y = 0.52;
+      snagRing.visible = false;
+      holder.add(snagRing);
+
+      return { holder: holder, sphere: sphere, snagRing: snagRing };
+    }
+
+    buildStaticCourse();
+    const eraserMesh = createEraser3D();
+    scene.add(eraserMesh);
+    const redBall = createRedBall3D();
+    scene.add(redBall.holder);
+
+    /* =====================================================================
+     * 8. ゲーム実行状態・2種の3D蓄積（消しカスの山＋立体リボン走行軌跡＆飾り）
+     * ===================================================================== */
+    const SHAVING_COLORS = [0xfffDF9, 0xffeef2, 0xe8f6ff, 0xfff8dc, 0xf2eefa];
+    const shavingGeoBody = new THREE.CylinderGeometry(0.085, 0.095, 0.23, 10);
+    shavingGeoBody.rotateZ(Math.PI * 0.5);
+    const shavingGeoCurl = new THREE.SphereGeometry(0.088, 10, 10);
+
+    const state = {
+      currentSection: 0,
+      ballMode: 'REST_ON_FOOTHOLD', // REST_ON_FOOTHOLD | ROLLING_MAIN | ROLLING_VALLEY | IN_VALLEY_POCKET | SPRING_RETURNING_TO_MAIN | SNAGGED_IN_NOTCH | WHIFF_WOBBLE | GOAL_STOPPED
+      ballPos: new THREE.Vector3(-7.10, 3.90, -3.50),
+      ballQuat: new THREE.Quaternion(),
+      ballBouncePhase: 0,
+      snagTimer: 0,
+
+      // ロール移動ウェイポイント制御
+      rollWaypoints: [],
+      rollSegIndex: 0,
+      rollSegProgress: 0,
+      rollSpeed: 3.8,
+      rollOnComplete: null,
+      activeValleySection: null,
+
+      // 足場・谷・飾りランタイムオブジェクト
+      sectionsRuntime: [],
+      ornamentsRuntime: [],
+      collectedOrnamentCount: 0,
+
+      // 蓄積①：消した足場の白い跡デカールとコース端・机上に溜まる3D消しカス群
+      shavingLogicalCount: 0,
+      shavings3D: [],
+      eraseScars3D: [],
+
+      // 蓄積②：転がった距離そのもの（立体3D赤リボン軌跡メッシュ＋累計走行距離）
+      trailPoints: [],
+      rolledDistance3D: 0,
+      trailMesh: null,
+
+      // パーティクル演出
+      sparkles3D: [],
+
+      // カメラ透視投影制御（操作によって遠近がリアルタイム変化）
+      camTarget: new THREE.Vector3(-6.2, 3.6, -3.2),
+      camOrbitAzimuth: 0.16,
+      camOrbitPolar: 0.78,
+      camDistance: 12.6,
+      camEraserFocus: new THREE.Vector3(0, 0, 0),
+      camEraserWeight: 0,
+
+      // ポインタ入力状態
+      pointerMode: 'NONE', // NONE | ERASE_DRAG | ORBIT_DRAG
+      pointerDownScreen: { x: 0, y: 0 },
+      pointerPrevScreen: { x: 0, y: 0 },
+      dragPrevWorld: null,
+      dragSampleSumX: 0,
+      dragSampleSumZ: 0,
+      dragSampleCount: 0,
+      dragRubDistance: 0,
+      dragTriggeredMidStroke: false,
+      idleHintTimer: 0,
+      lastTransitionResult: null,
+      goalCelebrationTime: 0
+    };
+
+    function clearDynamicScene() {
+      while (dynamicGroup.children.length > 0) {
+        const child = dynamicGroup.children[0];
+        dynamicGroup.remove(child);
+      }
+      state.sectionsRuntime = [];
+      state.ornamentsRuntime = [];
+      state.shavings3D = [];
+      state.eraseScars3D = [];
+      state.sparkles3D = [];
+      state.trailPoints = [];
+      state.trailMesh = null;
+    }
+
+    function addTrailPoint(x, y, z) {
+      const pt = new THREE.Vector3(x, y + 0.032, z);
+      const pts = state.trailPoints;
+      if (pts.length > 0) {
+        const prev = pts[pts.length - 1];
+        const d = prev.distanceTo(pt);
+        if (d < 0.07) return;
+        state.rolledDistance3D += d;
+      }
+      pts.push(pt);
+      rebuildTrailRibbonMesh();
+    }
+
+    function rebuildTrailRibbonMesh() {
+      if (state.trailPoints.length < 2) return;
+      if (state.trailMesh) {
+        dynamicGroup.remove(state.trailMesh);
+        state.trailMesh.geometry.dispose();
+      }
+
+      const pts = state.trailPoints;
+      const halfW = 0.125;
+      const ribbonH = 0.028;
+      const positions = [];
+      const normals = [];
+      const indices = [];
+
+      for (let i = 0; i < pts.length; i++) {
+        const curr = pts[i];
+        const prev = pts[Math.max(0, i - 1)];
+        const next = pts[Math.min(pts.length - 1, i + 1)];
+        const tangent = new THREE.Vector3().subVectors(next, prev);
+        tangent.y = 0;
+        if (tangent.lengthSq() < 0.00001) tangent.set(1, 0, 0);
+        tangent.normalize();
+        const side = new THREE.Vector3(-tangent.z, 0, tangent.x).multiplyScalar(halfW);
+
+        // 上面左右2頂点＋厚み側面
+        const leftTop = new THREE.Vector3(curr.x + side.x, curr.y + ribbonH, curr.z + side.z);
+        const rightTop = new THREE.Vector3(curr.x - side.x, curr.y + ribbonH, curr.z - side.z);
+        positions.push(leftTop.x, leftTop.y, leftTop.z);
+        positions.push(rightTop.x, rightTop.y, rightTop.z);
+        normals.push(0, 1, 0, 0, 1, 0);
+
+        if (i > 0) {
+          const base = (i - 1) * 2;
+          indices.push(base, base + 1, base + 2);
+          indices.push(base + 1, base + 3, base + 2);
+        }
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+      geo.setIndex(indices);
+
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0xef4444,
+        emissive: 0xc62828,
+        emissiveIntensity: 0.14,
+        roughness: 0.36,
+        metalness: 0.05,
+        side: THREE.DoubleSide
+      });
+      state.trailMesh = new THREE.Mesh(geo, mat);
+      state.trailMesh.receiveShadow = true;
+      dynamicGroup.add(state.trailMesh);
+    }
+
+    function spawnEraseScarDecal(pos, rotY, len) {
+      const scar = new THREE.Mesh(
+        new THREE.PlaneGeometry(len * 0.96, 0.42),
+        new THREE.MeshStandardMaterial({
+          color: 0xfffdf9,
+          transparent: true,
+          opacity: 0.72,
+          roughness: 0.95,
+          depthWrite: false
+        })
+      );
+      scar.rotation.x = -Math.PI * 0.5;
+      scar.rotation.z = rotY || 0;
+      scar.position.set(pos.x, pos.y - 0.10, pos.z);
+      dynamicGroup.add(scar);
+      state.eraseScars3D.push(scar);
+    }
+
+    function spawnShavingsCluster(originPos, logicalCount, tintHex, biasTowardGoalDesk) {
+      state.shavingLogicalCount += logicalCount;
+
+      // 論理数1粒ごとにコロンと丸まった清潔なパステル3D消しカス塊＋机端を賑やかにする小粒を生成
+      const piecesPerLogical = logicalCount >= 6 ? 2 : 2;
+      const totalMeshes = logicalCount * piecesPerLogical;
+
+      for (let i = 0; i < totalMeshes; i++) {
+        const grp = new THREE.Group();
+        const baseHex = i % 3 === 0 && tintHex
+          ? new THREE.Color(tintHex).lerp(new THREE.Color(0xffffff), 0.68).getHex()
+          : SHAVING_COLORS[i % SHAVING_COLORS.length];
+
+        const mat = new THREE.MeshStandardMaterial({
+          color: baseHex,
+          roughness: 0.68,
+          metalness: 0.01
+        });
+
+        const body = new THREE.Mesh(shavingGeoBody, mat);
+        body.castShadow = true;
+        body.receiveShadow = true;
+        const curlCap = new THREE.Mesh(shavingGeoCurl, mat);
+        curlCap.position.set(0.09, 0.035, 0.02);
+        grp.add(body, curlCap);
+
+        const sc = 0.85 + Math.random() * 0.55;
+        grp.scale.set(sc, sc * 0.92, sc);
+        grp.position.set(
+          originPos.x + (Math.random() - 0.5) * 0.55,
+          originPos.y + 0.12 + Math.random() * 0.22,
+          originPos.z + (Math.random() - 0.5) * 0.55
+        );
+        grp.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+
+        // コースの両脇やゴール旗まわりの机上へポンポン飛び出して溜まる初速
+        const sideSign = i % 2 === 0 ? 1 : -1;
+        let vx = (Math.random() - 0.35) * 2.4;
+        let vz = sideSign * (1.25 + Math.random() * 1.85);
+        if (biasTowardGoalDesk) {
+          vx = 0.8 + Math.random() * 2.6;
+          vz = sideSign * (0.75 + Math.random() * 2.1);
+        }
+        const vy = 2.1 + Math.random() * 1.9;
+
+        // 着地する机またはコース脇の目標高さ
+        const settleFloorY = 0.14 + Math.min(0.42, (state.shavings3D.length % 14) * 0.022);
+
+        dynamicGroup.add(grp);
+        state.shavings3D.push({
+          mesh: grp,
+          vel: new THREE.Vector3(vx, vy, vz),
+          rotVel: new THREE.Vector3((Math.random() - 0.5) * 7, (Math.random() - 0.5) * 7, (Math.random() - 0.5) * 7),
+          floorY: settleFloorY,
+          settled: false
+        });
+      }
+    }
+
+    function spawnSparkleBurst(pos, hexColor, count) {
+      const geo = new THREE.OctahedronGeometry(0.09, 0);
+      for (let i = 0; i < count; i++) {
+        const m = new THREE.Mesh(
+          geo,
+          new THREE.MeshBasicMaterial({ color: hexColor || 0xffe066, transparent: true, opacity: 1 })
+        );
+        m.position.set(pos.x, pos.y + 0.25, pos.z);
+        const a = (i / count) * Math.PI * 2 + Math.random() * 0.4;
+        const spd = 1.4 + Math.random() * 1.8;
+        dynamicGroup.add(m);
+        state.sparkles3D.push({
+          mesh: m,
+          vel: new THREE.Vector3(Math.cos(a) * spd, 2.2 + Math.random() * 1.8, Math.sin(a) * spd),
+          life: 1.0
+        });
+      }
+    }
+
+    function initGameBoard() {
+      clearDynamicScene();
+      state.currentSection = 0;
+      state.ballMode = 'REST_ON_FOOTHOLD';
+      state.collectedOrnamentCount = 0;
+      state.shavingLogicalCount = 0;
+      state.rolledDistance3D = 0;
+      state.rollWaypoints = [];
+      state.activeValleySection = null;
+      state.idleHintTimer = 0;
+      state.goalCelebrationTime = 0;
+
+      // 各区間の足場・谷・バネ定規・飾りを生成
+      COURSE_SECTIONS.forEach((secDef) => {
+        const padsRt = secDef.pads.map((pDef) => {
+          const built = createPencilPadMesh(pDef);
+          dynamicGroup.add(built.root);
+          return {
+            id: pDef.id,
+            role: pDef.role,
+            pos: { x: pDef.pos.x, y: pDef.pos.y, z: pDef.pos.z },
+            rotY: pDef.rotY || 0,
+            length: pDef.length,
+            color: pDef.color,
+            requiredRub: pDef.requiredRub,
+            shavings: pDef.shavings,
+            accumulatedRub: 0,
+            status: 'INTACT', // INTACT | NOTCHED | ERASED
+            meshes: built
+          };
+        });
+
+        let valleyRt = null;
+        if (secDef.valley) {
+          const v = secDef.valley;
+          // 谷底の黄色い3Dバネ定規ジャンプ台
+          const springGrp = new THREE.Group();
+          springGrp.position.set(v.pocketPos.x, v.pocketPos.y + 0.08, v.pocketPos.z);
+
+          const coil = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.24, 0.28, 0.16, 16),
+            new THREE.MeshStandardMaterial({ color: 0xb0bec5, roughness: 0.3, metalness: 0.7 })
+          );
+          const board = new THREE.Mesh(
+            new THREE.BoxGeometry(0.95, 0.09, 0.95),
+            new THREE.MeshStandardMaterial({ color: 0xffd54f, roughness: 0.35, metalness: 0.1 })
+          );
+          board.position.y = 0.10;
+          board.castShadow = true;
+          board.receiveShadow = true;
+
+          // バネ定規の上向き矢印モチーフ（文字なし三角形）
+          const arrowCone = new THREE.Mesh(
+            new THREE.ConeGeometry(0.22, 0.06, 3),
+            new THREE.MeshBasicMaterial({ color: 0xffffff })
+          );
+          arrowCone.position.y = 0.16;
+
+          const beaconRing = new THREE.Mesh(
+            new THREE.RingGeometry(0.54, 0.70, 28),
+            new THREE.MeshBasicMaterial({
+              color: 0xffeb3b,
+              transparent: true,
+              opacity: 0.0,
+              side: THREE.DoubleSide
+            })
+          );
+          beaconRing.rotation.x = -Math.PI * 0.5;
+          beaconRing.position.y = 0.04;
+
+          springGrp.add(coil, board, arrowCone, beaconRing);
+          dynamicGroup.add(springGrp);
+
+          // 谷出口のミニ鉛筆ストッパー（ドラッグで消しても本線合流できる）
+          const exitPadBuilt = createPencilPadMesh({
+            pos: v.exitPadPos,
+            rotY: Math.PI * 0.25,
+            length: 0.92,
+            thickness: 0.13,
+            layers: 1,
+            color: v.ornamentColor
+          });
+          dynamicGroup.add(exitPadBuilt.root);
+
+          // 谷の3D飾りメッシュ
+          const ornMesh = createOrnamentGeometryMesh(v.ornamentType, v.ornamentColor, 0.34);
+          ornMesh.position.set(v.ornamentPos.x, v.ornamentPos.y + 0.42, v.ornamentPos.z);
+          dynamicGroup.add(ornMesh);
+
+          const ornHalo = new THREE.Mesh(
+            new THREE.RingGeometry(0.26, 0.38, 24),
+            new THREE.MeshBasicMaterial({
+              color: v.ornamentColor,
+              transparent: true,
+              opacity: 0.55,
+              side: THREE.DoubleSide
+            })
+          );
+          ornHalo.rotation.x = -Math.PI * 0.5;
+          ornHalo.position.set(v.ornamentPos.x, v.ornamentPos.y + 0.05, v.ornamentPos.z);
+          dynamicGroup.add(ornHalo);
+
+          const ornObj = {
+            index: v.ornamentIndex,
+            color: v.ornamentColor,
+            status: 'IN_VALLEY', // IN_VALLEY | FLYING_TO_GOAL | COLLECTED_ON_PEDESTAL
+            mesh: ornMesh,
+            halo: ornHalo,
+            worldPos: new THREE.Vector3(v.ornamentPos.x, v.ornamentPos.y + 0.42, v.ornamentPos.z),
+            flyProgress: 0,
+            flyStart: new THREE.Vector3(),
+            flyEnd: goalPedestalSockets[v.ornamentIndex].clone()
+          };
+          state.ornamentsRuntime.push(ornObj);
+
+          valleyRt = {
+            id: v.id,
+            ornamentIndex: v.ornamentIndex,
+            ornamentRef: ornObj,
+            pocketPos: v.pocketPos,
+            exitPadPos: v.exitPadPos,
+            entryPath: v.entryPath,
+            returnPath: v.returnPath,
+            springGroup: springGrp,
+            springBoard: board,
+            beaconRing: beaconRing,
+            springStatus: 'IDLE', // IDLE | ARMED
+            exitPadStatus: 'INTACT',
+            exitPadMeshes: exitPadBuilt
+          };
+        }
+
+        state.sectionsRuntime.push({
+          index: secDef.index,
+          stage: secDef.stage,
+          isFinale: Boolean(secDef.isFinale),
+          center: secDef.center,
+          mainPath: secDef.mainPath,
+          pads: padsRt,
+          valley: valleyRt
+        });
+      });
+
+      // ボール初期位置セット＆最初の軌跡点記録
+      const c0 = COURSE_SECTIONS[0].center;
+      state.ballPos.set(c0.x, c0.y, c0.z);
+      state.ballQuat.identity();
+      redBall.holder.position.set(c0.x, c0.y + BALL_RADIUS, c0.z);
+      redBall.snagRing.visible = false;
+      addTrailPoint(c0.x, c0.y, c0.z);
+
+      // 消しゴム初期位置
+      eraserMesh.position.set(COURSE_SECTIONS[0].pads[0].pos.x, c0.y + 0.72, COURSE_SECTIONS[0].pads[0].pos.z + 0.45);
+      eraserMesh.rotation.set(0.22, 0.35, 0);
+
+      // カメラ初期フォーカス（Frame 0 からコース立体構造が見渡せる斜め俯瞰へ即時配置）
+      state.camTarget.set(-3.4, 2.35, -1.1);
+      state.camDistance = 13.6;
+      state.camOrbitAzimuth = 0.18;
+      state.camOrbitPolar = 0.76;
+      const sinP0 = Math.sin(state.camOrbitPolar);
+      const cosP0 = Math.cos(state.camOrbitPolar);
+      camera.position.set(
+        state.camTarget.x + state.camDistance * sinP0 * Math.sin(state.camOrbitAzimuth),
+        state.camTarget.y + state.camDistance * cosP0,
+        state.camTarget.z + state.camDistance * sinP0 * Math.cos(state.camOrbitAzimuth)
+      );
+      camera.lookAt(state.camTarget);
+
+      syncNonVerbalHUD();
+    }
+
+    function syncNonVerbalHUD() {
+      const dots = document.querySelectorAll('.p-dot');
+      dots.forEach((d, idx) => {
+        d.classList.remove('done', 'current');
+        if (state.ballMode === 'GOAL_STOPPED') {
+          d.classList.add('done');
+        } else if (idx < state.currentSection) {
+          d.classList.add('done');
+        } else if (idx === state.currentSection) {
+          d.classList.add('current');
+        }
+      });
+
+      const flagIcon = document.getElementById('hud-flag-icon');
+      if (state.ballMode === 'GOAL_STOPPED') {
+        flagIcon.classList.add('reached');
+      } else {
+        flagIcon.classList.remove('reached');
+      }
+
+      const pips = document.querySelectorAll('.orn-pip');
+      pips.forEach((pip) => {
+        const idx = Number(pip.getAttribute('data-orn'));
+        const orn = state.ornamentsRuntime.find((o) => o.index === idx);
+        if (orn && orn.status !== 'IN_VALLEY') {
+          pip.classList.add('collected');
+          pip.style.background = pip.getAttribute('data-color');
+        } else {
+          pip.classList.remove('collected');
+          pip.style.background = '';
+        }
+      });
+    }
+
+    /* =====================================================================
+     * 9. 状態遷移の適用と2段階以上の連鎖（足場消去 → ボール転走 → 飾り／旗祝福）
+     * ===================================================================== */
+    function startBallRoll(waypoints, speed, nextModeOnArrival, onArrivalCallback) {
+      const fullPts = [{ x: state.ballPos.x, y: state.ballPos.y, z: state.ballPos.z }].concat(waypoints);
+      state.rollWaypoints = fullPts;
+      state.rollSegIndex = 0;
+      state.rollSegProgress = 0;
+      state.rollSpeed = speed;
+      state.rollOnComplete = function () {
+        state.ballMode = nextModeOnArrival;
+        if (onArrivalCallback) onArrivalCallback();
+        syncNonVerbalHUD();
+      };
+    }
+
+    function applyEvaluatedTransition(result, secRt, strokePos) {
+      state.lastTransitionResult = result;
+
+      // 1) 谷底バネ定規／谷出口からの本線合流ジャンプ連鎖
+      if (result.terminalStateId === 'STATE_VALLEY_RETURN_LAUNCH' && secRt.valley) {
+        const v = secRt.valley;
+        v.springStatus = 'IDLE';
+        v.beaconRing.material.opacity = 0;
+        v.springBoard.scale.set(1.18, 0.5, 1.18);
+        setTimeout(() => { v.springBoard.scale.set(1, 1, 1); }, 180);
+
+        if (result.shavingsSpawned > 0 && v.exitPadStatus !== 'ERASED') {
+          v.exitPadStatus = 'ERASED';
+          v.exitPadMeshes.root.visible = false;
+          spawnEraseScarDecal(v.exitPadPos, 0.4, 0.9);
+          spawnShavingsCluster(v.exitPadPos, result.shavingsSpawned, v.ornamentRef.color, false);
+        }
+        SoundEngine.playSpringBoing();
+        state.ballMode = 'SPRING_RETURNING_TO_MAIN';
+        startBallRoll(v.returnPath, 5.2, 'REST_ON_FOOTHOLD', function () {
+          state.activeValleySection = null;
+          state.currentSection = Math.min(COURSE_SECTIONS.length - 1, secRt.index + 1);
+          state.ballBouncePhase = 1.0;
+        });
+        return;
+      }
+
+      // 2) くぼみ引っかかりからのタップ救済復帰
+      if (result.terminalStateId === 'STATE_NUDGE_RECOVERED') {
+        SoundEngine.playPopErase(2);
+        redBall.snagRing.visible = false;
+        state.ballMode = 'REST_ON_FOOTHOLD';
+        state.ballPos.set(secRt.center.x, secRt.center.y, secRt.center.z);
+        state.ballBouncePhase = 1.0;
+        return;
+      }
+
+      // 3) 目標不成立状態（自動補正なし：浅こすり段差引っかかり／外れ空振り）
+      if (result.terminalStateId === 'STATE_SNAGGED_OR_WHIFF') {
+        SoundEngine.playSnagWobble();
+        const pad = result.matchedPadId
+          ? secRt.pads.find((p) => p.id === result.matchedPadId)
+          : null;
+
+        if (pad && result.padBecomesNotched) {
+          pad.status = 'NOTCHED';
+          pad.accumulatedRub = Math.min(pad.requiredRub * 0.55, (pad.accumulatedRub || 0) + 0.35);
+          pad.meshes.fullGroup.visible = false;
+          pad.meshes.notchGroup.visible = true;
+          spawnShavingsCluster(pad.pos, result.shavingsSpawned, pad.color, false);
+
+          // ボールが浅い段差くぼみへ少し滑って引っかかり停止（自動前進しない！）
+          const nx = secRt.center.x + (pad.pos.x - secRt.center.x) * 0.52;
+          const nz = secRt.center.z + (pad.pos.z - secRt.center.z) * 0.52;
+          state.ballPos.set(nx, secRt.center.y - 0.04, nz);
+          addTrailPoint(nx, secRt.center.y, nz);
+          state.ballMode = 'SNAGGED_IN_NOTCH';
+          redBall.snagRing.visible = true;
+        } else {
+          // 無関係座標の空振り：その場に消しカス1粒だけ出てボールは首を傾げるように揺れる
+          const origin = strokePos || secRt.center;
+          spawnShavingsCluster({ x: origin.x, y: secRt.center.y + 0.1, z: origin.z }, 1, 0xffffff, false);
+          state.ballMode = 'WHIFF_WOBBLE';
+          state.snagTimer = 0.65;
+        }
+        syncNonVerbalHUD();
+        return;
+      }
+
+      // 4) 目標成立状態②（別側足場消去 → 別の谷へ転がり飾り回収＆バネ定規待機）
+      if (result.terminalStateId === 'STATE_VALLEY_DETOUR_ORNAMENT') {
+        const pad = secRt.pads.find((p) => p.id === result.matchedPadId);
+        if (pad) {
+          pad.status = 'ERASED';
+          pad.meshes.root.visible = false;
+          redBall.snagRing.visible = false;
+          spawnEraseScarDecal(pad.pos, pad.rotY, pad.length);
+          spawnShavingsCluster(pad.pos, result.shavingsSpawned, pad.color, false);
+          SoundEngine.playPopErase(result.shavingsSpawned);
+        }
+
+        if (secRt.valley) {
+          state.activeValleySection = secRt;
+          state.ballMode = 'ROLLING_VALLEY';
+          startBallRoll(secRt.valley.entryPath, 4.1, 'IN_VALLEY_POCKET', function () {
+            // 谷底到達で要素C（バネ定規ジャンプ台）が ARMED 発光状態へ連鎖遷移
+            secRt.valley.springStatus = 'ARMED';
+            state.ballBouncePhase = 0.9;
+          });
+        }
+        return;
+      }
+
+      // 5) 目標成立状態①（本流足場消去 → 正面スロープ前進／最終第9区間ならゴール旗前停止）
+      if (result.terminalStateId === 'STATE_MAIN_SLOPE_ADVANCE' || result.terminalStateId === 'STATE_GOAL_FLAG_STOP') {
+        const pad = secRt.pads.find((p) => p.id === result.matchedPadId);
+        if (pad) {
+          pad.status = 'ERASED';
+          pad.meshes.root.visible = false;
+          redBall.snagRing.visible = false;
+          spawnEraseScarDecal(pad.pos, pad.rotY, pad.length);
+          spawnShavingsCluster(pad.pos, result.shavingsSpawned, pad.color, Boolean(result.isGoalFinale));
+          SoundEngine.playPopErase(result.shavingsSpawned);
+        }
+
+        if (result.isGoalFinale) {
+          // 最終スロープの机まわりにも消しカスの山がさらに華やかに積もる
+          spawnShavingsCluster({ x: 5.55, y: 0.58, z: 2.35 }, 4, 0xffca28, true);
+          spawnShavingsCluster({ x: 5.65, y: 0.58, z: 3.45 }, 4, 0x4fc3f7, true);
+          state.ballMode = 'ROLLING_MAIN';
+          startBallRoll(secRt.mainPath, 3.6, 'GOAL_STOPPED', function () {
+            triggerGoalFlagCelebrationChain();
+          });
+        } else {
+          state.ballMode = 'ROLLING_MAIN';
+          startBallRoll(secRt.mainPath, 4.0, 'REST_ON_FOOTHOLD', function () {
+            state.currentSection = Math.min(COURSE_SECTIONS.length - 1, secRt.index + 1);
+            state.ballBouncePhase = 1.0;
+          });
+        }
+      }
+    }
+
+    function triggerGoalFlagCelebrationChain() {
+      SoundEngine.playGoalFanfare();
+      state.goalCelebrationTime = 0.01;
+      state.ballBouncePhase = 1.25;
+      spawnSparkleBurst(GOAL_PLAZA_POS, 0xffca28, 18);
+      spawnSparkleBurst(GOAL_BALL_STOP_POS, 0xff5252, 12);
+
+      // 机上に蓄積していた全3D消しカス群がゴール到達を参照して一斉にふわっと紙吹雪バウンド！
+      state.shavings3D.forEach((sh) => {
+        sh.settled = false;
+        sh.vel.set(
+          (Math.random() - 0.5) * 1.4,
+          1.6 + Math.random() * 2.1,
+          (Math.random() - 0.5) * 1.4
+        );
+      });
+      syncNonVerbalHUD();
+    }
+
+    /* =====================================================================
+     * 10. タップ＆ドラッグ入力処理（3Dレイキャスト＆透視カメラオービット連動）
+     * ===================================================================== */
+    const raycaster = new THREE.Raycaster();
+    const ndcVec = new THREE.Vector2();
+    const interactionPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const planeHitPoint = new THREE.Vector3();
+
+    function screenToWorldOnHeight(clientX, clientY, planeY) {
+      const rect = canvas.getBoundingClientRect();
+      ndcVec.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      ndcVec.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(ndcVec, camera);
+      interactionPlane.constant = -planeY;
+      const hit = raycaster.ray.intersectPlane(interactionPlane, planeHitPoint);
+      return hit ? planeHitPoint.clone() : null;
+    }
+
+    function getActiveSectionRuntime() {
+      if (state.activeValleySection && state.ballMode === 'IN_VALLEY_POCKET') {
+        return state.activeValleySection;
+      }
+      return state.sectionsRuntime[state.currentSection] || state.sectionsRuntime[0];
+    }
+
+    function sweepNearbyShavings(worldPt) {
+      let swept = 0;
+      for (let i = 0; i < state.shavings3D.length; i++) {
+        const sh = state.shavings3D[i];
+        const dx = sh.mesh.position.x - worldPt.x;
+        const dz = sh.mesh.position.z - worldPt.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 1.15) {
+          sh.settled = false;
+          const inv = 1 / Math.max(0.2, d);
+          sh.vel.set(dx * inv * 1.8, 1.1 + Math.random() * 1.0, dz * inv * 1.8);
+          swept++;
+        }
+      }
+      if (swept > 0) {
+        SoundEngine.playScrub(0.5);
+      }
+    }
+
+    function onPointerDown(e) {
+      if (e.target && e.target.closest && e.target.closest('#hud-controls')) return;
+      e.preventDefault();
+      SoundEngine.unlock();
+      state.idleHintTimer = 0;
+
+      const clientX = e.clientX;
+      const clientY = e.clientY;
+      state.pointerDownScreen = { x: clientX, y: clientY };
+      state.pointerPrevScreen = { x: clientX, y: clientY };
+
+      const secRt = getActiveSectionRuntime();
+      const refY = (state.ballMode === 'IN_VALLEY_POCKET' && secRt.valley)
+        ? secRt.valley.pocketPos.y
+        : (state.ballMode === 'GOAL_STOPPED' ? 0.35 : secRt.center.y);
+
+      const hitPt = screenToWorldOnHeight(clientX, clientY, refY);
+      const isRollingBusy = (
+        state.ballMode === 'ROLLING_MAIN' ||
+        state.ballMode === 'ROLLING_VALLEY' ||
+        state.ballMode === 'SPRING_RETURNING_TO_MAIN'
+      );
+
+      let nearInteractiveZone = false;
+      if (hitPt && !isRollingBusy) {
+        if (state.ballMode === 'GOAL_STOPPED') {
+          // ゴール後は消しカスの近くをなぞると消しカスをサラサラ動かせる
+          for (let i = 0; i < state.shavings3D.length; i++) {
+            const sp = state.shavings3D[i].mesh.position;
+            if (Math.hypot(hitPt.x - sp.x, hitPt.z - sp.z) < 1.35) {
+              nearInteractiveZone = true;
+              break;
+            }
+          }
+        } else if (state.ballMode === 'IN_VALLEY_POCKET' && secRt.valley) {
+          const dSp = Math.hypot(hitPt.x - secRt.valley.pocketPos.x, hitPt.z - secRt.valley.pocketPos.z);
+          const dEx = Math.hypot(hitPt.x - secRt.valley.exitPadPos.x, hitPt.z - secRt.valley.exitPadPos.z);
+          if (dSp <= 1.65 || dEx <= 1.45) nearInteractiveZone = true;
+        } else {
+          // アクティブ区間の足場またはボール周辺か判定
+          const dCenter = Math.hypot(hitPt.x - secRt.center.x, hitPt.z - secRt.center.z);
+          if (dCenter <= 2.65) nearInteractiveZone = true;
+          for (let i = 0; i < secRt.pads.length; i++) {
+            const p = secRt.pads[i];
+            if (p.status !== 'ERASED' && Math.hypot(hitPt.x - p.pos.x, hitPt.z - p.pos.z) <= 1.45) {
+              nearInteractiveZone = true;
+            }
+          }
+        }
+      }
+
+      if (nearInteractiveZone && hitPt) {
+        state.pointerMode = 'ERASE_DRAG';
+        state.dragPrevWorld = hitPt.clone();
+        state.dragSampleSumX = hitPt.x;
+        state.dragSampleSumZ = hitPt.z;
+        state.dragSampleCount = 1;
+        state.dragRubDistance = 0;
+        state.dragTriggeredMidStroke = false;
+
+        eraserMesh.position.set(hitPt.x, refY + 0.36, hitPt.z);
+        state.camEraserFocus.set(hitPt.x, refY, hitPt.z);
+        state.camEraserWeight = 1.0;
+      } else {
+        state.pointerMode = 'ORBIT_DRAG';
+      }
+    }
+
+    function onPointerMove(e) {
+      if (state.pointerMode === 'NONE') return;
+      e.preventDefault();
+
+      const dxScreen = e.clientX - state.pointerPrevScreen.x;
+      const dyScreen = e.clientY - state.pointerPrevScreen.y;
+      state.pointerPrevScreen = { x: e.clientX, y: e.clientY };
+
+      if (state.pointerMode === 'ORBIT_DRAG') {
+        state.camOrbitAzimuth = Math.max(-1.35, Math.min(1.35, state.camOrbitAzimuth - dxScreen * 0.0065));
+        state.camOrbitPolar = Math.max(0.42, Math.min(1.16, state.camOrbitPolar - dyScreen * 0.0055));
+        return;
+      }
+
+      if (state.pointerMode === 'ERASE_DRAG') {
+        const secRt = getActiveSectionRuntime();
+        const refY = (state.ballMode === 'IN_VALLEY_POCKET' && secRt.valley)
+          ? secRt.valley.pocketPos.y
+          : (state.ballMode === 'GOAL_STOPPED' ? 0.35 : secRt.center.y);
+        const hitPt = screenToWorldOnHeight(e.clientX, e.clientY, refY);
+        if (!hitPt) return;
+
+        // 消しゴムの3D移動とコミカルな傾き・ぷるぷる変形
+        const stepVec = new THREE.Vector3().subVectors(hitPt, state.dragPrevWorld);
+        const stepDist = Math.min(0.65, stepVec.length());
+        state.dragPrevWorld.copy(hitPt);
+
+        eraserMesh.position.set(hitPt.x, refY + 0.33 + Math.sin(performance.now() * 0.035) * 0.04, hitPt.z);
+        eraserMesh.rotation.z = Math.max(-0.42, Math.min(0.42, -stepVec.x * 1.4));
+        eraserMesh.rotation.x = Math.max(-0.42, Math.min(0.42, stepVec.z * 1.4));
+        const wobble = 1 + Math.sin(performance.now() * 0.045) * 0.08;
+        eraserMesh.scale.set(wobble, 1 / wobble, wobble);
+
+        state.camEraserFocus.set(hitPt.x, refY, hitPt.z);
+        state.camEraserWeight = 1.0;
+
+        // 机上の消しカスをドラッグでサラサラ動かせる
+        sweepNearbyShavings(hitPt);
+
+        if (state.ballMode === 'GOAL_STOPPED' || state.dragTriggeredMidStroke) return;
+
+        // 谷出口ストッパーのこすり判定
+        if (state.ballMode === 'IN_VALLEY_POCKET' && secRt.valley) {
+          const dExit = Math.hypot(hitPt.x - secRt.valley.exitPadPos.x, hitPt.z - secRt.valley.exitPadPos.z);
+          if (dExit <= 1.15) {
+            state.dragRubDistance += stepDist;
+            state.dragSampleSumX += hitPt.x;
+            state.dragSampleSumZ += hitPt.z;
+            state.dragSampleCount++;
+            SoundEngine.playScrub(stepDist * 5);
+            secRt.valley.exitPadMeshes.root.scale.set(1.08, 0.82, 1.08);
+            if (state.dragRubDistance >= 0.55) {
+              state.dragTriggeredMidStroke = true;
+              const res = evaluateFootholdStroke({
+                gestureType: 'DRAG_ERASE',
+                strokeX: hitPt.x,
+                strokeZ: hitPt.z,
+                rubDistance: state.dragRubDistance
+              }, buildRuntimeSectionSnapshot(secRt));
+              applyEvaluatedTransition(res, secRt, hitPt);
+            }
+          }
+          return;
+        }
+
+        // アクティブ足場へのこすり蓄積とリアルタイムぷるぷる反応
+        let nearestPad = null;
+        let minD = Infinity;
+        for (let i = 0; i < secRt.pads.length; i++) {
+          const p = secRt.pads[i];
+          if (p.status === 'ERASED') continue;
+          const d = Math.hypot(hitPt.x - p.pos.x, hitPt.z - p.pos.z);
+          if (d < minD) {
+            minD = d;
+            nearestPad = p;
+          }
+        }
+
+        if (nearestPad && minD <= PAD_HIT_RADIUS) {
+          state.dragRubDistance += stepDist;
+          state.dragSampleSumX += hitPt.x;
+          state.dragSampleSumZ += hitPt.z;
+          state.dragSampleCount++;
+          SoundEngine.playScrub(stepDist * 6);
+
+          // こすられている足場がびっくりしてコミカルに縮む視覚フィードバック
+          const rem = Math.max(0.25, nearestPad.requiredRub - (nearestPad.accumulatedRub || 0));
+          const ratio = Math.min(0.95, state.dragRubDistance / rem);
+          const sq = 1 - ratio * 0.36;
+          nearestPad.meshes.root.scale.set(1 + Math.sin(performance.now() * 0.05) * 0.09, sq, sq);
+
+          if (state.dragRubDistance >= rem) {
+            state.dragTriggeredMidStroke = true;
+            nearestPad.meshes.root.scale.set(1, 1, 1);
+            const res = evaluateFootholdStroke({
+              gestureType: 'DRAG_ERASE',
+              strokeX: nearestPad.pos.x,
+              strokeZ: nearestPad.pos.z,
+              rubDistance: state.dragRubDistance
+            }, buildRuntimeSectionSnapshot(secRt));
+            applyEvaluatedTransition(res, secRt, hitPt);
+          }
+        } else {
+          state.dragRubDistance += stepDist * 0.65;
+          state.dragSampleSumX += hitPt.x;
+          state.dragSampleSumZ += hitPt.z;
+          state.dragSampleCount++;
+          if (stepDist > 0.03) SoundEngine.playScrub(0.3);
+        }
+      }
+    }
+
+    function onPointerUp(e) {
+      if (state.pointerMode === 'NONE') return;
+      const mode = state.pointerMode;
+      state.pointerMode = 'NONE';
+      state.camEraserWeight = 0;
+      eraserMesh.scale.set(1, 1, 1);
+
+      const secRt = getActiveSectionRuntime();
+      if (secRt && secRt.pads) {
+        secRt.pads.forEach((p) => { p.meshes.root.scale.set(1, 1, 1); });
+      }
+
+      if (mode !== 'ERASE_DRAG' || state.dragTriggeredMidStroke || state.ballMode === 'GOAL_STOPPED') {
+        return;
+      }
+
+      const totalScreenMove = Math.hypot(
+        e.clientX - state.pointerDownScreen.x,
+        e.clientY - state.pointerDownScreen.y
+      );
+      const avgX = state.dragSampleSumX / Math.max(1, state.dragSampleCount);
+      const avgZ = state.dragSampleSumZ / Math.max(1, state.dragSampleCount);
+      const snap = buildRuntimeSectionSnapshot(secRt);
+
+      if (totalScreenMove < 14) {
+        // タップ操作（谷底のバネ定規ジャンプ、またはくぼみ引っかかりボールの救済タップ）
+        if (state.ballMode === 'IN_VALLEY_POCKET' || state.ballMode === 'SNAGGED_IN_NOTCH') {
+          const tapRes = evaluateFootholdStroke({
+            gestureType: 'TAP',
+            strokeX: avgX,
+            strokeZ: avgZ,
+            rubDistance: 0
+          }, snap);
+          if (
+            tapRes.terminalStateId === 'STATE_VALLEY_RETURN_LAUNCH' ||
+            tapRes.terminalStateId === 'STATE_NUDGE_RECOVERED'
+          ) {
+            applyEvaluatedTransition(tapRes, secRt, { x: avgX, z: avgZ });
+          }
+        }
+        return;
+      }
+
+      // 途中で指を離した浅こすり・または外れ位置こすり → 評価式を通して不成立状態等へ遷移
+      if (state.dragRubDistance >= 0.08) {
+        const res = evaluateFootholdStroke({
+          gestureType: 'DRAG_ERASE',
+          strokeX: avgX,
+          strokeZ: avgZ,
+          rubDistance: state.dragRubDistance
+        }, snap);
+        applyEvaluatedTransition(res, secRt, { x: avgX, z: avgZ });
+      }
+    }
+
+    function buildRuntimeSectionSnapshot(secRt) {
+      return {
+        index: secRt.index,
+        stage: secRt.stage,
+        isFinale: secRt.isFinale,
+        ballMode: state.ballMode,
+        ballPos: { x: state.ballPos.x, y: state.ballPos.y, z: state.ballPos.z },
+        pads: secRt.pads.map((p) => ({
+          id: p.id,
+          role: p.role,
+          pos: { x: p.pos.x, y: p.pos.y, z: p.pos.z },
+          requiredRub: p.requiredRub,
+          accumulatedRub: p.accumulatedRub || 0,
+          shavings: p.shavings,
+          status: p.status
+        })),
+        valley: secRt.valley ? {
+          id: secRt.valley.id,
+          ornamentIndex: secRt.valley.ornamentIndex,
+          pocketPos: secRt.valley.pocketPos,
+          exitPadPos: secRt.valley.exitPadPos
+        } : null
+      };
+    }
+
+    canvas.addEventListener('pointerdown', onPointerDown, { passive: false });
+    window.addEventListener('pointermove', onPointerMove, { passive: false });
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+
+    canvas.addEventListener('wheel', function (e) {
+      e.preventDefault();
+      state.camDistance = Math.max(8.5, Math.min(20.5, state.camDistance + e.deltaY * 0.008));
+    }, { passive: false });
+
+    // 右上の非言語アイコンボタン
+    const btnMute = document.getElementById('btn-mute');
+    const svgOn = document.getElementById('svg-sound-on');
+    const svgOff = document.getElementById('svg-sound-off');
+    btnMute.addEventListener('click', function () {
+      SoundEngine.unlock();
+      SoundEngine.muted = !SoundEngine.muted;
+      btnMute.classList.toggle('muted', SoundEngine.muted);
+      svgOn.style.display = SoundEngine.muted ? 'none' : 'block';
+      svgOff.style.display = SoundEngine.muted ? 'block' : 'none';
+    });
+
+    document.getElementById('btn-reset').addEventListener('click', function () {
+      SoundEngine.unlock();
+      SoundEngine.playPopErase(3);
+      initGameBoard();
+    });
+
+    window.addEventListener('resize', function () {
+      const w = stageWrap.clientWidth || window.innerWidth;
+      const h = stageWrap.clientHeight || window.innerHeight;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    });
+
+    /* =====================================================================
+     * 11. メイン3Dアニメーション＆物理状態伝播ループ
+     * ===================================================================== */
+    let prevTime = performance.now();
+    const flagBasePositions = goalFlagClothMesh
+      ? Float32Array.from(goalFlagClothMesh.geometry.attributes.position.array)
+      : null;
+
+    function updateLoop(now) {
+      requestAnimationFrame(updateLoop);
+      const dt = Math.min(0.05, (now - prevTime) * 0.001);
+      prevTime = now;
+      const tSec = now * 0.001;
+
+      // 1) ボールの坂道転走・バネ復帰・3D回転と赤リボン軌跡生成
+      if (
+        (state.ballMode === 'ROLLING_MAIN' ||
+         state.ballMode === 'ROLLING_VALLEY' ||
+         state.ballMode === 'SPRING_RETURNING_TO_MAIN') &&
+        state.rollWaypoints.length >= 2
+      ) {
+        const a = state.rollWaypoints[state.rollSegIndex];
+        const b = state.rollWaypoints[state.rollSegIndex + 1];
+        const segVec = new THREE.Vector3(b.x - a.x, b.y - a.y, b.z - a.z);
+        const segLen = Math.max(0.01, segVec.length());
+
+        state.rollSegProgress += (state.rollSpeed * dt) / segLen;
+        const clampedT = Math.min(1, state.rollSegProgress);
+
+        const nx = a.x + segVec.x * clampedT;
+        let ny = a.y + segVec.y * clampedT;
+        const nz = a.z + segVec.z * clampedT;
+
+        if (state.ballMode === 'SPRING_RETURNING_TO_MAIN') {
+          ny += Math.sin(clampedT * Math.PI) * 0.85;
+        } else {
+          SoundEngine.playRollTick(Math.min(1, state.rollSpeed / 5));
+        }
+
+        // 進行方向に応じた本物の3D球体クォータニオン転動
+        const moveDelta = new THREE.Vector3(nx - state.ballPos.x, 0, nz - state.ballPos.z);
+        const moveLen = moveDelta.length();
+        if (moveLen > 0.0001) {
+          const rotAxis = new THREE.Vector3(moveDelta.z, 0, -moveDelta.x).normalize();
+          const dq = new THREE.Quaternion().setFromAxisAngle(rotAxis, moveLen / BALL_RADIUS);
+          state.ballQuat.premultiply(dq);
+        }
+
+        state.ballPos.set(nx, ny, nz);
+        addTrailPoint(nx, a.y + segVec.y * clampedT, nz);
+
+        // 別の谷を転走中、3D飾りに接近すると飾り回収が連鎖発火！
+        if (state.ballMode === 'ROLLING_VALLEY' && state.activeValleySection && state.activeValleySection.valley) {
+          const orn = state.activeValleySection.valley.ornamentRef;
+          if (orn && orn.status === 'IN_VALLEY') {
+            const dOrn = Math.hypot(nx - orn.worldPos.x, nz - orn.worldPos.z);
+            if (dOrn <= 0.78) {
+              orn.status = 'FLYING_TO_GOAL';
+              orn.flyProgress = 0;
+              orn.flyStart.copy(orn.mesh.position);
+              orn.halo.visible = false;
+              state.collectedOrnamentCount++;
+              state.ballBouncePhase = 0.85;
+              SoundEngine.playOrnamentChime();
+              spawnSparkleBurst(orn.worldPos, orn.color, 12);
+              syncNonVerbalHUD();
+            }
+          }
+        }
+
+        if (state.rollSegProgress >= 1) {
+          state.rollSegIndex++;
+          state.rollSegProgress = 0;
+          if (state.rollSegIndex >= state.rollWaypoints.length - 1) {
+            const cb = state.rollOnComplete;
+            state.rollOnComplete = null;
+            if (cb) cb();
+          }
+        }
+      }
+
+      // 空振り揺れの減衰復帰
+      if (state.ballMode === 'WHIFF_WOBBLE') {
+        state.snagTimer -= dt;
+        if (state.snagTimer <= 0) {
+          state.ballMode = 'REST_ON_FOOTHOLD';
+        }
+      }
+
+      // ボールのぷにっと弾むアニメーション反映
+      if (state.ballBouncePhase > 0) {
+        state.ballBouncePhase = Math.max(0, state.ballBouncePhase - dt * 2.8);
+      }
+      const bSquash = 1 + Math.sin(state.ballBouncePhase * Math.PI * 3) * state.ballBouncePhase * 0.22;
+      const bounceHop = Math.sin(state.ballBouncePhase * Math.PI) * 0.16;
+
+      let wobbleX = 0;
+      if (state.ballMode === 'SNAGGED_IN_NOTCH' || state.ballMode === 'WHIFF_WOBBLE') {
+        wobbleX = Math.sin(tSec * 14) * 0.05;
+      }
+      redBall.holder.position.set(
+        state.ballPos.x + wobbleX,
+        state.ballPos.y + BALL_RADIUS + bounceHop,
+        state.ballPos.z
+      );
+      redBall.sphere.quaternion.copy(state.ballQuat);
+      redBall.sphere.scale.set(bSquash, 1 / Math.max(0.75, bSquash), bSquash);
+
+      if (redBall.snagRing.visible) {
+        const sPulse = 1 + Math.sin(tSec * 7) * 0.15;
+        redBall.snagRing.scale.set(sPulse, sPulse, 1);
+        redBall.snagRing.position.y = 0.48 + Math.sin(tSec * 5) * 0.06;
+      }
+
+      // 2) 非操作時の非言語ヒント（消しゴムが足場のそばでちょこんと揺れてこすり方を示す）
+      if (state.pointerMode !== 'ERASE_DRAG') {
+        state.idleHintTimer += dt;
+        const secRt = getActiveSectionRuntime();
+        if (state.ballMode === 'REST_ON_FOOTHOLD' && secRt && secRt.pads.length > 0) {
+          const hintPad = secRt.pads.find((p) => p.status !== 'ERASED') || secRt.pads[0];
+          const hx = hintPad.pos.x + Math.sin(tSec * 3.4) * 0.36;
+          const hz = hintPad.pos.z + 0.32;
+          const hy = secRt.center.y + 0.56 + Math.abs(Math.cos(tSec * 3.4)) * 0.10;
+          eraserMesh.position.lerp(new THREE.Vector3(hx, hy, hz), Math.min(1, dt * 6));
+          eraserMesh.rotation.set(0.24, 0.25, Math.sin(tSec * 3.4) * 0.18);
+        } else if (state.ballMode === 'SNAGGED_IN_NOTCH' && secRt) {
+          // 引っかかり時は欠けた段差の横で消しゴムがカタカタ揺れて追加こすりを誘導
+          const notched = secRt.pads.find((p) => p.status === 'NOTCHED') || secRt.pads[0];
+          const hx = notched.pos.x + Math.sin(tSec * 8) * 0.28;
+          eraserMesh.position.lerp(new THREE.Vector3(hx, secRt.center.y + 0.46, notched.pos.z + 0.22), Math.min(1, dt * 8));
+          eraserMesh.rotation.set(0.3, 0.1, Math.sin(tSec * 8) * 0.26);
+        } else if (state.ballMode === 'GOAL_STOPPED') {
+          eraserMesh.position.lerp(new THREE.Vector3(GOAL_PLAZA_POS.x - 1.5, 1.35 + Math.sin(tSec * 2.5) * 0.12, GOAL_PLAZA_POS.z - 1.2), Math.min(1, dt * 3));
+          eraserMesh.rotation.y += dt * 0.8;
+        }
+      }
+
+      // アクティブ区間の足場リングと谷底バネ定規の発光パルス
+      state.sectionsRuntime.forEach((secRt) => {
+        const isCurrent = (secRt.index === state.currentSection && state.ballMode !== 'GOAL_STOPPED');
+        secRt.pads.forEach((p) => {
+          if (p.status === 'ERASED') return;
+          p.meshes.hintRing.material.opacity = isCurrent
+            ? 0.28 + (Math.sin(tSec * 4.2) + 1) * 0.16
+            : 0.0;
+        });
+        if (secRt.valley) {
+          if (secRt.valley.springStatus === 'ARMED') {
+            secRt.valley.beaconRing.material.opacity = 0.48 + Math.sin(tSec * 6.5) * 0.32;
+            const sc = 1 + Math.sin(tSec * 6.5) * 0.12;
+            secRt.valley.beaconRing.scale.set(sc, sc, 1);
+          } else {
+            secRt.valley.beaconRing.material.opacity = 0;
+          }
+        }
+      });
+
+      // 3) 3D飾りの回転・ゴール台座ソケットへの飛行装着アニメーション
+      state.ornamentsRuntime.forEach((orn, idx) => {
+        orn.mesh.rotation.y += dt * 1.9;
+        if (orn.status === 'IN_VALLEY') {
+          orn.mesh.position.y = orn.worldPos.y + Math.sin(tSec * 3.2 + idx) * 0.10;
+          const hs = 1 + Math.sin(tSec * 3.2 + idx) * 0.12;
+          orn.halo.scale.set(hs, hs, 1);
+        } else if (orn.status === 'FLYING_TO_GOAL') {
+          orn.flyProgress = Math.min(1, orn.flyProgress + dt * 1.55);
+          const p = orn.flyProgress;
+          const ease = 1 - Math.pow(1 - p, 3);
+          orn.mesh.position.lerpVectors(orn.flyStart, orn.flyEnd, ease);
+          orn.mesh.position.y += Math.sin(p * Math.PI) * 2.4;
+          if (p >= 1) {
+            orn.status = 'COLLECTED_ON_PEDESTAL';
+            spawnSparkleBurst(orn.flyEnd, orn.color, 8);
+          }
+        } else if (orn.status === 'COLLECTED_ON_PEDESTAL') {
+          orn.mesh.position.y = orn.flyEnd.y + Math.sin(tSec * 3.8 + idx) * 0.06;
+        }
+      });
+
+      // 4) 蓄積①：実在3D消しカス群の重力バウンドと机上堆積
+      for (let i = 0; i < state.shavings3D.length; i++) {
+        const sh = state.shavings3D[i];
+        if (sh.settled) continue;
+        sh.vel.y -= 9.6 * dt;
+        sh.mesh.position.addScaledVector(sh.vel, dt);
+        sh.mesh.rotation.x += sh.rotVel.x * dt;
+        sh.mesh.rotation.y += sh.rotVel.y * dt;
+
+        // 机の範囲内に収める
+        sh.mesh.position.x = Math.max(-9.6, Math.min(9.6, sh.mesh.position.x));
+        sh.mesh.position.z = Math.max(-6.4, Math.min(6.4, sh.mesh.position.z));
+
+        if (sh.mesh.position.y <= sh.floorY) {
+          sh.mesh.position.y = sh.floorY;
+          if (Math.abs(sh.vel.y) > 0.65) {
+            sh.vel.y = -sh.vel.y * 0.36;
+            sh.vel.x *= 0.62;
+            sh.vel.z *= 0.62;
+            sh.rotVel.multiplyScalar(0.5);
+          } else {
+            sh.vel.set(0, 0, 0);
+            sh.settled = true;
+          }
+        }
+      }
+
+      // 5) スパークルパーティクル更新
+      for (let i = state.sparkles3D.length - 1; i >= 0; i--) {
+        const sp = state.sparkles3D[i];
+        sp.life -= dt * 1.4;
+        if (sp.life <= 0) {
+          dynamicGroup.remove(sp.mesh);
+          state.sparkles3D.splice(i, 1);
+          continue;
+        }
+        sp.vel.y -= 4.5 * dt;
+        sp.mesh.position.addScaledVector(sp.vel, dt);
+        sp.mesh.material.opacity = sp.life;
+        sp.mesh.scale.setScalar(sp.life);
+      }
+
+      // 6) ゴール旗の風なびき（ゴール到達後は大きくパタパタ祝福揺動！）
+      if (goalFlagClothMesh && flagBasePositions) {
+        const posAttr = goalFlagClothMesh.geometry.attributes.position;
+        const waveAmp = state.ballMode === 'GOAL_STOPPED' ? 0.22 : 0.07;
+        const waveSpeed = state.ballMode === 'GOAL_STOPPED' ? 9.5 : 3.6;
+        for (let i = 0; i < posAttr.count; i++) {
+          const bx = flagBasePositions[i * 3];
+          const by = flagBasePositions[i * 3 + 1];
+          const factor = Math.max(0, bx / 1.35);
+          posAttr.setZ(i, Math.sin(bx * 3.6 - tSec * waveSpeed + by * 1.5) * waveAmp * factor);
+        }
+        posAttr.needsUpdate = true;
+        goalFlagClothMesh.geometry.computeVertexNormals();
+      }
+      if (goalStarTopper) {
+        goalStarTopper.rotation.y += dt * (state.ballMode === 'GOAL_STOPPED' ? 3.8 : 1.1);
+      }
+
+      // 7) 透視投影カメラの動的追従＆操作連動パース変化（固定カメラ禁止）
+      const desiredFocus = new THREE.Vector3();
+      if (state.ballMode === 'GOAL_STOPPED') {
+        // ゴール後は消しカスでいっぱいの机全体・長い赤リボン軌跡・旗・飾りが一望でき、オービットも可能
+        desiredFocus.set(2.2, 1.05, 1.15);
+      } else {
+        desiredFocus.set(
+          state.ballPos.x * 0.72 + 0.4,
+          state.ballPos.y * 0.78 + 0.2,
+          state.ballPos.z * 0.72 + 0.35
+        );
+      }
+      if (state.camEraserWeight > 0.01) {
+        desiredFocus.lerp(state.camEraserFocus, 0.28 * state.camEraserWeight);
+      }
+      state.camTarget.lerp(desiredFocus, Math.min(1, dt * 4.2));
+
+      const targetDist = state.ballMode === 'GOAL_STOPPED'
+        ? Math.max(state.camDistance, 15.6)
+        : (state.pointerMode === 'ERASE_DRAG' ? state.camDistance * 0.90 : state.camDistance);
+
+      const sinP = Math.sin(state.camOrbitPolar);
+      const cosP = Math.cos(state.camOrbitPolar);
+      const camX = state.camTarget.x + targetDist * sinP * Math.sin(state.camOrbitAzimuth);
+      const camY = state.camTarget.y + targetDist * cosP;
+      const camZ = state.camTarget.z + targetDist * sinP * Math.cos(state.camOrbitAzimuth);
+
+      camera.position.lerp(new THREE.Vector3(camX, camY, camZ), Math.min(1, dt * 5.5));
+      camera.lookAt(state.camTarget);
+
+      renderer.render(scene, camera);
+    }
+
+    /* =====================================================================
+     * 12. インタラクティブ完了条件の決定論的検証関数（3入力→3排他状態＋連鎖検証）
+     * ===================================================================== */
+    window.__verifyInteractiveStates = function () {
+      // 基準検証スナップショット：第5区間（index = 4、第2段階・3択分岐区間）
+      // 本流足場 sec5_main: (-0.78, 2.22, -0.45), 別側谷足場 sec5_valley: (0.40, 2.22, 0.70), 外れ足場 sec5_outer: (0.40, 2.22, -1.56), requiredRub = 0.90
+      const baseSecDef = COURSE_SECTIONS[4];
+      function makeCleanSection5Snapshot() {
+        return {
+          index: baseSecDef.index,
+          stage: baseSecDef.stage,
+          isFinale: false,
+          ballMode: 'REST_ON_FOOTHOLD',
+          ballPos: { x: baseSecDef.center.x, y: baseSecDef.center.y, z: baseSecDef.center.z },
+          pads: baseSecDef.pads.map((p) => ({
+            id: p.id,
+            role: p.role,
+            pos: { x: p.pos.x, y: p.pos.y, z: p.pos.z },
+            requiredRub: p.requiredRub,
+            accumulatedRub: 0,
+            shavings: p.shavings,
+            status: 'INTACT'
+          })),
+          valley: {
+            id: baseSecDef.valley.id,
+            ornamentIndex: baseSecDef.valley.ornamentIndex,
+            pocketPos: baseSecDef.valley.pocketPos,
+            exitPadPos: baseSecDef.valley.exitPadPos
+          }
+        };
+      }
+
+      // 有効入力範囲（机上X: [-2.0, +2.0], Z: [-1.8, +1.8], rubDistance: [0.15, 2.50]）内の3つの異なる具体的入力値
+      const inputCase1 = {
+        gestureType: 'DRAG_ERASE',
+        strokeX: -0.72,
+        strokeZ: -0.42,
+        rubDistance: 0.35 // 最小側の浅こすりストローク (< 0.90)
+      };
+      const inputCase2 = {
+        gestureType: 'DRAG_ERASE',
+        strokeX: 0.42,
+        strokeZ: 0.68,
+        rubDistance: 1.25 // 手前・別の谷側足場座標＋十分ストローク (>= 0.90)
+      };
+      const inputCase3 = {
+        gestureType: 'DRAG_ERASE',
+        strokeX: -0.76,
+        strokeZ: -0.44,
+        rubDistance: 1.40 // 進行方向・本流足場座標＋十分ストローク (>= 0.90)
+      };
+
+      const res1 = evaluateFootholdStroke(inputCase1, makeCleanSection5Snapshot());
+      const res2 = evaluateFootholdStroke(inputCase2, makeCleanSection5Snapshot());
+      const res3 = evaluateFootholdStroke(inputCase3, makeCleanSection5Snapshot());
+
+      const distinctIds = new Set([res1.terminalStateId, res2.terminalStateId, res3.terminalStateId]);
+      const allPassed = (
+        distinctIds.size === 3 &&
+        res1.terminalStateId === 'STATE_SNAGGED_OR_WHIFF' &&
+        res1.sectionAdvances === false &&
+        res2.terminalStateId === 'STATE_VALLEY_DETOUR_ORNAMENT' &&
+        res2.ornamentCollectedIndex === 3 &&
+        res3.terminalStateId === 'STATE_MAIN_SLOPE_ADVANCE' &&
+        res3.sectionAdvances === true
+      );
+
+      return {
+        allPassed: allPassed,
+        distinctStateCount: distinctIds.size,
+        cases: [
+          {
+            label: '目標不成立状態（自動補正なし・浅こすり段差引っかかり停止）',
+            concreteInput: inputCase1,
+            conditionFormula: res1.conditionFormula,
+            evaluatedMetrics: res1.evaluatedMetrics,
+            terminalStateId: res1.terminalStateId,
+            structuralChanges: res1.structuralChanges
+          },
+          {
+            label: '目標成立状態②（別側足場消去・別の谷へ転がり3D飾り回収＆バネ定規待機）',
+            concreteInput: inputCase2,
+            conditionFormula: res2.conditionFormula,
+            evaluatedMetrics: res2.evaluatedMetrics,
+            terminalStateId: res2.terminalStateId,
+            structuralChanges: res2.structuralChanges
+          },
+          {
+            label: '目標成立状態①（本流足場消去・正面スロープ前進）',
+            concreteInput: inputCase3,
+            conditionFormula: res3.conditionFormula,
+            evaluatedMetrics: res3.evaluatedMetrics,
+            terminalStateId: res3.terminalStateId,
+            structuralChanges: res3.structuralChanges
+          }
+        ]
+      };
+    };
+
+    window.addEventListener('load', function () {
+      initGameBoard();
+      requestAnimationFrame(updateLoop);
+    });
+  })();
+  </script>
+  <!--
+  =====================================================================
+  【インタラクティブ実装の完了条件：3件の入力値・条件式・到達状態ID・構造変化の対応関係】
+  基準検証スナップショット：第5区間（index = 4、第2段階・3択分岐区間、requiredRub = 0.90、PAD_HIT_RADIUS = 1.08）
+    - 本流足場 sec5_main 座標: (-0.78, 2.22, -0.45)
+    - 別側谷足場 sec5_valley 座標: (0.40, 2.22, 0.70)
+    - 外れ端足場 sec5_outer 座標: (0.40, 2.22, -1.56)
+
+  1. 目標不成立状態（自動補正なし・浅こすり段差引っかかり／空振り停止）
+     - 具体的入力値: { gestureType: 'DRAG_ERASE', strokeX: -0.72, strokeZ: -0.42, rubDistance: 0.35 }
+     - 発火条件式: nearestPadDist > 1.08 || rubDistance < effectiveRemainingRub || nearestPad.role === "outer"
+       （実測 nearestPadDist = 0.067 <= 1.08, rubDistance = 0.35 < 0.90）
+     - 到達状態ID: STATE_SNAGGED_OR_WHIFF
+     - 発生する構造変化: 足場は完全消滅せず欠け段差3Dメッシュ(notchMesh)とボール頭上の3Dぷるぷる救済リングが出現し、少量の消しカス(2粒)のみ生成。自動前進補正は一切行われず currentSection は据え置き、ball.mode = 'SNAGGED_IN_NOTCH' となり、次に実行可能な操作が ['DRAG_FINISH_NOTCHED_PAD', 'TAP_NUDGE_BALL', 'ORBIT_CAMERA'] に切り替わる。
+
+  2. 目標成立状態②（別側足場消去・別の谷へ転がり3D飾り回収＆バネ定規待機）
+     - 具体的入力値: { gestureType: 'DRAG_ERASE', strokeX: 0.42, strokeZ: 0.68, rubDistance: 1.25 }
+     - 発火条件式: nearestPad.role === "valley" && nearestPadDist <= 1.08 && rubDistance >= effectiveRemainingRub
+       （実測 nearestPadId = 'sec5_valley', nearestPadDist = 0.028 <= 1.08, rubDistance = 1.25 >= 0.90）
+     - 到達状態ID: STATE_VALLEY_DETOUR_ORNAMENT
+     - 発生する構造変化: 別側3D足場メッシュが消滅して白い消え跡3Dデカールと3D消しカス(5粒)が生成積層し、谷ルートへ大回りする3D赤リボン走行軌跡が生成される。谷の3D飾り(#4 クローバーパーツ)が回収されてゴール旗台座ソケットへ飛行装着され、谷底3Dバネ定規に発光ジャンプビーコンが出現し、次に実行可能な操作が ['TAP_VALLEY_SPRING_RULER', 'DRAG_ERASE_VALLEY_EXIT', 'ORBIT_CAMERA'] に切り替わる。
+
+  3. 目標成立状態①（本流足場消去・正面スロープ前進／第9区間では STATE_GOAL_FLAG_STOP 到達）
+     - 具体的入力値: { gestureType: 'DRAG_ERASE', strokeX: -0.76, strokeZ: -0.44, rubDistance: 1.40 }
+     - 発火条件式: nearestPad.role === "main" && nearestPadDist <= 1.08 && rubDistance >= effectiveRemainingRub
+       （実測 nearestPadId = 'sec5_main', nearestPadDist = 0.022 <= 1.08, rubDistance = 1.40 >= 0.90）
+     - 到達状態ID: STATE_MAIN_SLOPE_ADVANCE
+     - 発生する構造変化: 本流3D足場メッシュが消滅して白い消え跡3Dデカールと3D消しカス(5粒)がコース端に物理積層し、次区間までの正面スロープに沿った3D赤リボン走行軌跡メッシュが延伸生成される。currentSection が +1 進行して ball.mode = 'REST_ON_FOOTHOLD' となり、次区間の足場操作 ['DRAG_ERASE_MAIN_PAD', 'DRAG_ERASE_VALLEY_PAD', 'ORBIT_CAMERA'] が解放される。
+  =====================================================================
+  -->
+</body>
+</html>
