@@ -1,0 +1,2819 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>&#9711;</title>
+<style>
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #87CEEB;
+    touch-action: none;
+  }
+  #canvas-wrap {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+  }
+  /* 完全ノンバーバルSVGオーバーレイ（文字・数字一切なし） */
+  #ui-layer {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 10;
+  }
+  #hand-hint {
+    position: absolute;
+    width: 68px;
+    height: 68px;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.25s ease;
+    filter: drop-shadow(0 6px 10px rgba(0,0,0,0.28));
+  }
+  #next-potato-btn {
+    position: absolute;
+    right: 26px;
+    bottom: 26px;
+    width: 84px;
+    height: 84px;
+    border-radius: 50%;
+    border: 5px solid #FFFFFF;
+    background: radial-gradient(circle at 35% 30%, #FFE066, #F59E0B);
+    box-shadow: 0 10px 24px rgba(0,0,0,0.28), inset 0 4px 8px rgba(255,255,255,0.6);
+    pointer-events: auto;
+    cursor: pointer;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    transform: scale(1);
+    transition: transform 0.15s ease, background 0.3s ease;
+    animation: pulseBtn 1.3s infinite ease-in-out;
+  }
+  #next-potato-btn.jumbo-ready {
+    background: radial-gradient(circle at 35% 30%, #FFF3B0, #FF9F1C, #E76F51);
+    box-shadow: 0 0 28px rgba(255, 215, 0, 0.9), 0 10px 24px rgba(0,0,0,0.3);
+  }
+  #next-potato-btn:active {
+    transform: scale(0.9);
+  }
+  @keyframes pulseBtn {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.09); }
+  }
+</style>
+</head>
+<body>
+<div id="canvas-wrap"></div>
+
+<div id="ui-layer">
+  <!-- ノンバーバル手アイコン（図形パスのみ・文字ゼロ） -->
+  <svg id="hand-hint" viewBox="0 0 80 80" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <circle cx="38" cy="18" r="13" fill="rgba(255,255,255,0.38)" stroke="#FFFFFF" stroke-width="2.5"/>
+    <path d="M38 14 C34 14 32 17 32 21 L32 42 L26 38 C23 36 19 38 19 42 C19 44 20 46 22 48 L34 60 C37 63 41 65 46 65 L54 65 C61 65 65 60 65 53 L65 36 C65 32 61 30 58 32 L58 30 C58 26 54 24 51 26 L51 24 C51 20 47 18 44 21 L44 21 C44 16 41 14 38 14 Z"
+          fill="#FFFFFF" stroke="#4A3525" stroke-width="3" stroke-linejoin="round"/>
+  </svg>
+
+  <!-- ノンバーバル新じゃがリトライ丸ボタン（じゃがいも図形＋回転矢印パスのみ・文字ゼロ） -->
+  <button id="next-potato-btn" aria-label="next">
+    <svg width="56" height="56" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <ellipse cx="32" cy="34" rx="14" ry="18" transform="rotate(-14 32 34)" fill="#E8C382" stroke="#6B4423" stroke-width="3"/>
+      <ellipse cx="28" cy="27" rx="4" ry="6" transform="rotate(-14 28 27)" fill="rgba(255,255,255,0.45)"/>
+      <path d="M14 24 A20 20 0 1 1 18 48" stroke="#FFFFFF" stroke-width="4.5" stroke-linecap="round" fill="none"/>
+      <polygon points="10,28 15,15 23,26" fill="#FFFFFF"/>
+    </svg>
+  </button>
+</div>
+
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+/* ============================================================================
+ * 1. 物量定数定義（個数・大きさ・回数・閾値をすべて数値で明示）
+ * ============================================================================ */
+const QUANTITIES = Object.freeze({
+  // じゃがいも・串・らせん構造の物量
+  POTATO_STD_RADIUS: 0.21,        // 標準じゃがいも半径 (m)
+  POTATO_STD_HEIGHT: 0.34,        // 標準じゃがいも高さ (m)
+  POTATO_JUMBO_SCALE: 1.55,       // 特大ジャンボじゃがいも倍率 (1.55倍)
+  SKEWER_RADIUS: 0.022,           // 竹串半径 (m)
+  SKEWER_MIN_LEN: 1.45,           // 竹串初期長 (m)
+  SKEWER_MAX_LEN: 7.80,           // 竹串最大長 (m)
+  SPIRAL_MAX_SLICES: 220,         // らせん最大分割スライス数 (220セグメント)
+  SPIRAL_RAD_PER_SLICE: 0.42,     // 1スライスあたり回転角 (約14.7回転)
+  MIN_VALID_SPIRAL_LEN: 1.10,     // フライ工程へ進める最小有効らせん長 (m)
+  SKY_TOWER_SPIRAL_LEN: 3.60,     // 超ロング雲突き抜け成立閾値 (m)
+
+  // 蓄積要素A（完成トルネードポテト展示ラック）と連鎖回数
+  MAX_RACK_SKEWERS: 12,           // 屋台ディスプレイラック最大保持本数 (12本)
+  COMBO_FOR_JUMBO: 2,             // 特大じゃがいもが出現する連続黄金成功回数 (2回)
+
+  // 蓄積要素B（ちぎれポテト山バスケット）と賄いフィーバー連鎖回数
+  SCRAP_PIECES_PER_SNAP_MIN: 6,   // ちぎれ1回あたり最小落下ピース数 (6個)
+  SCRAP_PIECES_PER_SNAP_MAX: 10,  // ちぎれ1回あたり最大落下ピース数 (10個)
+  MAX_SCRAP_BASKET_PIECES: 60,    // バスケット内最大実体蓄積ピース数 (60個)
+  SCRAP_FEVER_THRESHOLD: 12,      // 賄いフィーバー発動に必要なちぎれ蓄積数 (12個)
+  LANTERN_COUNT: 6,               // 屋台の応援提灯個数 (6灯)
+  LANTERN_BOOST_ROUNDS: 2,        // 賄いフィーバーによるカッター安定強化持続ラウンド数 (2回)
+
+  // フライ調理の閾値・パーティクル物量
+  FRY_RATE_PER_SEC: 0.225,        // 油中での加熱進行速度 (/秒)
+  FRY_GOLDEN_MIN: 0.38,           // 黄金フライ成立の下限加熱値
+  FRY_GOLDEN_MAX: 0.88,           // 黄金フライ成立の上限（これ以上は過熱焦げ破綻）
+  OIL_BUBBLE_COUNT: 60,           // フライヤー油泡メッシュ数 (60個)
+  STEAM_PUFF_COUNT: 24,           // 湯気・煙パフメッシュ数 (24個)
+  SWEAT_DROP_COUNT: 5,            // 危険時の汗粒メッシュ数 (5個)
+  SPARKLE_STAR_COUNT: 14,         // 黄金完成時の星メッシュ数 (14個)
+  CONFETTI_COUNT: 48,             // 超ロング完成時の紙吹雪メッシュ数 (48枚)
+  HEART_COUNT: 12,                // 超ロング完成時のハートメッシュ数 (12個)
+
+  // キャラクターと背景高さランドマーク物量
+  MAX_CUSTOMERS: 3,               // お客さんキャラクター最大数 (3体 + 店主1体 = 4体)
+  ROOF_STRIPE_COUNT: 10,          // 屋台ストライプ屋根枚数 (10枚)
+  BALLOON_BUNDLE_COUNT: 5,        // 上空風船束の風船個数 (5個)
+  CLOUD_CLUSTER_COUNT: 3,         // 上空立体雲クラスター数 (3群)
+  LANDMARK_HEIGHTS: Object.freeze({
+    COUNTER: 1.0,                 // 第1指標：屋台カウンター (1.0m)
+    LANTERNS: 2.2,                // 第2指標：提灯ガーランド (2.2m)
+    ROOF: 2.7,                    // 第3指標：屋台屋根頂点 (2.7m)
+    STREETLAMP: 4.0,              // 第4指標：レトロ街灯 (4.0m)
+    BALLOONS: 5.8,                // 第5指標：風船束 (5.8m)
+    CLOUDS: 8.0                   // 第6指標：空の立体雲 (8.0m)
+  })
+});
+
+/* ============================================================================
+ * 2. 排他的到達状態IDと純粋遷移判定エンジン（完了条件1, 2, 4 厳守）
+ * ============================================================================ */
+const TERMINAL_STATES = Object.freeze({
+  FAIL_SNAP: 'STATE_FAIL_SNAP',                 // 目標不成立①：過負荷ちぎれ破綻・バスケット落下
+  FAIL_BURNT_OR_RAW: 'STATE_FAIL_BURNT_OR_RAW', // 目標不成立②：調理制約違反（生焼け／過熱焦げ破綻）
+  SUCCESS_STANDARD: 'STATE_SUCCESS_STANDARD',   // 目標成立①：屋台サイズ黄金フライ成立・ラック蓄積
+  SUCCESS_SKY_TOWER: 'STATE_SUCCESS_SKY_TOWER'  // 目標成立②：超ロング雲突き抜けタワー大成立・特大解放
+});
+
+/**
+ * 入力パラメータからカット薄さ・張力・らせん長・フライ進行・排他的到達状態IDを直接評価する純粋評価関数
+ * 実ゲームプレイのリアルタイム判定でも同一の計算式と閾値を使用する。
+ */
+function computeThinnessAndStretch(normX, dragVelocityY) {
+  const clampedX = Math.max(-1.0, Math.min(1.0, normX));
+  const clampedV = Math.max(0.0, Math.min(2.5, dragVelocityY));
+  const thinness = Math.max(0.12, Math.min(1.0, 0.38 + clampedX * 0.42 + clampedV * 0.24));
+  const stretchMultiplier = 1.0 + Math.pow(thinness, 1.25) * 6.4;
+  return { thinness, stretchMultiplier };
+}
+
+function decideTerminalState({ tension, snapped, spiralLength, fryLevel }) {
+  // 分岐1（目標不成立・過負荷ちぎれ破綻）：張力限界突破かつ有効らせん長未満で破断
+  if ((snapped || tension >= 1.0) && spiralLength < QUANTITIES.MIN_VALID_SPIRAL_LEN) {
+    return TERMINAL_STATES.FAIL_SNAP;
+  }
+  // 分岐2（目標不成立・調理制約違反／過熱破綻）：早すぎ生焼け または 遅すぎ炭化焦げ
+  if (fryLevel < QUANTITIES.FRY_GOLDEN_MIN || fryLevel >= QUANTITIES.FRY_GOLDEN_MAX) {
+    return TERMINAL_STATES.FAIL_BURNT_OR_RAW;
+  }
+  // 分岐3（目標成立・超ロング雲突き抜け大成立）：高倍率スイートスポット長 ＋ 黄金フライ適温
+  if (spiralLength >= QUANTITIES.SKY_TOWER_SPIRAL_LEN) {
+    return TERMINAL_STATES.SUCCESS_SKY_TOWER;
+  }
+  // 分岐4（目標成立・屋台サイズ黄金フライ成立）：標準有効長 ＋ 黄金フライ適温
+  return TERMINAL_STATES.SUCCESS_STANDARD;
+}
+
+/**
+ * 入力ベクトル { normX, dragVelocityY, cutDragTotal, fryHoldSec, lanternBoosted } を
+ * シミュレートして到達状態IDを返す一括検証・評価関数（完了条件4の検証アサーション兼用）
+ */
+function evaluateInputToTerminalState(input) {
+  const { normX, dragVelocityY, cutDragTotal, fryHoldSec, lanternBoosted = false } = input;
+  const { thinness, stretchMultiplier } = computeThinnessAndStretch(normX, dragVelocityY);
+  const dangerThreshold = lanternBoosted ? 0.82 : 0.74;
+  const steps = 40;
+  const stepProgress = Math.max(0, Math.min(1, cutDragTotal)) / steps;
+
+  let tension = 0;
+  let cutProgress = 0;
+  let spiralLength = 0.0;
+  let snapped = false;
+
+  for (let i = 0; i < steps; i++) {
+    if (stepProgress <= 0) break;
+    const overloadX = Math.max(0, thinness - dangerThreshold);
+    const overloadV = Math.max(0, dragVelocityY - (lanternBoosted ? 1.25 : 1.02));
+    if (overloadX > 0 || overloadV > 0) {
+      tension += (overloadX * 9.0 + overloadV * 3.4) * stepProgress * 2.2;
+    } else {
+      tension = Math.max(0, tension - 1.35 * stepProgress);
+    }
+    cutProgress += stepProgress;
+    spiralLength += stepProgress * 0.78 * stretchMultiplier;
+    if (tension >= 1.0) {
+      snapped = true;
+      spiralLength *= 0.62; // 破断により下半分がちぎれてバスケットへ落下
+      break;
+    }
+  }
+
+  const fryLevel = Math.max(0, Math.min(1.05, fryHoldSec * QUANTITIES.FRY_RATE_PER_SEC));
+  const terminalState = decideTerminalState({ tension, snapped, spiralLength, fryLevel });
+  return { terminalState, tension, snapped, spiralLength, fryLevel, thinness };
+}
+
+/**
+ * 完了条件4：有効入力範囲内の異なる具体的入力値を条件式に代入し、
+ * 3種類以上（4種類すべて）の異なる排他的到達状態IDへ遷移することを起動時に検証するアサーション関数
+ */
+function verifyTransitionAssertions() {
+  // ケース1：右端＋高速ドラッグ過負荷入力 → STATE_FAIL_SNAP
+  const case1 = evaluateInputToTerminalState({
+    normX: 0.85, dragVelocityY: 1.50, cutDragTotal: 0.35, fryHoldSec: 0.0
+  });
+  console.assert(
+    case1.terminalState === TERMINAL_STATES.FAIL_SNAP,
+    'Assertion Case 1 failed:', case1
+  );
+
+  // ケース2：中央安定ドラッグ ＋ 適温2.6秒フライ引き上げ → STATE_SUCCESS_STANDARD
+  const case2 = evaluateInputToTerminalState({
+    normX: 0.00, dragVelocityY: 0.40, cutDragTotal: 1.00, fryHoldSec: 2.60
+  });
+  console.assert(
+    case2.terminalState === TERMINAL_STATES.SUCCESS_STANDARD,
+    'Assertion Case 2 failed:', case2
+  );
+
+  // ケース3：高倍率スイートスポットドラッグ ＋ 適温3.1秒フライ引き上げ → STATE_SUCCESS_SKY_TOWER
+  const case3 = evaluateInputToTerminalState({
+    normX: 0.60, dragVelocityY: 0.35, cutDragTotal: 1.00, fryHoldSec: 3.10
+  });
+  console.assert(
+    case3.terminalState === TERMINAL_STATES.SUCCESS_SKY_TOWER,
+    'Assertion Case 3 failed:', case3
+  );
+
+  // ケース4：中央安定カット後の過熱放置5.0秒（または早すぎ0.5秒） → STATE_FAIL_BURNT_OR_RAW
+  const case4 = evaluateInputToTerminalState({
+    normX: 0.00, dragVelocityY: 0.40, cutDragTotal: 1.00, fryHoldSec: 5.00
+  });
+  console.assert(
+    case4.terminalState === TERMINAL_STATES.FAIL_BURNT_OR_RAW,
+    'Assertion Case 4 failed:', case4
+  );
+
+  return { case1, case2, case3, case4 };
+}
+verifyTransitionAssertions();
+
+/* ============================================================================
+ * 3. Web Audio API プロシージャルコミカルサウンド（外部音源不要）
+ * ============================================================================ */
+class SoundFX {
+  constructor() {
+    this.ctx = null;
+    this.fryNoiseNode = null;
+    this.fryGain = null;
+    this.lastSliceTick = 0;
+  }
+  unlock() {
+    if (!this.ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      this.ctx = new AC();
+      this._setupFryLoop();
+    }
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume();
+    }
+  }
+  _setupFryLoop() {
+    try {
+      const bufferSize = this.ctx.sampleRate * 2;
+      const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) {
+        data[i] = (Math.random() * 2 - 1) * (Math.random() > 0.15 ? 0.55 : 1.0);
+      }
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = buffer;
+      noise.loop = true;
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = 1850;
+      filter.Q.value = 0.9;
+
+      const gain = this.ctx.createGain();
+      gain.gain.value = 0.0;
+
+      noise.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.ctx.destination);
+      noise.start();
+
+      this.fryNoiseNode = noise;
+      this.fryGain = gain;
+    } catch (_) {}
+  }
+  setFryingVolume(vol) {
+    if (!this.ctx || !this.fryGain) return;
+    this.fryGain.gain.setTargetAtTime(Math.max(0, Math.min(0.16, vol)), this.ctx.currentTime, 0.06);
+  }
+  playCutTick(thinness, tension) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastSliceTick < 0.048) return;
+    this.lastSliceTick = now;
+    try {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = tension > 0.68 ? 'sawtooth' : 'triangle';
+      const freq = 320 + thinness * 420 + (tension > 0.68 ? Math.sin(now * 50) * 70 : 0);
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.25, now + 0.04);
+      gain.gain.setValueAtTime(0.08, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.05);
+    } catch (_) {}
+  }
+  playSnapPop() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    try {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(620, now);
+      osc.frequency.exponentialRampToValueAtTime(150, now + 0.18);
+      gain.gain.setValueAtTime(0.22, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.21);
+    } catch (_) {}
+  }
+  playGoldenChime() {
+    if (!this.ctx) return;
+    const notes = [587.33, 739.99, 880.0, 1174.66];
+    notes.forEach((f, idx) => {
+      const t = this.ctx.currentTime + idx * 0.055;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, t);
+      g.gain.setValueAtTime(0.11, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+      osc.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.26);
+    });
+  }
+  playFanfare(isSkyTower) {
+    if (!this.ctx) return;
+    const seq = isSkyTower
+      ? [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98]
+      : [523.25, 659.25, 783.99, 1046.5];
+    seq.forEach((f, idx) => {
+      const t = this.ctx.currentTime + idx * 0.09;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, t);
+      g.gain.setValueAtTime(0.15, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.36);
+      osc.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.38);
+    });
+  }
+  playComicalFail() {
+    if (!this.ctx) return;
+    const seq = [392.0, 369.99, 349.23, 311.13];
+    seq.forEach((f, idx) => {
+      const t = this.ctx.currentTime + idx * 0.16;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(f, t);
+      if (idx === 3) {
+        osc.frequency.linearRampToValueAtTime(245, t + 0.35);
+      }
+      g.gain.setValueAtTime(0.09, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + (idx === 3 ? 0.4 : 0.15));
+      osc.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(t);
+      osc.stop(t + (idx === 3 ? 0.42 : 0.16));
+    });
+  }
+}
+const sfx = new SoundFX();
+
+/* ============================================================================
+ * 4. プロシージャルPBRテクスチャ生成（文字・数字描画一切なし）
+ * ============================================================================ */
+function makeWoodTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#C68B59';
+  ctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 65; i++) {
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(138, 86, 44, 0.16)' : 'rgba(255, 224, 185, 0.12)';
+    const y = (i / 65) * 256;
+    ctx.fillRect(0, y, 256, 2 + (i % 4));
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeCrispyBumpTexture() {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 420; i++) {
+    const x = Math.random() * 128;
+    const y = Math.random() * 128;
+    const r = 1.2 + Math.random() * 2.8;
+    const v = 105 + Math.floor(Math.random() * 110);
+    ctx.fillStyle = `rgb(${v},${v},${v})`;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 8);
+  return tex;
+}
+
+/* ============================================================================
+ * 5. Three.js 真の3Dシーン・PBR環境・ACESトーンマッピング・シャドウ初期化
+ * ============================================================================ */
+const container = document.getElementById('canvas-wrap');
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.08;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+container.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0xBCE6FF, 0.018);
+
+// 透視投影カメラ（操作に応じて遠近・角度・距離がリアルタイム変化）
+const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.1, 90);
+camera.position.set(0, 2.0, 3.8);
+
+// プロシージャルIBL環境マップ生成（PBR反射用）
+const pmremGenerator = new THREE.PMREMGenerator(renderer);
+{
+  const envScene = new THREE.Scene();
+  const skyGeo = new THREE.SphereGeometry(20, 16, 12);
+  const skyMat = new THREE.MeshBasicMaterial({ color: 0x93D5FF, side: THREE.BackSide });
+  envScene.add(new THREE.Mesh(skyGeo, skyMat));
+
+  const groundBounce = new THREE.Mesh(
+    new THREE.PlaneGeometry(40, 40),
+    new THREE.MeshBasicMaterial({ color: 0xE7C89E })
+  );
+  groundBounce.rotation.x = -Math.PI / 2;
+  groundBounce.position.y = -3;
+  envScene.add(groundBounce);
+
+  const warmPanel = new THREE.Mesh(
+    new THREE.SphereGeometry(3, 12, 12),
+    new THREE.MeshBasicMaterial({ color: 0xFFF2CC })
+  );
+  warmPanel.position.set(5, 8, 6);
+  envScene.add(warmPanel);
+
+  scene.environment = pmremGenerator.fromScene(envScene, 0.04).texture;
+}
+
+// ライティング（環境光 + 太陽光シャドウ + 屋台暖色ポイントライト）
+const hemiLight = new THREE.HemisphereLight(0xDDF3FF, 0xD9A773, 0.95);
+hemiLight.position.set(0, 15, 0);
+scene.add(hemiLight);
+
+const sunLight = new THREE.DirectionalLight(0xFFF6E0, 2.1);
+sunLight.position.set(5.5, 11.5, 6.5);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.set(2048, 2048);
+sunLight.shadow.camera.near = 1.0;
+sunLight.shadow.camera.far = 28;
+sunLight.shadow.camera.left = -7.5;
+sunLight.shadow.camera.right = 7.5;
+sunLight.shadow.camera.top = 10.5;
+sunLight.shadow.camera.bottom = -2.0;
+sunLight.shadow.bias = -0.0006;
+scene.add(sunLight);
+
+const stallWarmLight = new THREE.PointLight(0xFFB74D, 1.4, 7.5, 1.6);
+stallWarmLight.position.set(0, 2.25, 0.35);
+scene.add(stallWarmLight);
+
+const woodTex = makeWoodTexture();
+const crispyBumpTex = makeCrispyBumpTexture();
+
+/* ============================================================================
+ * 6. 3Dワールド構築（地面・屋台・カッター・フライヤー・蓄積カゴ・ラック・6段階高さ指標）
+ * ============================================================================ */
+const worldGroup = new THREE.Group();
+scene.add(worldGroup);
+
+// スカイドーム
+{
+  const domeGeo = new THREE.SphereGeometry(48, 28, 20);
+  const pos = domeGeo.attributes.position;
+  const colors = [];
+  const cTop = new THREE.Color(0x4EA8DE);
+  const cMid = new THREE.Color(0xAEE1FF);
+  const cBot = new THREE.Color(0xFFF1D0);
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i) / 48;
+    const col = new THREE.Color();
+    if (y > 0) col.lerpColors(cMid, cTop, Math.pow(y, 0.65));
+    else col.lerpColors(cMid, cBot, Math.min(1, -y * 2.5));
+    colors.push(col.r, col.g, col.b);
+  }
+  domeGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  const domeMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide });
+  scene.add(new THREE.Mesh(domeGeo, domeMat));
+}
+
+// 実在メッシュの地面（広場石畳 ＋ 芝生外周 ＋ 立体タイル28枚）
+{
+  const grass = new THREE.Mesh(
+    new THREE.CylinderGeometry(24, 24, 0.3, 40),
+    new THREE.MeshStandardMaterial({ color: 0x7BC96F, roughness: 0.88, metalness: 0.02 })
+  );
+  grass.position.y = -0.18;
+  grass.receiveShadow = true;
+  worldGroup.add(grass);
+
+  const plaza = new THREE.Mesh(
+    new THREE.CylinderGeometry(7.2, 7.4, 0.12, 36),
+    new THREE.MeshStandardMaterial({ color: 0xE6D3B3, roughness: 0.82, metalness: 0.05 })
+  );
+  plaza.position.y = -0.06;
+  plaza.receiveShadow = true;
+  worldGroup.add(plaza);
+
+  const tileMatA = new THREE.MeshStandardMaterial({ color: 0xD7BEA2, roughness: 0.78 });
+  const tileMatB = new THREE.MeshStandardMaterial({ color: 0xC9AD8E, roughness: 0.8 });
+  const tileGeo = new THREE.BoxGeometry(0.75, 0.03, 0.55);
+  for (let i = 0; i < 28; i++) {
+    const angle = (i / 28) * Math.PI * 2;
+    const rad = 2.4 + (i % 3) * 1.15;
+    const tile = new THREE.Mesh(tileGeo, i % 2 === 0 ? tileMatA : tileMatB);
+    tile.position.set(Math.cos(angle) * rad, 0.005, Math.sin(angle) * rad);
+    tile.rotation.y = -angle;
+    tile.receiveShadow = true;
+    worldGroup.add(tile);
+  }
+}
+
+// 屋台本体（高さ指標1: カウンター 1.0m, 指標2: 提灯 2.2m, 指標3: 屋根 2.7m）
+const stallGroup = new THREE.Group();
+worldGroup.add(stallGroup);
+
+const woodMat = new THREE.MeshStandardMaterial({
+  map: woodTex,
+  roughness: 0.65,
+  metalness: 0.05
+});
+const darkWoodMat = new THREE.MeshStandardMaterial({
+  map: woodTex,
+  color: 0x8D5B34,
+  roughness: 0.7,
+  metalness: 0.06
+});
+
+// カウンター胴体＆天板 (y = 1.0m)
+{
+  const body = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.94, 1.25), woodMat);
+  body.position.set(0, 0.47, 0);
+  body.castShadow = true;
+  body.receiveShadow = true;
+  stallGroup.add(body);
+
+  const frontPanel = new THREE.Mesh(
+    new THREE.BoxGeometry(3.12, 0.74, 0.06),
+    new THREE.MeshStandardMaterial({ color: 0xFFF3D6, roughness: 0.6 })
+  );
+  frontPanel.position.set(0, 0.47, 0.62);
+  frontPanel.receiveShadow = true;
+  stallGroup.add(frontPanel);
+
+  // ポップな丸飾りモチーフ（文字なし）
+  const emblem = new THREE.Mesh(
+    new THREE.TorusGeometry(0.22, 0.045, 14, 28),
+    new THREE.MeshStandardMaterial({ color: 0xFF9F1C, roughness: 0.35, metalness: 0.15 })
+  );
+  emblem.position.set(0, 0.48, 0.66);
+  stallGroup.add(emblem);
+
+  const topBoard = new THREE.Mesh(new THREE.BoxGeometry(3.55, 0.08, 1.44), darkWoodMat);
+  topBoard.position.set(0, QUANTITIES.LANDMARK_HEIGHTS.COUNTER - 0.04, 0);
+  topBoard.castShadow = true;
+  topBoard.receiveShadow = true;
+  stallGroup.add(topBoard);
+
+  // 4本の屋根支柱
+  const postGeo = new THREE.CylinderGeometry(0.055, 0.06, 1.65, 14);
+  [[-1.58, -0.56], [1.58, -0.56], [-1.58, 0.56], [1.58, 0.56]].forEach(([px, pz]) => {
+    const post = new THREE.Mesh(postGeo, darkWoodMat);
+    post.position.set(px, 1.8, pz);
+    post.castShadow = true;
+    stallGroup.add(post);
+  });
+
+  // ストライプ屋根 (y = 2.7m, 10枚)
+  const stripeRed = new THREE.MeshStandardMaterial({ color: 0xEF476F, roughness: 0.48 });
+  const stripeCream = new THREE.MeshStandardMaterial({ color: 0xFFFDF5, roughness: 0.48 });
+  const stripeW = 3.7 / QUANTITIES.ROOF_STRIPE_COUNT;
+  for (let i = 0; i < QUANTITIES.ROOF_STRIPE_COUNT; i++) {
+    const sx = -1.85 + stripeW * (i + 0.5);
+    const mat = i % 2 === 0 ? stripeRed : stripeCream;
+    const frontSlope = new THREE.Mesh(new THREE.BoxGeometry(stripeW + 0.01, 0.07, 1.02), mat);
+    frontSlope.position.set(sx, 2.54, 0.42);
+    frontSlope.rotation.x = 0.28;
+    frontSlope.castShadow = true;
+    stallGroup.add(frontSlope);
+
+    const backSlope = new THREE.Mesh(new THREE.BoxGeometry(stripeW + 0.01, 0.07, 1.02), mat);
+    backSlope.position.set(sx, 2.54, -0.42);
+    backSlope.rotation.x = -0.28;
+    backSlope.castShadow = true;
+    stallGroup.add(backSlope);
+
+    const flap = new THREE.Mesh(new THREE.CylinderGeometry(stripeW * 0.48, stripeW * 0.48, 0.06, 16), mat);
+    flap.rotation.x = Math.PI / 2;
+    flap.position.set(sx, 2.38, 0.9);
+    stallGroup.add(flap);
+  }
+}
+
+// 応援提灯ガーランド（要素Cの一部：6灯、y = 2.2m）
+const lanternMeshes = [];
+{
+  const cordCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-1.55, 2.32, 0.56),
+    new THREE.Vector3(-0.55, 2.18, 0.58),
+    new THREE.Vector3(0.55, 2.18, 0.58),
+    new THREE.Vector3(1.55, 2.32, 0.56)
+  ]);
+  const cord = new THREE.Mesh(
+    new THREE.TubeGeometry(cordCurve, 24, 0.014, 8, false),
+    new THREE.MeshStandardMaterial({ color: 0x3A2E28, roughness: 0.8 })
+  );
+  stallGroup.add(cord);
+
+  for (let i = 0; i < QUANTITIES.LANTERN_COUNT; i++) {
+    const t = (i + 0.5) / QUANTITIES.LANTERN_COUNT;
+    const pt = cordCurve.getPoint(t);
+    const lGroup = new THREE.Group();
+    lGroup.position.copy(pt);
+    lGroup.position.y -= 0.11;
+
+    const mat = new THREE.MeshStandardMaterial({
+      color: i % 2 === 0 ? 0xFFB703 : 0xFB8500,
+      emissive: 0xFF8800,
+      emissiveIntensity: 0.25,
+      roughness: 0.35
+    });
+    const globe = new THREE.Mesh(new THREE.SphereGeometry(0.095, 16, 14), mat);
+    globe.scale.y = 1.18;
+    const capTop = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.045, 0.055, 0.03, 12),
+      new THREE.MeshStandardMaterial({ color: 0x2B211B })
+    );
+    capTop.position.y = 0.11;
+    const capBot = capTop.clone();
+    capBot.position.y = -0.11;
+
+    lGroup.add(globe, capTop, capBot);
+    stallGroup.add(lGroup);
+    lanternMeshes.push({ group: lGroup, mat, basePos: lGroup.position.clone() });
+  }
+}
+
+// 背景の高さ比較3Dランドマーク（指標4: 街灯 4.0m, 指標5: 風船束 5.8m, 指標6: 立体雲 8.0m）
+const landmarkActors = {
+  lampBulbMat: null,
+  balloonGroup: null,
+  clouds: []
+};
+{
+  // レトロ街灯 (高さ 4.0m)
+  const lampGroup = new THREE.Group();
+  lampGroup.position.set(2.35, 0, -0.55);
+  const ironMat = new THREE.MeshStandardMaterial({ color: 0x2C3E50, metalness: 0.75, roughness: 0.35 });
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.09, 3.75, 14), ironMat);
+  pole.position.y = 1.875;
+  pole.castShadow = true;
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 0.28, 16), ironMat);
+  base.position.y = 0.14;
+  const arm = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.035, 10, 18, Math.PI), ironMat);
+  arm.position.set(-0.28, 3.72, 0);
+
+  landmarkActors.lampBulbMat = new THREE.MeshStandardMaterial({
+    color: 0xFFF3B0,
+    emissive: 0xFFD166,
+    emissiveIntensity: 0.65,
+    roughness: 0.2
+  });
+  const lanternHead = new THREE.Mesh(new THREE.SphereGeometry(0.19, 16, 14), landmarkActors.lampBulbMat);
+  lanternHead.position.set(-0.56, QUANTITIES.LANDMARK_HEIGHTS.STREETLAMP, 0);
+  const hat = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.16, 14), ironMat);
+  hat.position.set(-0.56, QUANTITIES.LANDMARK_HEIGHTS.STREETLAMP + 0.2, 0);
+
+  lampGroup.add(pole, base, arm, lanternHead, hat);
+  worldGroup.add(lampGroup);
+
+  // カラフル風船束 (高さ 5.8m, 5個)
+  const bGroup = new THREE.Group();
+  bGroup.position.set(-2.05, QUANTITIES.LANDMARK_HEIGHTS.BALLOONS, -0.45);
+  const bColors = [0xFF595E, 0xFFCA3A, 0x8AC926, 0x1982C4, 0xFF70A6];
+  for (let i = 0; i < QUANTITIES.BALLOON_BUNDLE_COUNT; i++) {
+    const ang = (i / QUANTITIES.BALLOON_BUNDLE_COUNT) * Math.PI * 2;
+    const bx = Math.cos(ang) * 0.24;
+    const bz = Math.sin(ang) * 0.24;
+    const by = (i % 2) * 0.22;
+    const bMat = new THREE.MeshPhysicalMaterial({
+      color: bColors[i],
+      roughness: 0.14,
+      metalness: 0.05,
+      clearcoat: 0.85
+    });
+    const balloon = new THREE.Mesh(new THREE.SphereGeometry(0.26, 18, 16), bMat);
+    balloon.scale.y = 1.18;
+    balloon.position.set(bx, by, bz);
+    balloon.castShadow = true;
+
+    const strCurve = new THREE.LineCurve3(
+      new THREE.Vector3(bx, by - 0.28, bz),
+      new THREE.Vector3(0, -1.65, 0)
+    );
+    const strMesh = new THREE.Mesh(
+      new THREE.TubeGeometry(strCurve, 6, 0.008, 5, false),
+      new THREE.MeshBasicMaterial({ color: 0xFFFFFF })
+    );
+    bGroup.add(balloon, strMesh);
+  }
+  // 地面側の重りスタンド
+  const weightAnchor = new THREE.Mesh(
+    new THREE.ConeGeometry(0.16, 0.25, 12),
+    new THREE.MeshStandardMaterial({ color: 0xE76F51, roughness: 0.5 })
+  );
+  weightAnchor.position.set(-2.05, 0.125, -0.45);
+  worldGroup.add(weightAnchor);
+  worldGroup.add(bGroup);
+  landmarkActors.balloonGroup = bGroup;
+
+  // 空の立体もくもく雲 (高さ 8.0m, 3クラスター)
+  const cloudMat = new THREE.MeshStandardMaterial({
+    color: 0xFFFFFF,
+    roughness: 0.9,
+    metalness: 0.0
+  });
+  const cloudPositions = [
+    [0.0, QUANTITIES.LANDMARK_HEIGHTS.CLOUDS, -0.8],
+    [-2.4, QUANTITIES.LANDMARK_HEIGHTS.CLOUDS + 0.55, -1.6],
+    [2.5, QUANTITIES.LANDMARK_HEIGHTS.CLOUDS + 0.3, -1.4]
+  ];
+  cloudPositions.forEach(([cx, cy, cz], idx) => {
+    const cg = new THREE.Group();
+    cg.position.set(cx, cy, cz);
+    const puffs = [
+      [0, 0, 0, 0.62],
+      [-0.52, -0.1, 0.08, 0.46],
+      [0.54, -0.08, -0.05, 0.48],
+      [0.2, 0.26, 0.12, 0.44],
+      [-0.22, 0.22, -0.1, 0.4]
+    ];
+    puffs.forEach(([px, py, pz, pr]) => {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(pr, 16, 14), cloudMat);
+      m.position.set(px, py, pz);
+      cg.add(m);
+    });
+    worldGroup.add(cg);
+    landmarkActors.clouds.push({ group: cg, baseX: cx, phase: idx * 2.1 });
+  });
+}
+
+/* ============================================================================
+ * 7. 屋台上の設備メッシュ（スパイラルカッター・新じゃがボウル・ちぎれ山カゴ・フライヤー・完成ラック）
+ * ============================================================================ */
+const STATIONS = {
+  SUPPLY_X: -1.42,
+  CUTTER_X: -0.82,
+  CUTTER_BLADE_Y: 1.48,
+  BASKET_X: -0.22,
+  BASKET_Z: 0.28,
+  FRYER_X: 0.92,
+  FRYER_OIL_Y: 1.24,
+  RACK_X: 0.12,
+  RACK_Z: -0.36,
+  FAIL_TRAY_X: 0.36,
+  FAIL_TRAY_Z: 0.36
+};
+
+// (A) スパイラルカッター台 (x = -0.82)
+const cutterStation = {
+  group: new THREE.Group(),
+  crankGroup: new THREE.Group(),
+  statusRingMat: null,
+  statusRingMesh: null,
+  bladeGroup: new THREE.Group()
+};
+{
+  cutterStation.group.position.set(STATIONS.CUTTER_X, 1.0, 0.05);
+  const metalMat = new THREE.MeshStandardMaterial({ color: 0xD8E2EC, metalness: 0.82, roughness: 0.24 });
+  const redAccent = new THREE.MeshStandardMaterial({ color: 0xE63946, roughness: 0.35, metalness: 0.2 });
+
+  const basePlate = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.31, 0.06, 24), darkWoodMat);
+  basePlate.position.y = 0.03;
+  basePlate.receiveShadow = true;
+  cutterStation.group.add(basePlate);
+
+  // 左右ガイド支柱
+  [-0.2, 0.2].forEach((px) => {
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.88, 12), metalMat);
+    rod.position.set(px, 0.46, 0);
+    rod.castShadow = true;
+    cutterStation.group.add(rod);
+  });
+
+  // カッターリングと安全ガイドブレード（高さ y = 1.48m）
+  cutterStation.bladeGroup.position.set(0, STATIONS.CUTTER_BLADE_Y - 1.0, 0);
+  const ringHousing = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.026, 14, 28), metalMat);
+  ringHousing.rotation.x = Math.PI / 2;
+  cutterStation.bladeGroup.add(ringHousing);
+
+  // 内部の丸みのある安全カッターバー
+  const cutterBar = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.014, 0.035), metalMat);
+  cutterBar.position.set(0.09, 0, 0);
+  cutterBar.rotation.x = 0.22;
+  cutterStation.bladeGroup.add(cutterBar);
+
+  // ノンバーバル薄さ・危険度表示リング（緑＝安定、金＝高倍率、赤ピンク＝ちぎれ寸前）
+  cutterStation.statusRingMat = new THREE.MeshStandardMaterial({
+    color: 0x52B788,
+    emissive: 0x52B788,
+    emissiveIntensity: 0.45,
+    roughness: 0.25
+  });
+  cutterStation.statusRingMesh = new THREE.Mesh(
+    new THREE.TorusGeometry(0.245, 0.018, 12, 32),
+    cutterStation.statusRingMat
+  );
+  cutterStation.statusRingMesh.rotation.x = Math.PI / 2;
+  cutterStation.bladeGroup.add(cutterStation.statusRingMesh);
+
+  // くるくる回るクランクハンドル
+  cutterStation.crankGroup.position.set(-0.22, STATIONS.CUTTER_BLADE_Y - 1.0, 0);
+  const crankArm = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.16, 0.03), metalMat);
+  crankArm.position.y = 0.07;
+  const crankKnob = new THREE.Mesh(new THREE.SphereGeometry(0.045, 14, 14), redAccent);
+  crankKnob.position.set(-0.05, 0.14, 0);
+  cutterStation.crankGroup.add(crankArm, crankKnob);
+
+  cutterStation.group.add(cutterStation.bladeGroup, cutterStation.crankGroup);
+  stallGroup.add(cutterStation.group);
+}
+
+// (B) 新じゃが供給ボウル (x = -1.42) - タップで次ラウンド開始可能
+const supplyBowl = {
+  group: new THREE.Group(),
+  heroPotato: null,
+  heroPotatoMat: null,
+  ringIndicator: null,
+  nextType: 'STANDARD' // 'STANDARD' or 'JUMBO_GOLD'
+};
+{
+  supplyBowl.group.position.set(STATIONS.SUPPLY_X, 1.0, 0.12);
+  const bowlMat = new THREE.MeshStandardMaterial({ color: 0xA46A3E, roughness: 0.72 });
+  const bowlBase = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.16, 0.14, 18), bowlMat);
+  bowlBase.position.y = 0.07;
+  bowlBase.castShadow = true;
+  supplyBowl.group.add(bowlBase);
+
+  const smallPotMat = new THREE.MeshStandardMaterial({ color: 0xE6C280, roughness: 0.75 });
+  [[-0.08, 0.14, -0.05], [0.09, 0.14, -0.04], [-0.05, 0.14, 0.07], [0.07, 0.14, 0.06]].forEach(([x, y, z]) => {
+    const p = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 10), smallPotMat);
+    p.scale.set(1, 1.22, 0.95);
+    p.position.set(x, y, z);
+    supplyBowl.group.add(p);
+  });
+
+  supplyBowl.heroPotatoMat = new THREE.MeshStandardMaterial({
+    color: 0xEDD096,
+    emissive: 0x000000,
+    emissiveIntensity: 0.0,
+    roughness: 0.62,
+    metalness: 0.05
+  });
+  supplyBowl.heroPotato = new THREE.Mesh(new THREE.SphereGeometry(0.11, 16, 14), supplyBowl.heroPotatoMat);
+  supplyBowl.heroPotato.scale.set(1, 1.28, 1);
+  supplyBowl.heroPotato.position.set(0, 0.24, 0);
+  supplyBowl.heroPotato.castShadow = true;
+  supplyBowl.group.add(supplyBowl.heroPotato);
+
+  supplyBowl.ringIndicator = new THREE.Mesh(
+    new THREE.TorusGeometry(0.17, 0.016, 10, 24),
+    new THREE.MeshStandardMaterial({ color: 0x38B000, emissive: 0x38B000, emissiveIntensity: 0.55 })
+  );
+  supplyBowl.ringIndicator.rotation.x = Math.PI / 2;
+  supplyBowl.ringIndicator.position.y = 0.25;
+  supplyBowl.ringIndicator.visible = false;
+  supplyBowl.group.add(supplyBowl.ringIndicator);
+
+  stallGroup.add(supplyBowl.group);
+}
+
+// (C) 蓄積要素B：ちぎれポテト山バスケット（要素B：12ピース以上で FEVER_READY へ状態遷移）
+const scrapBasket = {
+  group: new THREE.Group(),
+  rimMat: null,
+  feverHalo: null,
+  piecesGroup: new THREE.Group(),
+  activeMeshes: [],
+  flyingPieces: [],
+  pieceCount: 0,
+  totalAccumulatedPieces: 0,
+  state: 'NORMAL' // 'NORMAL' | 'FEVER_READY'
+};
+{
+  scrapBasket.group.position.set(STATIONS.BASKET_X, 1.0, STATIONS.BASKET_Z);
+  const basketMat = new THREE.MeshStandardMaterial({ color: 0xB87D4B, roughness: 0.78 });
+  scrapBasket.rimMat = new THREE.MeshStandardMaterial({
+    color: 0xD49A6A,
+    emissive: 0xFFD166,
+    emissiveIntensity: 0.0,
+    roughness: 0.55
+  });
+
+  const bottom = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.17, 0.05, 18), basketMat);
+  bottom.position.y = 0.025;
+  scrapBasket.group.add(bottom);
+
+  for (let r = 0; r < 4; r++) {
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.18 + r * 0.022, 0.022, 10, 22),
+      r === 3 ? scrapBasket.rimMat : basketMat
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = 0.045 + r * 0.038;
+    ring.castShadow = true;
+    scrapBasket.group.add(ring);
+  }
+
+  scrapBasket.feverHalo = new THREE.Mesh(
+    new THREE.TorusGeometry(0.29, 0.018, 10, 28),
+    new THREE.MeshStandardMaterial({ color: 0xFFD166, emissive: 0xFFB703, emissiveIntensity: 0.85 })
+  );
+  scrapBasket.feverHalo.rotation.x = Math.PI / 2;
+  scrapBasket.feverHalo.position.y = 0.22;
+  scrapBasket.feverHalo.visible = false;
+  scrapBasket.group.add(scrapBasket.feverHalo);
+
+  scrapBasket.group.add(scrapBasket.piecesGroup);
+  stallGroup.add(scrapBasket.group);
+}
+
+// (D) フライヤー油鍋（要素A/B：油面PBRメッシュ + 泡60個 + 湯気・煙24個）
+const fryerVat = {
+  group: new THREE.Group(),
+  oilMesh: null,
+  oilMat: null,
+  guideArrow: null,
+  bubbles: [],
+  steams: [],
+  hasSkewer: false,
+  oilTempGlow: 0
+};
+{
+  fryerVat.group.position.set(STATIONS.FRYER_X, 1.0, 0.04);
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0xDCE3EA, metalness: 0.88, roughness: 0.2 });
+  const darkSteel = new THREE.MeshStandardMaterial({ color: 0x5C6773, metalness: 0.75, roughness: 0.35 });
+
+  // 筐体壁（中身が見えるように4辺の壁で構成）
+  const baseBox = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.12, 0.72), steelMat);
+  baseBox.position.y = 0.06;
+  baseBox.castShadow = true;
+  fryerVat.group.add(baseBox);
+
+  const wallFB = new THREE.BoxGeometry(0.86, 0.24, 0.06);
+  const wFront = new THREE.Mesh(wallFB, steelMat);
+  wFront.position.set(0, 0.20, 0.33);
+  wFront.castShadow = true;
+  const wBack = new THREE.Mesh(wallFB, steelMat);
+  wBack.position.set(0, 0.20, -0.33);
+  wBack.castShadow = true;
+
+  const wallLR = new THREE.BoxGeometry(0.06, 0.24, 0.62);
+  const wLeft = new THREE.Mesh(wallLR, steelMat);
+  wLeft.position.set(-0.40, 0.20, 0);
+  wLeft.castShadow = true;
+  const wRight = new THREE.Mesh(wallLR, steelMat);
+  wRight.position.set(0.40, 0.20, 0);
+  wRight.castShadow = true;
+
+  const innerBottom = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.02, 0.60), darkSteel);
+  innerBottom.position.y = 0.13;
+  fryerVat.group.add(wFront, wBack, wLeft, wRight, innerBottom);
+
+  // 黄金の半透明オイル面
+  fryerVat.oilMat = new THREE.MeshPhysicalMaterial({
+    color: 0xF59E0B,
+    emissive: 0xD97706,
+    emissiveIntensity: 0.18,
+    roughness: 0.08,
+    metalness: 0.05,
+    transmission: 0.45,
+    transparent: true,
+    opacity: 0.86,
+    clearcoat: 1.0
+  });
+  fryerVat.oilMesh = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.11, 0.60), fryerVat.oilMat);
+  fryerVat.oilMesh.position.y = 0.20;
+  fryerVat.group.add(fryerVat.oilMesh);
+
+  // 引き上げタイミングを示すノンバーバル3D上矢印メッシュ
+  const arrowGroup = new THREE.Group();
+  const arrowMat = new THREE.MeshStandardMaterial({
+    color: 0x52B788,
+    emissive: 0x80ED99,
+    emissiveIntensity: 0.75,
+    roughness: 0.2
+  });
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.18, 12), arrowMat);
+  cone.position.y = 0.14;
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.14, 10), arrowMat);
+  stem.position.y = 0.0;
+  arrowGroup.add(cone, stem);
+  arrowGroup.position.set(0, 0.62, 0);
+  arrowGroup.visible = false;
+  fryerVat.guideArrow = arrowGroup;
+  fryerVat.group.add(arrowGroup);
+
+  // 泡メッシュプール 60個
+  const bubbleGeo = new THREE.SphereGeometry(0.024, 8, 8);
+  const bubbleMat = new THREE.MeshStandardMaterial({
+    color: 0xFFFBEB,
+    roughness: 0.15,
+    transparent: true,
+    opacity: 0.85
+  });
+  for (let i = 0; i < QUANTITIES.OIL_BUBBLE_COUNT; i++) {
+    const b = new THREE.Mesh(bubbleGeo, bubbleMat);
+    b.visible = false;
+    fryerVat.group.add(b);
+    fryerVat.bubbles.push({
+      mesh: b,
+      life: Math.random(),
+      speed: 0.8 + Math.random() * 1.4,
+      ox: (Math.random() - 0.5) * 0.62,
+      oz: (Math.random() - 0.5) * 0.48,
+      scale: 0.5 + Math.random() * 1.1
+    });
+  }
+
+  // 湯気・黒煙パフプール 24個
+  const steamGeo = new THREE.SphereGeometry(0.055, 10, 10);
+  for (let i = 0; i < QUANTITIES.STEAM_PUFF_COUNT; i++) {
+    const smMat = new THREE.MeshStandardMaterial({
+      color: 0xFFFFFF,
+      roughness: 0.9,
+      transparent: true,
+      opacity: 0.0
+    });
+    const sm = new THREE.Mesh(steamGeo, smMat);
+    sm.visible = false;
+    fryerVat.group.add(sm);
+    fryerVat.steams.push({
+      mesh: sm,
+      mat: smMat,
+      life: i / QUANTITIES.STEAM_PUFF_COUNT,
+      ox: (Math.random() - 0.5) * 0.5,
+      oz: (Math.random() - 0.5) * 0.36
+    });
+  }
+
+  stallGroup.add(fryerVat.group);
+}
+
+// (E) 蓄積要素A：完成トルネードポテト展示ラック（最大12本実体保持）＆ 失敗用木皿トレイ
+const displayRack = {
+  group: new THREE.Group(),
+  skewersGroup: new THREE.Group(),
+  storedMeshes: [],
+  storedCount: 0,
+  comboCount: 0,
+  cumulativeLength: 0
+};
+{
+  displayRack.group.position.set(STATIONS.RACK_X, 1.0, STATIONS.RACK_Z);
+  const standBase = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.08, 0.28), darkWoodMat);
+  standBase.position.y = 0.04;
+  standBase.castShadow = true;
+  const standUpper = new THREE.Mesh(new THREE.BoxGeometry(0.90, 0.06, 0.16), woodMat);
+  standUpper.position.set(0, 0.11, -0.04);
+  displayRack.group.add(standBase, standUpper, displayRack.skewersGroup);
+  stallGroup.add(displayRack.group);
+}
+
+const failTray = {
+  group: new THREE.Group(),
+  failedHolder: new THREE.Group(),
+  hasFailedSkewer: false
+};
+{
+  failTray.group.position.set(STATIONS.FAIL_TRAY_X, 1.0, STATIONS.FAIL_TRAY_Z);
+  const plate = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.24, 0.20, 0.03, 20),
+    new THREE.MeshStandardMaterial({ color: 0xD8CFC4, roughness: 0.5 })
+  );
+  plate.position.y = 0.015;
+  failTray.group.add(plate, failTray.failedHolder);
+  stallGroup.add(failTray.group);
+}
+
+// カット→フライ誘導用の3D光ドットアーチ（8個）
+const transferArcDots = [];
+{
+  const dotGeo = new THREE.SphereGeometry(0.032, 10, 10);
+  const dotMat = new THREE.MeshStandardMaterial({
+    color: 0xFFE066,
+    emissive: 0xFFB703,
+    emissiveIntensity: 0.85
+  });
+  for (let i = 0; i < 8; i++) {
+    const d = new THREE.Mesh(dotGeo, dotMat);
+    d.visible = false;
+    worldGroup.add(d);
+    transferArcDots.push(d);
+  }
+}
+
+/* ============================================================================
+ * 8. コミカルな3Dキャラクター構築（店主1体 ＋ お客さん最大3体）
+ * ============================================================================ */
+function createComicalCharacter({ bodyColor, hatColor, isChef = false }) {
+  const root = new THREE.Group();
+
+  const bodyMat = new THREE.MeshStandardMaterial({ color: bodyColor, roughness: 0.55 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xFFE0BD, roughness: 0.6 });
+  const eyeMat = new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.2 });
+  const cheekMat = new THREE.MeshStandardMaterial({ color: 0xFF8FA3, roughness: 0.5 });
+
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.23, 0.52, 16), bodyMat);
+  torso.position.y = 0.42;
+  torso.castShadow = true;
+  root.add(torso);
+
+  const headGroup = new THREE.Group();
+  headGroup.position.y = 0.84;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.20, 18, 16), skinMat);
+  head.castShadow = true;
+  headGroup.add(head);
+
+  const leftEye = new THREE.Mesh(new THREE.SphereGeometry(0.026, 10, 10), eyeMat);
+  leftEye.position.set(-0.07, 0.03, 0.18);
+  const rightEye = leftEye.clone();
+  rightEye.position.x = 0.07;
+
+  const leftCheek = new THREE.Mesh(new THREE.SphereGeometry(0.032, 10, 10), cheekMat);
+  leftCheek.scale.z = 0.4;
+  leftCheek.position.set(-0.12, -0.03, 0.17);
+  const rightCheek = leftCheek.clone();
+  rightCheek.position.x = 0.12;
+
+  // 口（喜び・驚き・しょんぼりで変形するトーラス弧）
+  const mouth = new THREE.Mesh(
+    new THREE.TorusGeometry(0.042, 0.011, 8, 14, Math.PI),
+    new THREE.MeshStandardMaterial({ color: 0x9E2A2B })
+  );
+  mouth.position.set(0, -0.035, 0.182);
+  mouth.rotation.z = Math.PI;
+  headGroup.add(leftEye, rightEye, leftCheek, rightCheek, mouth);
+
+  if (isChef) {
+    const hatMat = new THREE.MeshStandardMaterial({ color: 0xFFFFFF, roughness: 0.7 });
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.12, 16), hatMat);
+    band.position.y = 0.21;
+    const puff = new THREE.Mesh(new THREE.SphereGeometry(0.19, 16, 14), hatMat);
+    puff.scale.y = 0.75;
+    puff.position.y = 0.31;
+    headGroup.add(band, puff);
+  } else {
+    const capMat = new THREE.MeshStandardMaterial({ color: hatColor, roughness: 0.5 });
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.205, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.52), capMat);
+    cap.position.y = 0.02;
+    const pom = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 10), capMat);
+    pom.position.y = 0.24;
+    headGroup.add(cap, pom);
+  }
+  root.add(headGroup);
+
+  const leftArm = new THREE.Group();
+  leftArm.position.set(-0.22, 0.58, 0);
+  const handGeo = new THREE.SphereGeometry(0.062, 12, 12);
+  const lHand = new THREE.Mesh(handGeo, skinMat);
+  lHand.position.set(-0.06, -0.14, 0.08);
+  leftArm.add(lHand);
+
+  const rightArm = new THREE.Group();
+  rightArm.position.set(0.22, 0.58, 0);
+  const rHand = new THREE.Mesh(handGeo, skinMat);
+  rHand.position.set(0.06, -0.14, 0.08);
+  rightArm.add(rHand);
+
+  root.add(leftArm, rightArm);
+
+  return { root, headGroup, leftArm, rightArm, leftEye, rightEye, mouth, mood: 'IDLE' };
+}
+
+const chefActor = createComicalCharacter({ bodyColor: 0xEF476F, hatColor: 0xFFFFFF, isChef: true });
+chefActor.root.position.set(0.0, 0.0, -0.92);
+worldGroup.add(chefActor.root);
+
+const customerCrowd = {
+  actors: [],
+  activeCount: 1 // 初期1人、成功蓄積で最大3人まで集まる
+};
+{
+  const specs = [
+    { pos: [-1.85, 0, 1.45], rotY: 0.55, bodyColor: 0x118AB2, hatColor: 0xFFD166 },
+    { pos: [1.92, 0, 1.42], rotY: -0.58, bodyColor: 0x06D6A0, hatColor: 0xFF70A6 },
+    { pos: [1.45, 0, 2.15], rotY: -0.35, bodyColor: 0x9B5DE5, hatColor: 0xF15BB5 }
+  ];
+  specs.forEach((sp, idx) => {
+    const c = createComicalCharacter(sp);
+    c.root.position.set(...sp.pos);
+    c.root.rotation.y = sp.rotY;
+    c.root.visible = idx < customerCrowd.activeCount;
+    worldGroup.add(c.root);
+    customerCrowd.actors.push({ ...c, basePos: new THREE.Vector3(...sp.pos) });
+  });
+}
+
+/* ============================================================================
+ * 9. 主役：動的3Dスパイラルポテトメッシュ ＆ 生じゃがいも ＆ 竹串 ＆ 演出パーティクル
+ * ============================================================================ */
+// 事前確保バッファ付きの肉厚3Dスパイラルリボンジオメトリ
+class DynamicSpiralPotato {
+  constructor(maxSlices) {
+    this.maxSlices = maxSlices;
+    // 各断面4頂点（上面外、上面内、下面内、下面外）
+    const vertCount = (maxSlices + 1) * 4;
+    this.positions = new Float32Array(vertCount * 3);
+    // 先頭12 index = 両端キャップ（0..5: 始端, 6..11: 終端動的）、12以降 = 各スライス側面 (24 index / slice)
+    const indexCount = 12 + maxSlices * 24;
+    const indices = new Uint16Array(indexCount);
+
+    let ptr = 0;
+    // 始端キャップ (0..5)
+    indices[ptr++] = 0; indices[ptr++] = 1; indices[ptr++] = 2;
+    indices[ptr++] = 0; indices[ptr++] = 2; indices[ptr++] = 3;
+    // 終端キャップ (6..11: rebuild時に最終断面頂点へ更新)
+    this.endCapOffset = ptr;
+    indices[ptr++] = 0; indices[ptr++] = 2; indices[ptr++] = 1;
+    indices[ptr++] = 0; indices[ptr++] = 3; indices[ptr++] = 2;
+
+    // 不変の4側面クワッド群 (12 .. 12 + maxSlices * 24 - 1)
+    for (let i = 0; i < maxSlices; i++) {
+      const a = i * 4;
+      const b = (i + 1) * 4;
+      for (let side = 0; side < 4; side++) {
+        const s0 = side;
+        const s1 = (side + 1) % 4;
+        indices[ptr++] = a + s0;
+        indices[ptr++] = b + s0;
+        indices[ptr++] = b + s1;
+
+        indices[ptr++] = a + s0;
+        indices[ptr++] = b + s1;
+        indices[ptr++] = a + s1;
+      }
+    }
+
+    this.geometry = new THREE.BufferGeometry();
+    this.geometry.setAttribute('position', new THREE.BufferAttribute(this.positions, 3));
+    this.geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+
+    this.material = new THREE.MeshStandardMaterial({
+      color: 0xFFF2C2,
+      bumpMap: crispyBumpTex,
+      bumpScale: 0.002,
+      roughness: 0.58,
+      metalness: 0.03,
+      transparent: true,
+      opacity: 1.0,
+      side: THREE.DoubleSide
+    });
+
+    this.mesh = new THREE.Mesh(this.geometry, this.material);
+    this.mesh.castShadow = true;
+    this.mesh.receiveShadow = true;
+    this.mesh.frustumCulled = false;
+
+    this.sliceRecords = [];
+    this.totalLength = 0;
+  }
+
+  reset() {
+    this.sliceRecords.length = 0;
+    this.totalLength = 0;
+    this.geometry.setDrawRange(0, 0);
+    this.material.color.setHex(0xFFF2C2);
+    this.material.emissive.setHex(0x000000);
+    this.material.roughness = 0.58;
+    this.material.bumpScale = 0.002;
+    this.material.opacity = 1.0;
+  }
+
+  // スライス履歴に基づいて本物の3Dヘリカルリボン頂点を更新（下向き or 上向き反転対応）
+  rebuild(sliceRecords, radiusBase, growUpward = false, wiltFactor = 0) {
+    const n = Math.min(sliceRecords.length, this.maxSlices);
+    if (n < 2) {
+      this.geometry.setDrawRange(0, 0);
+      this.totalLength = 0;
+      return;
+    }
+
+    let yCursor = 0;
+    const dir = growUpward ? 1 : -1;
+
+    for (let i = 0; i <= n; i++) {
+      const rec = sliceRecords[Math.min(i, n - 1)];
+      const tNorm = i / Math.max(12, this.maxSlices * 0.85);
+      // じゃがいもの自然な丸みプロファイル（両端が少し細く中央が豊か）
+      const profile = 0.62 + 0.42 * Math.sin(Math.min(1, tNorm) * Math.PI * 0.92 + 0.12);
+      const rOuter = radiusBase * profile * (1.0 - wiltFactor * 0.22);
+      const rInner = QUANTITIES.SKEWER_RADIUS * 1.15;
+      const halfThick = rec.thickness * 0.5;
+
+      const angle = i * QUANTITIES.SPIRAL_RAD_PER_SLICE;
+      const cosA = Math.cos(angle);
+      const sinA = Math.sin(angle);
+
+      // 生焼けや焦げ時のしんなり撓みオフセット
+      const sagX = wiltFactor * Math.sin(i * 0.15) * 0.04;
+      const y = yCursor * dir;
+
+      const baseIdx = i * 4 * 3;
+      // 0: 上面外
+      this.positions[baseIdx + 0] = cosA * rOuter + sagX;
+      this.positions[baseIdx + 1] = y + halfThick;
+      this.positions[baseIdx + 2] = sinA * rOuter;
+      // 1: 上面内
+      this.positions[baseIdx + 3] = cosA * rInner + sagX * 0.3;
+      this.positions[baseIdx + 4] = y + halfThick * 0.85;
+      this.positions[baseIdx + 5] = sinA * rInner;
+      // 2: 下面内
+      this.positions[baseIdx + 6] = cosA * rInner + sagX * 0.3;
+      this.positions[baseIdx + 7] = y - halfThick * 0.85;
+      this.positions[baseIdx + 8] = sinA * rInner;
+      // 3: 下面外
+      this.positions[baseIdx + 9] = cosA * rOuter + sagX;
+      this.positions[baseIdx + 10] = y - halfThick;
+      this.positions[baseIdx + 11] = sinA * rOuter;
+
+      if (i < n) {
+        yCursor += rec.pitchStep * (1.0 - wiltFactor * 0.18);
+      }
+    }
+
+    this.totalLength = yCursor;
+    // 終端キャップ (6..11) のインデックス更新（側面領域12以降を一切破壊しない）
+    const idxArr = this.geometry.index.array;
+    const lastBase = n * 4;
+    const eo = this.endCapOffset;
+    idxArr[eo + 0] = lastBase + 0;
+    idxArr[eo + 1] = lastBase + 2;
+    idxArr[eo + 2] = lastBase + 1;
+    idxArr[eo + 3] = lastBase + 0;
+    idxArr[eo + 4] = lastBase + 3;
+    idxArr[eo + 5] = lastBase + 2;
+
+    this.geometry.attributes.position.needsUpdate = true;
+    this.geometry.index.needsUpdate = true;
+    this.geometry.setDrawRange(0, 12 + n * 24);
+    this.geometry.computeVertexNormals();
+  }
+}
+
+// アクティブな串アセンブリ（要素A/B：カット→フライ→お披露目を通して物理・論理状態を持つ）
+const activeSkewer = {
+  group: new THREE.Group(),
+  stickMesh: null,
+  uncutPotatoMesh: null,
+  spiral: new DynamicSpiralPotato(QUANTITIES.SPIRAL_MAX_SLICES),
+  isJumbo: false,
+  baseRadius: QUANTITIES.POTATO_STD_RADIUS,
+  baseHeight: QUANTITIES.POTATO_STD_HEIGHT,
+  cutProgress: 0,
+  tension: 0,
+  snapped: false,
+  spiralLength: 0,
+  fryLevel: 0,
+  goldenChimePlayed: false,
+  status: 'RAW_UNCUT' // 'RAW_UNCUT' | 'CUT_READY' | 'BROKEN_RAW' | 'FAILED_COOK' | 'GOLDEN_STANDARD' | 'GOLDEN_SKY_TOWER'
+};
+{
+  const stickMat = new THREE.MeshStandardMaterial({ color: 0xDDB882, roughness: 0.65 });
+  const stickGeo = new THREE.CylinderGeometry(QUANTITIES.SKEWER_RADIUS, QUANTITIES.SKEWER_RADIUS * 0.85, 1.0, 12);
+  activeSkewer.stickMesh = new THREE.Mesh(stickGeo, stickMat);
+  activeSkewer.stickMesh.castShadow = true;
+
+  const uncutMat = new THREE.MeshStandardMaterial({
+    color: 0xE8C684,
+    bumpMap: crispyBumpTex,
+    bumpScale: 0.0015,
+    roughness: 0.68
+  });
+  activeSkewer.uncutPotatoMesh = new THREE.Mesh(new THREE.SphereGeometry(1, 22, 18), uncutMat);
+  activeSkewer.uncutPotatoMesh.castShadow = true;
+  activeSkewer.uncutPotatoMesh.receiveShadow = true;
+
+  activeSkewer.group.add(activeSkewer.stickMesh, activeSkewer.uncutPotatoMesh, activeSkewer.spiral.mesh);
+  worldGroup.add(activeSkewer.group);
+}
+
+// コミカル演出パーティクル群（汗粒5個、キラキラ星14個、紙吹雪48枚、ハート12個）
+const vfx = {
+  sweatDrops: [],
+  stars: [],
+  confetti: [],
+  hearts: []
+};
+{
+  // 水色のぷっくり汗粒メッシュ
+  const sweatGeo = new THREE.ConeGeometry(0.032, 0.085, 10);
+  const sweatMat = new THREE.MeshStandardMaterial({
+    color: 0x4CC9F0,
+    emissive: 0x4895EF,
+    emissiveIntensity: 0.35,
+    roughness: 0.15
+  });
+  for (let i = 0; i < QUANTITIES.SWEAT_DROP_COUNT; i++) {
+    const m = new THREE.Mesh(sweatGeo, sweatMat);
+    m.visible = false;
+    worldGroup.add(m);
+    vfx.sweatDrops.push({ mesh: m, phase: (i / QUANTITIES.SWEAT_DROP_COUNT) * Math.PI * 2 });
+  }
+
+  // 星型（八面体ダイヤモンド星）メッシュ
+  const starGeo = new THREE.OctahedronGeometry(0.075, 0);
+  const starMat = new THREE.MeshStandardMaterial({
+    color: 0xFFE066,
+    emissive: 0xFFB703,
+    emissiveIntensity: 0.75,
+    roughness: 0.18
+  });
+  for (let i = 0; i < QUANTITIES.SPARKLE_STAR_COUNT; i++) {
+    const m = new THREE.Mesh(starGeo, starMat);
+    m.visible = false;
+    worldGroup.add(m);
+    vfx.stars.push({
+      mesh: m,
+      vel: new THREE.Vector3(),
+      life: 0
+    });
+  }
+
+  // カラフル紙吹雪48枚
+  const confColors = [0xFF595E, 0xFFCA3A, 0x8AC926, 0x1982C4, 0xFF70A6, 0xFFFFFF];
+  const confGeo = new THREE.BoxGeometry(0.085, 0.012, 0.05);
+  for (let i = 0; i < QUANTITIES.CONFETTI_COUNT; i++) {
+    const m = new THREE.Mesh(
+      confGeo,
+      new THREE.MeshStandardMaterial({ color: confColors[i % confColors.length], roughness: 0.4 })
+    );
+    m.visible = false;
+    worldGroup.add(m);
+    vfx.confetti.push({
+      mesh: m,
+      rotVel: new THREE.Vector3(Math.random() * 5, Math.random() * 5, Math.random() * 5),
+      fallSpeed: 0.8 + Math.random() * 1.1,
+      swayPhase: Math.random() * Math.PI * 2
+    });
+  }
+
+  // ハート型3Dメッシュ12個
+  const heartShape = new THREE.Shape();
+  heartShape.moveTo(0, 0.03);
+  heartShape.bezierCurveTo(0, 0.07, -0.06, 0.07, -0.06, 0.025);
+  heartShape.bezierCurveTo(-0.06, -0.015, 0, -0.04, 0, -0.065);
+  heartShape.bezierCurveTo(0, -0.04, 0.06, -0.015, 0.06, 0.025);
+  heartShape.bezierCurveTo(0.06, 0.07, 0, 0.07, 0, 0.03);
+  const heartGeo = new THREE.ExtrudeGeometry(heartShape, { depth: 0.022, bevelEnabled: true, bevelSize: 0.006, bevelThickness: 0.006 });
+  const heartMat = new THREE.MeshStandardMaterial({
+    color: 0xFF4D6D,
+    emissive: 0xFF758F,
+    emissiveIntensity: 0.45,
+    roughness: 0.25
+  });
+  for (let i = 0; i < QUANTITIES.HEART_COUNT; i++) {
+    const m = new THREE.Mesh(heartGeo, heartMat);
+    m.visible = false;
+    worldGroup.add(m);
+    vfx.hearts.push({ mesh: m, angle: (i / QUANTITIES.HEART_COUNT) * Math.PI * 2, heightOffset: (i % 4) * 0.65 });
+  }
+}
+
+/* ============================================================================
+ * 10. 状態伝播チェーン ＆ 蓄積メッシュ生成ヘルパー（完了条件3 厳守）
+ * ============================================================================ */
+const scrapCurlGeo = new THREE.TorusGeometry(0.052, 0.017, 8, 14, Math.PI * 1.45);
+
+/**
+ * 状態伝播チェーン1：
+ * 要素A(activeSkewer破断/端材) → 要素B(scrapBasketピース蓄積 & pieceCount>=12でFEVER_READY発火)
+ */
+function spawnScrapPiecesToBasket(originWorldPos, count, colorHex = 0xFFF0B8) {
+  const pieceMat = new THREE.MeshStandardMaterial({
+    color: colorHex,
+    roughness: 0.55,
+    bumpMap: crispyBumpTex,
+    bumpScale: 0.002
+  });
+
+  for (let i = 0; i < count; i++) {
+    const piece = new THREE.Mesh(scrapCurlGeo, pieceMat);
+    piece.castShadow = true;
+    piece.position.copy(originWorldPos);
+    piece.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+    worldGroup.add(piece);
+
+    // バスケット内の山盛り着地座標
+    const stackIndex = scrapBasket.pieceCount + i;
+    const layer = Math.floor(stackIndex / 7);
+    const angle = (stackIndex * 2.39996) % (Math.PI * 2);
+    const rad = Math.min(0.15, (0.04 + (stackIndex % 7) * 0.022) * Math.max(0.35, 1 - layer * 0.1));
+    const targetLocal = new THREE.Vector3(
+      Math.cos(angle) * rad,
+      0.06 + layer * 0.028,
+      Math.sin(angle) * rad
+    );
+    const targetWorld = targetLocal.clone().add(new THREE.Vector3(STATIONS.BASKET_X, 1.0, STATIONS.BASKET_Z));
+
+    scrapBasket.flyingPieces.push({
+      mesh: piece,
+      start: originWorldPos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.14, (Math.random() - 0.5) * 0.1, (Math.random() - 0.5) * 0.14)),
+      targetWorld,
+      targetLocal,
+      t: 0,
+      duration: 0.48 + Math.random() * 0.24
+    });
+  }
+
+  scrapBasket.pieceCount += count;
+  scrapBasket.totalAccumulatedPieces += count;
+
+  // 要素Bの条件発火：12ピース以上溜まると FEVER_READY 状態へ遷移！
+  evaluateBasketStatePropagation();
+}
+
+function evaluateBasketStatePropagation() {
+  if (scrapBasket.pieceCount >= QUANTITIES.SCRAP_FEVER_THRESHOLD) {
+    scrapBasket.state = 'FEVER_READY';
+    scrapBasket.feverHalo.visible = true;
+    scrapBasket.rimMat.emissiveIntensity = 0.7;
+  } else {
+    scrapBasket.state = 'NORMAL';
+    scrapBasket.feverHalo.visible = false;
+    scrapBasket.rimMat.emissiveIntensity = 0.0;
+  }
+}
+
+/**
+ * 状態伝播チェーン1の後半：
+ * 要素B(scrapBasket.state === 'FEVER_READY' で賄い発動)
+ * → 要素C(応援提灯6灯がBOOSTED点灯 ＆ カッター安定ガイド耐性アップへ状態遷移！)
+ */
+const lanternSystem = {
+  boostRoundsRemaining: 0,
+  litCount: 2
+};
+
+function triggerScrapFeverChain() {
+  if (scrapBasket.state !== 'FEVER_READY') return false;
+  sfx.playGoldenChime();
+
+  // カゴ内の12ピースがフライヤーへ飛んで黄金ミニフライになりお客さんへ振る舞われる演出
+  const consume = Math.min(scrapBasket.activeMeshes.length, QUANTITIES.SCRAP_FEVER_THRESHOLD);
+  for (let i = 0; i < consume; i++) {
+    const m = scrapBasket.activeMeshes.shift();
+    if (m) scrapBasket.piecesGroup.remove(m);
+  }
+  scrapBasket.pieceCount = Math.max(0, scrapBasket.pieceCount - QUANTITIES.SCRAP_FEVER_THRESHOLD);
+  evaluateBasketStatePropagation();
+
+  // 要素Cへの状態伝播：提灯6灯フル点灯 ＆ カッターガイド強化
+  lanternSystem.boostRoundsRemaining = QUANTITIES.LANTERN_BOOST_ROUNDS;
+  lanternSystem.litCount = QUANTITIES.LANTERN_COUNT;
+  updateLanternVisuals();
+
+  // キラキラ星エフェクト発火
+  burstStarsAt(new THREE.Vector3(STATIONS.FRYER_X, 1.45, 0.05));
+  chefActor.mood = 'CHEER';
+  return true;
+}
+
+function updateLanternVisuals() {
+  const boosted = lanternSystem.boostRoundsRemaining > 0;
+  lanternMeshes.forEach((lm, idx) => {
+    const lit = boosted || idx < lanternSystem.litCount;
+    lm.mat.emissiveIntensity = boosted ? 1.15 : (lit ? 0.45 : 0.08);
+  });
+  stallWarmLight.intensity = boosted ? 2.3 : 1.4;
+}
+
+/**
+ * 状態伝播チェーン2：
+ * 要素A(fryerVatの加熱) → 要素B(activeSkewerの黄金成立)
+ * → 要素C(displayRack実体蓄積 → customerCrowd招集増加 → supplyBowl特大黄金じゃがいも待機状態へ遷移！)
+ */
+function archiveCompletedSkewerToRack() {
+  const miniGroup = new THREE.Group();
+  const displayLen = Math.min(1.45, 0.35 + activeSkewer.spiralLength * 0.24);
+
+  const stick = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.012, 0.01, displayLen + 0.22, 8),
+    new THREE.MeshStandardMaterial({ color: 0xDDB882, roughness: 0.7 })
+  );
+  stick.position.y = (displayLen + 0.22) * 0.5;
+  miniGroup.add(stick);
+
+  // 完成時のらせん形状と揚げ色をそのままクローンしてラックへ実体展示！
+  const clonedGeo = activeSkewer.spiral.geometry.clone();
+  clonedGeo.setDrawRange(
+    activeSkewer.spiral.geometry.drawRange.start,
+    activeSkewer.spiral.geometry.drawRange.count
+  );
+  const clonedMat = activeSkewer.spiral.material.clone();
+  const clonedSpiral = new THREE.Mesh(clonedGeo, clonedMat);
+  const scaleRatio = displayLen / Math.max(0.4, activeSkewer.spiralLength);
+  clonedSpiral.scale.set(0.48, scaleRatio, 0.48);
+  clonedSpiral.position.y = 0.14;
+  clonedSpiral.castShadow = true;
+  miniGroup.add(clonedSpiral);
+
+  const slot = displayRack.storedCount % QUANTITIES.MAX_RACK_SKEWERS;
+  const row = Math.floor(slot / 6);
+  const col = slot % 6;
+  const sx = -0.36 + col * 0.145;
+  const sz = row === 0 ? 0.04 : -0.05;
+
+  if (displayRack.storedMeshes[slot]) {
+    displayRack.skewersGroup.remove(displayRack.storedMeshes[slot]);
+  }
+  miniGroup.position.set(sx, 0.08 + row * 0.04, sz);
+  miniGroup.rotation.z = (col - 2.5) * -0.05;
+  displayRack.skewersGroup.add(miniGroup);
+  displayRack.storedMeshes[slot] = miniGroup;
+
+  displayRack.storedCount++;
+  displayRack.cumulativeLength += activeSkewer.spiralLength;
+  displayRack.comboCount++;
+
+  // お客さん群衆の増加（要素C状態変化1）
+  customerCrowd.activeCount = Math.min(QUANTITIES.MAX_CUSTOMERS, 1 + Math.floor(displayRack.storedCount / 1));
+  customerCrowd.actors.forEach((act, idx) => {
+    act.root.visible = idx < customerCrowd.activeCount;
+  });
+
+  // 応援提灯の通常点灯数もラック本数に応じて増える
+  lanternSystem.litCount = Math.min(QUANTITIES.LANTERN_COUNT, 2 + displayRack.storedCount);
+  updateLanternVisuals();
+
+  // 2連続コンボ または 超ロング達成で 次回新じゃがボウルが JUMBO_GOLD へ状態遷移！（要素C状態変化2）
+  if (
+    activeSkewer.status === 'GOLDEN_SKY_TOWER' ||
+    displayRack.comboCount >= QUANTITIES.COMBO_FOR_JUMBO
+  ) {
+    supplyBowl.nextType = 'JUMBO_GOLD';
+    supplyBowl.heroPotatoMat.color.setHex(0xFFD166);
+    supplyBowl.heroPotatoMat.emissive.setHex(0xFF9F1C);
+    supplyBowl.heroPotatoMat.emissiveIntensity = 0.45;
+    supplyBowl.heroPotato.scale.set(1.38, 1.72, 1.38);
+  }
+}
+
+function burstStarsAt(worldPos) {
+  vfx.stars.forEach((st, idx) => {
+    st.mesh.visible = true;
+    st.mesh.position.copy(worldPos);
+    const ang = (idx / QUANTITIES.SPARKLE_STAR_COUNT) * Math.PI * 2;
+    const spd = 1.2 + (idx % 3) * 0.55;
+    st.vel.set(Math.cos(ang) * spd, 1.4 + Math.random() * 1.4, Math.sin(ang) * spd);
+    st.life = 1.0;
+  });
+}
+
+/* ============================================================================
+ * 11. ゲーム進行ステートマシンとカメラ制御（固定カメラ禁止・遠近リアルタイム変化）
+ * ============================================================================ */
+const STAGES = Object.freeze({
+  CUT: 'STAGE_CUT',
+  FRY: 'STAGE_FRY',
+  TERMINAL: 'STAGE_TERMINAL'
+});
+
+const game = {
+  stage: STAGES.CUT,
+  terminalState: null,
+  roundIndex: 0,
+
+  // リアルタイム入力変数
+  isPointerDown: false,
+  pointerId: null,
+  pointerNormX: 0,
+  pointerNormY: 0,
+  prevClientX: 0,
+  prevClientY: 0,
+  downClientX: 0,
+  downClientY: 0,
+  dragMovedDist: 0,
+  dragVelocityY: 0,
+  currentThinness: 0.5,
+
+  // フライ工程中の串ドラッグ位置と状態
+  skewerPos: new THREE.Vector3(STATIONS.CUTTER_X, 1.75, 0.05),
+  inOil: false,
+  fryHoldSec: 0,
+
+  // カメラ遠近・オービットパラメータ
+  camTarget: new THREE.Vector3(STATIONS.CUTTER_X, 1.42, 0),
+  camSpherical: { radius: 2.55, theta: 0.12, phi: 1.28 },
+  goalTarget: new THREE.Vector3(STATIONS.CUTTER_X, 1.42, 0),
+  goalSpherical: { radius: 2.55, theta: 0.12, phi: 1.28 },
+  showcaseOrbitTheta: 0.18,
+  showcaseOrbitPhi: 1.22,
+  showcaseInspectY: 1.6,
+  showcaseAutoPanTimer: 0
+};
+
+const handHintEl = document.getElementById('hand-hint');
+const nextBtnEl = document.getElementById('next-potato-btn');
+const raycaster = new THREE.Raycaster();
+const pointerNDC = new THREE.Vector2();
+
+function setupNewRound() {
+  sfx.setFryingVolume(0);
+  if (game.terminalState === TERMINAL_STATES.SUCCESS_STANDARD ||
+      game.terminalState === TERMINAL_STATES.SUCCESS_SKY_TOWER) {
+    archiveCompletedSkewerToRack();
+  }
+
+  // 失敗トレイ上の古い串があればクリア
+  while (failTray.failedHolder.children.length > 0) {
+    failTray.failedHolder.remove(failTray.failedHolder.children[0]);
+  }
+  failTray.hasFailedSkewer = false;
+
+  // カッター安定ブーストのラウンド消費更新
+  if (game.roundIndex > 0 && lanternSystem.boostRoundsRemaining > 0) {
+    lanternSystem.boostRoundsRemaining--;
+    updateLanternVisuals();
+  }
+  game.roundIndex++;
+
+  // 次回じゃがいもタイプ（通常 or 特大黄金ジャンボ）の適用
+  const useJumbo = supplyBowl.nextType === 'JUMBO_GOLD';
+  activeSkewer.isJumbo = useJumbo;
+  if (useJumbo) {
+    supplyBowl.nextType = 'STANDARD';
+    supplyBowl.heroPotatoMat.color.setHex(0xEDD096);
+    supplyBowl.heroPotatoMat.emissive.setHex(0x000000);
+    supplyBowl.heroPotatoMat.emissiveIntensity = 0.0;
+    supplyBowl.heroPotato.scale.set(1, 1.28, 1);
+  }
+
+  const scaleMult = useJumbo ? QUANTITIES.POTATO_JUMBO_SCALE : 1.0;
+  activeSkewer.baseRadius = QUANTITIES.POTATO_STD_RADIUS * scaleMult;
+  activeSkewer.baseHeight = QUANTITIES.POTATO_STD_HEIGHT * scaleMult;
+  activeSkewer.cutProgress = 0;
+  activeSkewer.tension = 0;
+  activeSkewer.snapped = false;
+  activeSkewer.spiralLength = 0;
+  activeSkewer.fryLevel = 0;
+  activeSkewer.goldenChimePlayed = false;
+  activeSkewer.status = 'RAW_UNCUT';
+
+  activeSkewer.spiral.reset();
+  if (useJumbo) {
+    activeSkewer.spiral.material.color.setHex(0xFFE58F);
+    activeSkewer.uncutPotatoMesh.material.color.setHex(0xF6D365);
+  } else {
+    activeSkewer.uncutPotatoMesh.material.color.setHex(0xE8C684);
+  }
+
+  activeSkewer.group.visible = true;
+  activeSkewer.group.rotation.set(0, 0, 0);
+  activeSkewer.uncutPotatoMesh.visible = true;
+  updateCuttingSkewerLayout();
+
+  // パーティクル・UI初期化
+  vfx.confetti.forEach((c) => { c.mesh.visible = false; });
+  vfx.hearts.forEach((h) => { h.mesh.visible = false; });
+  vfx.sweatDrops.forEach((s) => { s.mesh.visible = false; });
+  transferArcDots.forEach((d) => { d.visible = false; });
+  fryerVat.guideArrow.visible = false;
+  fryerVat.hasSkewer = false;
+  supplyBowl.ringIndicator.visible = false;
+  nextBtnEl.style.display = 'none';
+  nextBtnEl.classList.remove('jumbo-ready');
+
+  chefActor.mood = 'IDLE';
+  customerCrowd.actors.forEach((c) => { c.mood = 'IDLE'; });
+
+  game.stage = STAGES.CUT;
+  game.terminalState = null;
+  game.inOil = false;
+  game.fryHoldSec = 0;
+  game.dragVelocityY = 0;
+}
+
+function updateCuttingSkewerLayout() {
+  const rem = Math.max(0.02, 1.0 - activeSkewer.cutProgress);
+  const bladeY = STATIONS.CUTTER_BLADE_Y;
+
+  activeSkewer.group.position.set(STATIONS.CUTTER_X, bladeY, 0.05);
+  activeSkewer.group.rotation.set(0, 0, 0);
+
+  // 未カットのじゃがいもは刃のすぐ上で回転しながら削れて小さくなる
+  const remH = activeSkewer.baseHeight * rem;
+  activeSkewer.uncutPotatoMesh.visible = activeSkewer.cutProgress < 0.985;
+  activeSkewer.uncutPotatoMesh.scale.set(
+    activeSkewer.baseRadius * (0.75 + 0.25 * rem),
+    remH * 0.5,
+    activeSkewer.baseRadius * (0.75 + 0.25 * rem)
+  );
+  activeSkewer.uncutPotatoMesh.position.set(0, remH * 0.5 + 0.01, 0);
+  activeSkewer.uncutPotatoMesh.rotation.y = activeSkewer.cutProgress * Math.PI * 26;
+
+  // 刃の下へ伸びる3Dスパイラルリボン
+  activeSkewer.spiral.mesh.position.set(0, 0, 0);
+  activeSkewer.spiral.rebuild(activeSkewer.spiral.sliceRecords, activeSkewer.baseRadius, false, 0);
+  activeSkewer.spiralLength = activeSkewer.spiral.totalLength;
+
+  // 竹串は未カット上端かららせん下端まで貫通
+  const stickTop = remH + 0.24;
+  const stickBot = -Math.max(0.42, activeSkewer.spiralLength + 0.14);
+  const stickLen = Math.min(QUANTITIES.SKEWER_MAX_LEN, stickTop - stickBot);
+  activeSkewer.stickMesh.scale.set(1, stickLen, 1);
+  activeSkewer.stickMesh.position.set(0, stickTop - stickLen * 0.5, 0);
+}
+
+// カット完了（または有効長確保後のちぎれ確定）→ Stage 2 フライ工程へ遷移
+function enterFryStage() {
+  game.stage = STAGES.FRY;
+  game.inOil = false;
+  game.fryHoldSec = 0;
+  activeSkewer.status = 'CUT_READY';
+  activeSkewer.uncutPotatoMesh.visible = false;
+  activeSkewer.spiral.material.opacity = 1.0;
+  vfx.sweatDrops.forEach((s) => { s.mesh.visible = false; });
+
+  // フライヤーに運びやすい位置に持ち上げる
+  game.skewerPos.set(STATIONS.CUTTER_X + 0.15, 1.72, 0.12);
+  layoutSkewerForFrying();
+}
+
+function layoutSkewerForFrying() {
+  // フライヤーの油鍋に収まるよう串を横向き斜めに構える
+  activeSkewer.group.position.copy(game.skewerPos);
+  activeSkewer.group.rotation.set(0, 0, -Math.PI * 0.44);
+
+  // フライ中は見やすく扱いやすいコンパクト収縮表示（お披露目時にフルスケール展開）
+  const fryCompactScale = activeSkewer.spiralLength > 0.72
+    ? 0.72 / activeSkewer.spiralLength
+    : 1.0;
+  activeSkewer.spiral.mesh.scale.set(0.85, fryCompactScale, 0.85);
+  const dispLen = activeSkewer.spiralLength * fryCompactScale;
+  activeSkewer.stickMesh.scale.set(1, dispLen + 0.34, 1);
+  activeSkewer.stickMesh.position.set(0, 0.14 - (dispLen + 0.34) * 0.5 + 0.12, 0);
+}
+
+/**
+ * 排他的到達状態への確定遷移（完了条件2：表示要素の構成・論理ステータス・次実行可能操作がすべて分岐）
+ */
+function transitionToTerminalState(terminalId) {
+  game.stage = STAGES.TERMINAL;
+  game.terminalState = terminalId;
+  game.inOil = false;
+  fryerVat.hasSkewer = false;
+  fryerVat.guideArrow.visible = false;
+  transferArcDots.forEach((d) => { d.visible = false; });
+  vfx.sweatDrops.forEach((s) => { s.mesh.visible = false; });
+  sfx.setFryingVolume(0);
+
+  activeSkewer.spiral.mesh.scale.set(1, 1, 1);
+
+  if (terminalId === TERMINAL_STATES.FAIL_SNAP) {
+    // 【目標不成立①：過負荷ちぎれ破綻】
+    sfx.playComicalFail();
+    activeSkewer.status = 'BROKEN_RAW';
+    displayRack.comboCount = 0;
+
+    // 残ったわずかな切れ端だけがカッターに残る＆ちぎれ塊はバスケットへ落下済み
+    activeSkewer.spiral.sliceRecords.length = Math.min(8, activeSkewer.spiral.sliceRecords.length);
+    updateCuttingSkewerLayout();
+
+    chefActor.mood = 'SAD_SLUMP';
+    customerCrowd.actors.forEach((c) => { c.mood = 'SURPRISED'; });
+
+    game.showcaseOrbitTheta = -0.15;
+    game.showcaseOrbitPhi = 1.18;
+    game.showcaseInspectY = 1.25;
+
+  } else if (terminalId === TERMINAL_STATES.FAIL_BURNT_OR_RAW) {
+    // 【目標不成立②：調理制約違反（生焼け or 過熱焦げ破綻）】
+    sfx.playComicalFail();
+    activeSkewer.status = 'FAILED_COOK';
+    displayRack.comboCount = 0;
+
+    const isBurnt = activeSkewer.fryLevel >= QUANTITIES.FRY_GOLDEN_MAX;
+    if (isBurnt) {
+      activeSkewer.spiral.material.color.setHex(0x2D1E17);
+      activeSkewer.spiral.material.roughness = 0.95;
+      // 焦げ崩れ端材がバスケットへ飛ぶ
+      spawnScrapPiecesToBasket(new THREE.Vector3(STATIONS.FRYER_X, 1.38, 0.05), 5, 0x3B261D);
+    } else {
+      activeSkewer.spiral.material.color.setHex(0xF4EBC3);
+      activeSkewer.spiral.material.roughness = 0.75;
+    }
+
+    // 完成ラックには入らず、屋台手前の失敗木皿トレイにしんなり横置きされる
+    activeSkewer.spiral.rebuild(activeSkewer.spiral.sliceRecords, activeSkewer.baseRadius, true, 0.65);
+    const compact = Math.min(1.0, 0.55 / Math.max(0.3, activeSkewer.spiral.totalLength));
+    activeSkewer.spiral.mesh.scale.set(0.75, compact, 0.75);
+    const stickL = activeSkewer.spiral.totalLength * compact + 0.25;
+    activeSkewer.stickMesh.scale.set(1, stickL, 1);
+    activeSkewer.stickMesh.position.set(0, stickL * 0.5 - 0.08, 0);
+
+    activeSkewer.group.position.set(STATIONS.FAIL_TRAY_X, 1.07, STATIONS.FAIL_TRAY_Z);
+    activeSkewer.group.rotation.set(0.12, 0.35, -Math.PI * 0.48);
+    failTray.hasFailedSkewer = true;
+
+    chefActor.mood = 'SAD_SLUMP';
+    customerCrowd.actors.forEach((c) => { c.mood = 'SHAKE_NO'; });
+
+    game.showcaseOrbitTheta = 0.22;
+    game.showcaseOrbitPhi = 1.15;
+    game.showcaseInspectY = 1.18;
+
+  } else if (terminalId === TERMINAL_STATES.SUCCESS_STANDARD) {
+    // 【目標成立①：屋台サイズ黄金フライ成立】
+    sfx.playFanfare(false);
+    activeSkewer.status = 'GOLDEN_STANDARD';
+    applyGoldenMaterial();
+    erectSkewerForShowcase(0.0, 1.04, 0.14);
+
+    burstStarsAt(new THREE.Vector3(0, 1.35 + activeSkewer.spiralLength * 0.6, 0.14));
+    chefActor.mood = 'CHEER';
+    customerCrowd.actors.forEach((c) => { c.mood = 'CHEER'; });
+
+    game.showcaseOrbitTheta = 0.15;
+    game.showcaseOrbitPhi = 1.24;
+    game.showcaseInspectY = 1.0 + activeSkewer.spiralLength * 0.55;
+    game.showcaseAutoPanTimer = 1.6;
+
+  } else if (terminalId === TERMINAL_STATES.SUCCESS_SKY_TOWER) {
+    // 【目標成立②：超ロング雲突き抜けタワー大成立】
+    sfx.playFanfare(true);
+    activeSkewer.status = 'GOLDEN_SKY_TOWER';
+    applyGoldenMaterial();
+    erectSkewerForShowcase(0.0, 1.04, 0.14);
+
+    burstStarsAt(new THREE.Vector3(0, 1.5 + activeSkewer.spiralLength * 0.8, 0.14));
+    // 紙吹雪48枚＆ハート12個を上空展開
+    const topY = 1.1 + activeSkewer.spiralLength;
+    vfx.confetti.forEach((cf, idx) => {
+      cf.mesh.visible = true;
+      cf.mesh.position.set(
+        (Math.random() - 0.5) * 3.6,
+        topY + 1.2 + (idx / QUANTITIES.CONFETTI_COUNT) * 3.0,
+        (Math.random() - 0.5) * 2.6
+      );
+    });
+    vfx.hearts.forEach((ht) => {
+      ht.mesh.visible = true;
+    });
+
+    // 全提灯フル発光＆街灯ピカピカ
+    lanternSystem.litCount = QUANTITIES.LANTERN_COUNT;
+    updateLanternVisuals();
+    landmarkActors.lampBulbMat.emissiveIntensity = 1.6;
+
+    chefActor.mood = 'ECSTATIC';
+    customerCrowd.actors.forEach((c) => { c.mood = 'ECSTATIC'; });
+
+    game.showcaseOrbitTheta = 0.24;
+    game.showcaseOrbitPhi = 1.30;
+    game.showcaseInspectY = 1.2; // 下から上空へドラマチックに自動パン上昇！
+    game.showcaseAutoPanTimer = 2.6;
+  }
+
+  // 次ラウンド装填サイン点灯（特大じゃがいも予定ならゴールド発光）
+  supplyBowl.ringIndicator.visible = true;
+  nextBtnEl.style.display = 'flex';
+  if (
+    terminalId === TERMINAL_STATES.SUCCESS_SKY_TOWER ||
+    (terminalId === TERMINAL_STATES.SUCCESS_STANDARD &&
+      displayRack.comboCount + 1 >= QUANTITIES.COMBO_FOR_JUMBO)
+  ) {
+    nextBtnEl.classList.add('jumbo-ready');
+  }
+}
+
+function applyGoldenMaterial() {
+  activeSkewer.spiral.material.color.setHex(0xF59E0B);
+  activeSkewer.spiral.material.emissive.setHex(0xB45309);
+  activeSkewer.spiral.material.emissiveIntensity = 0.16;
+  activeSkewer.spiral.material.roughness = 0.34;
+  activeSkewer.spiral.material.bumpScale = 0.0085;
+  activeSkewer.spiral.material.opacity = 1.0;
+}
+
+function erectSkewerForShowcase(x, y, z) {
+  activeSkewer.uncutPotatoMesh.visible = false;
+  activeSkewer.group.position.set(x, y, z);
+  activeSkewer.group.rotation.set(0, 0, 0);
+  activeSkewer.spiral.mesh.position.set(0, 0.16, 0);
+  activeSkewer.spiral.rebuild(activeSkewer.spiral.sliceRecords, activeSkewer.baseRadius, true, 0);
+  activeSkewer.spiralLength = activeSkewer.spiral.totalLength;
+
+  const stickL = activeSkewer.spiralLength + 0.35;
+  activeSkewer.stickMesh.scale.set(1, stickL, 1);
+  activeSkewer.stickMesh.position.set(0, stickL * 0.5, 0);
+}
+
+/* ============================================================================
+ * 12. タップ＆ドラッグ入力処理（入力座標・速度・タイミングを直接評価）
+ * ============================================================================ */
+function updatePointerNormalized(clientX, clientY) {
+  game.pointerNormX = (clientX / window.innerWidth) * 2 - 1;
+  game.pointerNormY = (clientY / window.innerHeight) * 2 - 1;
+  pointerNDC.set(game.pointerNormX, -game.pointerNormY);
+}
+
+function check3DInteractiveTap(clientX, clientY) {
+  updatePointerNormalized(clientX, clientY);
+  raycaster.setFromCamera(pointerNDC, camera);
+
+  // 1. ちぎれポテトバスケットが FEVER_READY のとき、タップで賄いフィーバー連鎖発動！
+  if (scrapBasket.state === 'FEVER_READY') {
+    const hitsBasket = raycaster.intersectObjects(scrapBasket.group.children, true);
+    if (hitsBasket.length > 0) {
+      triggerScrapFeverChain();
+      return true;
+    }
+  }
+
+  // 2. 到達状態での固有タップ操作
+  if (game.stage === STAGES.TERMINAL) {
+    // 失敗トレイ上の串をタップするとバスケットへ端材回収して片付ける固有操作
+    if (game.terminalState === TERMINAL_STATES.FAIL_BURNT_OR_RAW && failTray.hasFailedSkewer) {
+      const hitsFail = raycaster.intersectObjects(activeSkewer.group.children, true);
+      if (hitsFail.length > 0) {
+        sfx.playSnapPop();
+        spawnScrapPiecesToBasket(new THREE.Vector3(STATIONS.FAIL_TRAY_X, 1.15, STATIONS.FAIL_TRAY_Z), 4, 0x9C6644);
+        activeSkewer.group.visible = false;
+        failTray.hasFailedSkewer = false;
+        return true;
+      }
+    }
+
+    // 新じゃが供給ボウルを3Dタップして次ラウンド開始
+    const hitsSupply = raycaster.intersectObjects(supplyBowl.group.children, true);
+    if (hitsSupply.length > 0) {
+      setupNewRound();
+      return true;
+    }
+  }
+
+  return false;
+}
+
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  sfx.unlock();
+  if (game.isPointerDown) return;
+  game.isPointerDown = true;
+  game.pointerId = e.pointerId;
+  renderer.domElement.setPointerCapture(e.pointerId);
+
+  game.downClientX = e.clientX;
+  game.downClientY = e.clientY;
+  game.prevClientX = e.clientX;
+  game.prevClientY = e.clientY;
+  game.dragMovedDist = 0;
+  game.dragVelocityY = 0;
+  updatePointerNormalized(e.clientX, e.clientY);
+});
+
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (!game.isPointerDown || e.pointerId !== game.pointerId) return;
+
+  const dxPx = e.clientX - game.prevClientX;
+  const dyPx = e.clientY - game.prevClientY;
+  game.prevClientX = e.clientX;
+  game.prevClientY = e.clientY;
+  game.dragMovedDist += Math.hypot(dxPx, dyPx);
+  updatePointerNormalized(e.clientX, e.clientY);
+
+  const h = Math.max(320, window.innerHeight);
+  const w = Math.max(320, window.innerWidth);
+  const normDy = dyPx / h;
+  const normDx = dxPx / w;
+
+  if (game.stage === STAGES.CUT) {
+    // すでに十分伸ばした状態で右（フライヤー方向）へ大きくドラッグした場合、自主的にカット確定してフライ工程へ移行可能
+    if (normDx > 0.09 && activeSkewer.spiralLength >= QUANTITIES.MIN_VALID_SPIRAL_LEN) {
+      enterFryStage();
+      return;
+    }
+
+    // 下方向ドラッグ (dyPx > 0) でらせんカット＆ストレッチ進行！
+    if (normDy > 0.0004) {
+      // 瞬間押し下げ速度と左右座標から薄さ・伸び率・張力を直接計算
+      const instVel = Math.min(2.4, normDy * 26.0);
+      game.dragVelocityY = game.dragVelocityY * 0.45 + instVel * 0.55;
+
+      const { thinness, stretchMultiplier } = computeThinnessAndStretch(game.pointerNormX, game.dragVelocityY);
+      game.currentThinness = thinness;
+
+      const boosted = lanternSystem.boostRoundsRemaining > 0;
+      const dangerThreshold = boosted ? 0.82 : 0.74;
+      const cutAdvance = normDy * 1.42;
+
+      const overloadX = Math.max(0, thinness - dangerThreshold);
+      const overloadV = Math.max(0, game.dragVelocityY - (boosted ? 1.25 : 1.02));
+      if (overloadX > 0 || overloadV > 0) {
+        activeSkewer.tension += (overloadX * 9.0 + overloadV * 3.4) * cutAdvance * 2.2;
+      } else {
+        activeSkewer.tension = Math.max(0, activeSkewer.tension - 1.35 * cutAdvance);
+      }
+
+      activeSkewer.cutProgress = Math.min(1.0, activeSkewer.cutProgress + cutAdvance);
+
+      // 新しい3Dスパイラルスライス履歴を刻む
+      const targetSlices = Math.min(
+        QUANTITIES.SPIRAL_MAX_SLICES,
+        Math.floor(activeSkewer.cutProgress * QUANTITIES.SPIRAL_MAX_SLICES)
+      );
+      const jumboMult = activeSkewer.isJumbo ? 1.32 : 1.0;
+      while (activeSkewer.spiral.sliceRecords.length < targetSlices) {
+        activeSkewer.spiral.sliceRecords.push({
+          thickness: Math.max(0.0045, 0.022 * (1.12 - thinness * 0.82)),
+          pitchStep: (0.78 / QUANTITIES.SPIRAL_MAX_SLICES) * stretchMultiplier * jumboMult
+        });
+      }
+
+      cutterStation.crankGroup.rotation.x += cutAdvance * Math.PI * 18;
+      updateCuttingSkewerLayout();
+      sfx.playCutTick(thinness, activeSkewer.tension);
+
+      // 条件分岐判定1：張力限界突破によるちぎれ発生！
+      if (activeSkewer.tension >= 1.0) {
+        activeSkewer.snapped = true;
+        sfx.playSnapPop();
+
+        // 途中でちぎれ、下半分のピース群がバスケットへ飛んで山として蓄積！
+        const totalRecs = activeSkewer.spiral.sliceRecords.length;
+        const keepRecs = Math.floor(totalRecs * 0.62);
+        activeSkewer.spiral.sliceRecords.length = Math.max(3, keepRecs);
+        updateCuttingSkewerLayout();
+
+        const scrapCount = QUANTITIES.SCRAP_PIECES_PER_SNAP_MIN +
+          Math.floor(Math.random() * (QUANTITIES.SCRAP_PIECES_PER_SNAP_MAX - QUANTITIES.SCRAP_PIECES_PER_SNAP_MIN + 1));
+        spawnScrapPiecesToBasket(
+          new THREE.Vector3(STATIONS.CUTTER_X, STATIONS.CUTTER_BLADE_Y - activeSkewer.spiralLength * 0.7, 0.08),
+          scrapCount,
+          0xFFF0B8
+        );
+
+        game.isPointerDown = false;
+        // ちぎれた時点の確定長さが最小有効長未満なら、自動補正せず目標不成立 STATE_FAIL_SNAP へ独立遷移！
+        if (activeSkewer.spiralLength < QUANTITIES.MIN_VALID_SPIRAL_LEN) {
+          const tid = decideTerminalState({
+            tension: activeSkewer.tension,
+            snapped: true,
+            spiralLength: activeSkewer.spiralLength,
+            fryLevel: 0
+          });
+          transitionToTerminalState(tid);
+        } else {
+          // 有効長以上残っていれば、その確定長さでフライ工程へ進む！
+          enterFryStage();
+        }
+        return;
+      }
+
+      // 条件分岐判定2：ちぎれずに最後まで切りきった場合、最大長で確定してフライ工程へ！
+      if (activeSkewer.cutProgress >= 1.0) {
+        sfx.playGoldenChime();
+        game.isPointerDown = false;
+        enterFryStage();
+      }
+    }
+
+  } else if (game.stage === STAGES.FRY) {
+    // フライ工程：ドラッグで串を3D移動して油へ沈める／油から上ドラッグで引き上げる
+    if (!game.inOil) {
+      game.skewerPos.x = THREE.MathUtils.clamp(game.skewerPos.x + normDx * 2.8, -0.9, 1.25);
+      game.skewerPos.y = THREE.MathUtils.clamp(game.skewerPos.y - normDy * 2.2, 1.22, 2.05);
+      layoutSkewerForFrying();
+
+      // フライヤー油鍋の3D座標領域に到達したら油へチャポンと投入！
+      if (Math.abs(game.skewerPos.x - STATIONS.FRYER_X) < 0.36 && game.skewerPos.y < 1.48) {
+        game.inOil = true;
+        fryerVat.hasSkewer = true;
+        game.skewerPos.set(STATIONS.FRYER_X, STATIONS.FRYER_OIL_Y + 0.03, 0.04);
+        layoutSkewerForFrying();
+        sfx.setFryingVolume(0.14);
+      }
+    } else {
+      // 油に入っている状態で上方向へドラッグ引き上げ（dyPx < -26）したら、その時点の fryLevel を直接評価！
+      if (e.clientY - game.downClientY < -30 || normDy < -0.045) {
+        game.isPointerDown = false;
+        const tid = decideTerminalState({
+          tension: activeSkewer.tension,
+          snapped: activeSkewer.snapped,
+          spiralLength: activeSkewer.spiralLength,
+          fryLevel: activeSkewer.fryLevel
+        });
+        transitionToTerminalState(tid);
+      }
+    }
+
+  } else if (game.stage === STAGES.TERMINAL) {
+    // 到達状態：ドラッグで3D透視投影カメラをオービット回転（SKY_TOWER時は地上〜上空8mのエレベーター昇降も解放！）
+    game.showcaseAutoPanTimer = 0;
+    game.showcaseOrbitTheta -= normDx * 3.8;
+    if (game.terminalState === TERMINAL_STATES.SUCCESS_SKY_TOWER) {
+      const maxH = Math.max(2.5, 1.2 + activeSkewer.spiralLength);
+      game.showcaseInspectY = THREE.MathUtils.clamp(game.showcaseInspectY + normDy * 6.5, 0.9, maxH);
+    } else {
+      game.showcaseOrbitPhi = THREE.MathUtils.clamp(game.showcaseOrbitPhi - normDy * 2.2, 0.65, 1.48);
+    }
+  }
+});
+
+function handlePointerEnd(e) {
+  if (!game.isPointerDown || e.pointerId !== game.pointerId) return;
+  game.isPointerDown = false;
+  game.dragVelocityY = 0;
+
+  const isTap = game.dragMovedDist < 16;
+  if (isTap) {
+    // まずバスケット賄いフィーバーや新じゃがボウル等の3Dオブジェクトタップを判定
+    if (check3DInteractiveTap(e.clientX, e.clientY)) return;
+
+    // フライ工程で未投入時にフライヤー油鍋を3D座標タップした場合は油へ投入
+    if (game.stage === STAGES.FRY && !game.inOil) {
+      updatePointerNormalized(e.clientX, e.clientY);
+      raycaster.setFromCamera(pointerNDC, camera);
+      const hitsFryer = raycaster.intersectObjects(fryerVat.group.children, true);
+      if (hitsFryer.length > 0) {
+        game.inOil = true;
+        fryerVat.hasSkewer = true;
+        game.skewerPos.set(STATIONS.FRYER_X, STATIONS.FRYER_OIL_Y + 0.03, 0.04);
+        layoutSkewerForFrying();
+        sfx.setFryingVolume(0.14);
+        return;
+      }
+    }
+
+    // フライ中で油に浸かっているときにタップした場合も「今引き上げる！」のタイミング入力として直接評価！
+    if (game.stage === STAGES.FRY && game.inOil) {
+      const tid = decideTerminalState({
+        tension: activeSkewer.tension,
+        snapped: activeSkewer.snapped,
+        spiralLength: activeSkewer.spiralLength,
+        fryLevel: activeSkewer.fryLevel
+      });
+      transitionToTerminalState(tid);
+    }
+  }
+}
+
+renderer.domElement.addEventListener('pointerup', handlePointerEnd);
+renderer.domElement.addEventListener('pointercancel', handlePointerEnd);
+
+nextBtnEl.addEventListener('pointerdown', (e) => {
+  e.stopPropagation();
+  sfx.unlock();
+  setupNewRound();
+});
+
+/* ============================================================================
+ * 13. ノンバーバル手アイコン投影アニメーション（文字ゼロの視覚ガイド）
+ * ============================================================================ */
+function worldToScreen(vec3) {
+  const v = vec3.clone().project(camera);
+  return {
+    x: (v.x * 0.5 + 0.5) * window.innerWidth,
+    y: (-v.y * 0.5 + 0.5) * window.innerHeight
+  };
+}
+
+function updateNonVerbalHandHint(elapsed) {
+  if (game.isPointerDown || game.stage === STAGES.TERMINAL) {
+    handHintEl.style.opacity = '0';
+    return;
+  }
+
+  if (game.stage === STAGES.CUT && activeSkewer.cutProgress < 0.08) {
+    // カッター上で「上から下へゆっくりドラッグ」のジェスチャー
+    const cyc = (elapsed * 0.75) % 1;
+    const pTop = worldToScreen(new THREE.Vector3(STATIONS.CUTTER_X, 1.82, 0.25));
+    const pBot = worldToScreen(new THREE.Vector3(STATIONS.CUTTER_X + 0.12, 1.18, 0.25));
+    const x = THREE.MathUtils.lerp(pTop.x, pBot.x, cyc);
+    const y = THREE.MathUtils.lerp(pTop.y, pBot.y, cyc);
+    handHintEl.style.left = `${x}px`;
+    handHintEl.style.top = `${y}px`;
+    handHintEl.style.opacity = `${Math.sin(cyc * Math.PI) * 0.92}`;
+  } else if (game.stage === STAGES.FRY && !game.inOil) {
+    // 串から右のフライヤー油鍋へ「横ドラッグで投入」のジェスチャー
+    const cyc = (elapsed * 0.8) % 1;
+    const pA = worldToScreen(game.skewerPos);
+    const pB = worldToScreen(new THREE.Vector3(STATIONS.FRYER_X, STATIONS.FRYER_OIL_Y + 0.08, 0.12));
+    handHintEl.style.left = `${THREE.MathUtils.lerp(pA.x, pB.x, cyc)}px`;
+    handHintEl.style.top = `${THREE.MathUtils.lerp(pA.y, pB.y, cyc) - Math.sin(cyc * Math.PI) * 28}px`;
+    handHintEl.style.opacity = `${Math.sin(cyc * Math.PI) * 0.92}`;
+  } else if (game.stage === STAGES.FRY && game.inOil &&
+             activeSkewer.fryLevel >= QUANTITIES.FRY_GOLDEN_MIN &&
+             activeSkewer.fryLevel < QUANTITIES.FRY_GOLDEN_MAX) {
+    // 黄金食べごろゾーン中！「上へ引き上げ／タップ」のジェスチャー
+    const cyc = (elapsed * 1.6) % 1;
+    const pA = worldToScreen(new THREE.Vector3(STATIONS.FRYER_X, STATIONS.FRYER_OIL_Y + 0.1, 0.2));
+    const pB = worldToScreen(new THREE.Vector3(STATIONS.FRYER_X, STATIONS.FRYER_OIL_Y + 0.65, 0.2));
+    handHintEl.style.left = `${THREE.MathUtils.lerp(pA.x, pB.x, cyc)}px`;
+    handHintEl.style.top = `${THREE.MathUtils.lerp(pA.y, pB.y, cyc)}px`;
+    handHintEl.style.opacity = `${Math.sin(cyc * Math.PI) * 0.95}`;
+  } else {
+    handHintEl.style.opacity = '0';
+  }
+}
+
+/* ============================================================================
+ * 14. メインアニメーションループ（物理・状態伝播・PBR色変化・透視カメラ遠近更新）
+ * ============================================================================ */
+const clock = new THREE.Clock();
+
+const COLOR_RAW = new THREE.Color(0xFFF2C2);
+const COLOR_GOLDEN = new THREE.Color(0xF59E0B);
+const COLOR_DARK_BURNT = new THREE.Color(0x2D1E17);
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(0.05, clock.getDelta());
+  const elapsed = clock.elapsedTime;
+
+  const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+  const portraitZoomOut = aspect < 0.85 ? (0.85 / Math.max(0.45, aspect)) * 0.78 : 0;
+
+  // 1. カット工程中の張力減衰・ノンバーバル危険サイン・カメラパララックス
+  if (game.stage === STAGES.CUT) {
+    if (!game.isPointerDown) {
+      activeSkewer.tension = Math.max(0, activeSkewer.tension - dt * 0.55);
+    } else {
+      activeSkewer.tension = Math.max(0, activeSkewer.tension - dt * 0.12);
+    }
+
+    // カッターリングの色変化（緑＝安全、金＝高倍率伸び、赤ピンク点滅＝ちぎれ危機！）
+    if (activeSkewer.tension > 0.58) {
+      const pulse = 0.5 + 0.5 * Math.sin(elapsed * 26);
+      cutterStation.statusRingMat.color.setHex(0xFF4D6D);
+      cutterStation.statusRingMat.emissive.setHex(0xFF0054);
+      cutterStation.statusRingMat.emissiveIntensity = 0.6 + pulse * 0.8;
+      // らせん断面が半透明に透けてプルプル震える
+      activeSkewer.spiral.material.opacity = 0.64 + (1 - activeSkewer.tension) * 0.3;
+      activeSkewer.spiral.mesh.position.x = Math.sin(elapsed * 55) * 0.012 * activeSkewer.tension;
+
+      // 水色の汗粒メッシュが飛び散る
+      vfx.sweatDrops.forEach((sw, idx) => {
+        sw.mesh.visible = true;
+        const t = (elapsed * 2.8 + idx * 0.2) % 1;
+        const ang = sw.phase + elapsed * 1.5;
+        sw.mesh.position.set(
+          STATIONS.CUTTER_X + Math.cos(ang) * (0.24 + t * 0.25),
+          STATIONS.CUTTER_BLADE_Y + 0.1 - t * t * 0.38,
+          0.08 + Math.sin(ang) * (0.24 + t * 0.2)
+        );
+        sw.mesh.rotation.z = -Math.cos(ang) * 0.6;
+      });
+      chefActor.mood = 'WORRIED';
+    } else {
+      activeSkewer.spiral.material.opacity = 1.0;
+      activeSkewer.spiral.mesh.position.x = 0;
+      vfx.sweatDrops.forEach((sw) => { sw.mesh.visible = false; });
+      chefActor.mood = 'IDLE';
+
+      if (game.currentThinness > 0.62 && game.isPointerDown) {
+        cutterStation.statusRingMat.color.setHex(0xFFD166);
+        cutterStation.statusRingMat.emissive.setHex(0xFFB703);
+        cutterStation.statusRingMat.emissiveIntensity = 0.85;
+      } else {
+        const boosted = lanternSystem.boostRoundsRemaining > 0;
+        cutterStation.statusRingMat.color.setHex(boosted ? 0x38B000 : 0x52B788);
+        cutterStation.statusRingMat.emissive.setHex(boosted ? 0x70E000 : 0x52B788);
+        cutterStation.statusRingMat.emissiveIntensity = boosted ? 0.85 : 0.4;
+      }
+    }
+
+    // カメラが入力座標とポテトの伸び長に応じてリアルタイムに遠近変化
+    const lenPull = Math.min(2.2, activeSkewer.spiralLength * 0.42);
+    game.goalTarget.set(
+      STATIONS.CUTTER_X + 0.18,
+      STATIONS.CUTTER_BLADE_Y - Math.min(0.65, activeSkewer.spiralLength * 0.22),
+      0.05
+    );
+    game.goalSpherical.radius = 2.25 + lenPull + portraitZoomOut;
+    game.goalSpherical.theta = -0.18 + game.pointerNormX * 0.34;
+    game.goalSpherical.phi = 1.24 + game.pointerNormY * 0.14;
+  }
+
+  // 2. フライ工程中の油加熱・泡・湯気・色変化・過負荷炭化破綻判定
+  if (game.stage === STAGES.FRY) {
+    // 未投入時は光ドットアーチで串→フライヤーを視覚案内
+    transferArcDots.forEach((dot, idx) => {
+      dot.visible = !game.inOil;
+      if (!game.inOil) {
+        const t = ((idx / 8) + elapsed * 0.55) % 1;
+        const p0 = game.skewerPos;
+        const p2 = new THREE.Vector3(STATIONS.FRYER_X, STATIONS.FRYER_OIL_Y + 0.12, 0.08);
+        dot.position.lerpVectors(p0, p2, t);
+        dot.position.y += Math.sin(t * Math.PI) * 0.38;
+        const sc = 0.6 + Math.sin(t * Math.PI) * 0.65;
+        dot.scale.setScalar(sc);
+      }
+    });
+
+    if (game.inOil) {
+      game.fryHoldSec += dt;
+      activeSkewer.fryLevel = game.fryHoldSec * QUANTITIES.FRY_RATE_PER_SEC;
+
+      // 生クリーム色 → 黄金きつね色 → 炭化焦げ茶色への連続PBR変化
+      const fl = activeSkewer.fryLevel;
+      if (fl < 0.62) {
+        const k = Math.min(1, fl / 0.55);
+        activeSkewer.spiral.material.color.lerpColors(COLOR_RAW, COLOR_GOLDEN, k);
+        activeSkewer.spiral.material.roughness = THREE.MathUtils.lerp(0.58, 0.34, k);
+        activeSkewer.spiral.material.bumpScale = THREE.MathUtils.lerp(0.002, 0.0085, k);
+      } else {
+        const k = Math.min(1, (fl - 0.62) / 0.38);
+        activeSkewer.spiral.material.color.lerpColors(COLOR_GOLDEN, COLOR_DARK_BURNT, k);
+        activeSkewer.spiral.material.roughness = THREE.MathUtils.lerp(0.34, 0.92, k);
+      }
+
+      // 黄金食べごろゾーン到達サイン（音＋上矢印メッシュ＋店主ジャンプ！）
+      if (fl >= QUANTITIES.FRY_GOLDEN_MIN && fl < QUANTITIES.FRY_GOLDEN_MAX) {
+        if (!activeSkewer.goldenChimePlayed) {
+          activeSkewer.goldenChimePlayed = true;
+          sfx.playGoldenChime();
+          burstStarsAt(new THREE.Vector3(STATIONS.FRYER_X, 1.48, 0.05));
+        }
+        fryerVat.guideArrow.visible = true;
+        fryerVat.guideArrow.position.y = 0.56 + Math.sin(elapsed * 9) * 0.09;
+        chefActor.mood = fl > 0.76 ? 'WORRIED' : 'CHEER';
+      } else {
+        fryerVat.guideArrow.visible = false;
+      }
+
+      // 油の中でぷくぷく小刻みに揺れる串
+      activeSkewer.group.position.y = STATIONS.FRYER_OIL_Y + 0.02 + Math.sin(elapsed * 20) * 0.008;
+
+      // 過熱限界（fl >= 1.0）まで放置すると自動補正なしで過熱焦げ破綻状態へ遷移！
+      if (fl >= 1.0) {
+        game.isPointerDown = false;
+        const tid = decideTerminalState({
+          tension: activeSkewer.tension,
+          snapped: activeSkewer.snapped,
+          spiralLength: activeSkewer.spiralLength,
+          fryLevel: activeSkewer.fryLevel
+        });
+        transitionToTerminalState(tid);
+      }
+    }
+
+    // フライ工程のカメラは串のX位置に追従してフライヤー油面へ立体的に寄り込む
+    const focusX = game.inOil ? STATIONS.FRYER_X : THREE.MathUtils.lerp(0.05, STATIONS.FRYER_X, 0.45);
+    game.goalTarget.set(focusX, game.inOil ? 1.28 : 1.42, 0.05);
+    game.goalSpherical.radius = (game.inOil ? 1.85 : 2.65) + portraitZoomOut;
+    game.goalSpherical.theta = game.inOil ? 0.32 : 0.08 + (game.skewerPos.x * 0.2);
+    game.goalSpherical.phi = game.inOil ? 1.02 : 1.18;
+  }
+
+  // 3. 到達状態（お披露目／破綻）でのカメラワークと高さランドマーク連動演出
+  if (game.stage === STAGES.TERMINAL) {
+    if (game.terminalState === TERMINAL_STATES.SUCCESS_STANDARD ||
+        game.terminalState === TERMINAL_STATES.SUCCESS_SKY_TOWER) {
+      // 完成したトルネードポテトがゆっくり誇らしげに自転
+      activeSkewer.group.rotation.y += dt * 0.85;
+
+      if (game.showcaseAutoPanTimer > 0) {
+        game.showcaseAutoPanTimer = Math.max(0, game.showcaseAutoPanTimer - dt);
+        const topGoal = Math.min(7.8, 1.05 + activeSkewer.spiralLength * 0.78);
+        game.showcaseInspectY = THREE.MathUtils.lerp(game.showcaseInspectY, topGoal, dt * 1.9);
+        game.showcaseOrbitTheta += dt * 0.45;
+      }
+
+      const viewDist = (game.terminalState === TERMINAL_STATES.SUCCESS_SKY_TOWER ? 4.3 : 3.0) + portraitZoomOut * 1.2;
+      game.goalTarget.set(0, game.showcaseInspectY, 0.1);
+      game.goalSpherical.radius = viewDist;
+      game.goalSpherical.theta = game.showcaseOrbitTheta;
+      game.goalSpherical.phi = game.showcaseOrbitPhi;
+
+    } else if (game.terminalState === TERMINAL_STATES.FAIL_SNAP) {
+      game.goalTarget.set(-0.45, 1.22, 0.15);
+      game.goalSpherical.radius = 2.35 + portraitZoomOut;
+      game.goalSpherical.theta = game.showcaseOrbitTheta;
+      game.goalSpherical.phi = game.showcaseOrbitPhi;
+
+    } else if (game.terminalState === TERMINAL_STATES.FAIL_BURNT_OR_RAW) {
+      game.goalTarget.set(0.25, 1.18, 0.22);
+      game.goalSpherical.radius = 2.25 + portraitZoomOut;
+      game.goalSpherical.theta = game.showcaseOrbitTheta;
+      game.goalSpherical.phi = game.showcaseOrbitPhi;
+    }
+  }
+
+  // 4. フライヤー油面・泡60個・湯気／黒煙24個の更新
+  fryerVat.oilMesh.scale.y = 1.0 + Math.sin(elapsed * 5.5) * 0.04;
+  const activeFry = fryerVat.hasSkewer;
+  fryerVat.bubbles.forEach((b) => {
+    if (!activeFry) {
+      b.mesh.visible = false;
+      return;
+    }
+    b.mesh.visible = true;
+    b.life += dt * b.speed * 1.8;
+    if (b.life > 1) {
+      b.life = 0;
+      b.ox = (Math.random() - 0.5) * 0.62;
+      b.oz = (Math.random() - 0.5) * 0.48;
+    }
+    b.mesh.position.set(b.ox, 0.22 + Math.sin(b.life * Math.PI) * 0.06, b.oz);
+    b.mesh.scale.setScalar(b.scale * Math.sin(b.life * Math.PI));
+  });
+
+  const showBurntSmoke = (game.stage === STAGES.FRY && game.inOil && activeSkewer.fryLevel > 0.76) ||
+    (game.stage === STAGES.TERMINAL && game.terminalState === TERMINAL_STATES.FAIL_BURNT_OR_RAW && activeSkewer.fryLevel >= QUANTITIES.FRY_GOLDEN_MAX);
+  fryerVat.steams.forEach((sm) => {
+    if (!activeFry && !showBurntSmoke) {
+      sm.mesh.visible = false;
+      return;
+    }
+    sm.mesh.visible = true;
+    sm.life += dt * 0.75;
+    if (sm.life > 1) sm.life -= 1;
+    sm.mesh.position.set(
+      sm.ox + Math.sin(elapsed * 2 + sm.life * 5) * 0.08,
+      0.28 + sm.life * 0.85,
+      sm.oz
+    );
+    sm.mesh.scale.setScalar(0.5 + sm.life * 1.6);
+    sm.mat.color.setHex(showBurntSmoke ? 0x4A4A4A : 0xFFFFFF);
+    sm.mat.opacity = Math.sin(sm.life * Math.PI) * (showBurntSmoke ? 0.55 : 0.34);
+  });
+
+  // 5. ちぎれポテト片の放物線飛行＆バスケット山盛り蓄積アニメーション
+  for (let i = scrapBasket.flyingPieces.length - 1; i >= 0; i--) {
+    const fp = scrapBasket.flyingPieces[i];
+    fp.t += dt / fp.duration;
+    if (fp.t >= 1) {
+      worldGroup.remove(fp.mesh);
+      fp.mesh.position.copy(fp.targetLocal);
+      scrapBasket.piecesGroup.add(fp.mesh);
+      scrapBasket.activeMeshes.push(fp.mesh);
+      while (scrapBasket.activeMeshes.length > QUANTITIES.MAX_SCRAP_BASKET_PIECES) {
+        const old = scrapBasket.activeMeshes.shift();
+        scrapBasket.piecesGroup.remove(old);
+      }
+      scrapBasket.flyingPieces.splice(i, 1);
+    } else {
+      fp.mesh.position.lerpVectors(fp.start, fp.targetWorld, fp.t);
+      fp.mesh.position.y += Math.sin(fp.t * Math.PI) * 0.46;
+      fp.mesh.rotation.x += dt * 8;
+      fp.mesh.rotation.z += dt * 7;
+    }
+  }
+  if (scrapBasket.state === 'FEVER_READY') {
+    scrapBasket.feverHalo.rotation.z += dt * 2.5;
+    scrapBasket.group.position.y = 1.0 + Math.abs(Math.sin(elapsed * 6.5)) * 0.045;
+  } else {
+    scrapBasket.group.position.y = 1.0;
+  }
+
+  // 新じゃがボウルの待機アピールジャンプ
+  if (game.stage === STAGES.TERMINAL) {
+    supplyBowl.heroPotato.position.y = 0.25 + Math.abs(Math.sin(elapsed * 6)) * 0.08;
+    supplyBowl.ringIndicator.rotation.z += dt * 2.5;
+  } else {
+    supplyBowl.heroPotato.position.y = 0.24;
+  }
+
+  // 6. 星・紙吹雪・ハート・風船・雲・提灯の立体アニメーション
+  vfx.stars.forEach((st) => {
+    if (!st.mesh.visible) return;
+    st.life -= dt * 1.15;
+    if (st.life <= 0) {
+      st.mesh.visible = false;
+      return;
+    }
+    st.mesh.position.addScaledVector(st.vel, dt);
+    st.vel.y -= dt * 3.2;
+    st.mesh.rotation.x += dt * 6;
+    st.mesh.rotation.y += dt * 7;
+    st.mesh.scale.setScalar(st.life);
+  });
+
+  vfx.confetti.forEach((cf) => {
+    if (!cf.mesh.visible) return;
+    cf.mesh.position.y -= cf.fallSpeed * dt;
+    cf.mesh.position.x += Math.sin(elapsed * 2.5 + cf.swayPhase) * dt * 0.45;
+    cf.mesh.rotation.x += cf.rotVel.x * dt;
+    cf.mesh.rotation.y += cf.rotVel.y * dt;
+    if (cf.mesh.position.y < 0.2) {
+      cf.mesh.position.y = 1.5 + activeSkewer.spiralLength + 1.8;
+    }
+  });
+
+  vfx.hearts.forEach((ht) => {
+    if (!ht.mesh.visible) return;
+    const ang = ht.angle + elapsed * 1.4;
+    const rad = 0.55 + Math.sin(elapsed * 3 + ht.angle) * 0.12;
+    ht.mesh.position.set(
+      Math.cos(ang) * rad,
+      1.4 + ht.heightOffset + ((elapsed * 0.7 + ht.heightOffset) % Math.max(1.5, activeSkewer.spiralLength)),
+      0.14 + Math.sin(ang) * rad
+    );
+    ht.mesh.rotation.y = -ang;
+  });
+
+  if (landmarkActors.balloonGroup) {
+    landmarkActors.balloonGroup.position.y = QUANTITIES.LANDMARK_HEIGHTS.BALLOONS + Math.sin(elapsed * 1.6) * 0.16;
+    landmarkActors.balloonGroup.rotation.z = Math.sin(elapsed * 1.1) * 0.05;
+  }
+  landmarkActors.clouds.forEach((cl) => {
+    cl.group.position.x = cl.baseX + Math.sin(elapsed * 0.35 + cl.phase) * 0.45;
+  });
+  lanternMeshes.forEach((lm, idx) => {
+    lm.group.rotation.z = Math.sin(elapsed * 2.1 + idx * 0.8) * 0.06;
+  });
+
+  // 7. 店主＆お客さんキャラクターのコミカル感情アニメーション
+  animateCharacter(chefActor, elapsed, 0);
+  customerCrowd.actors.forEach((act, idx) => {
+    if (act.root.visible) animateCharacter(act, elapsed, idx + 1);
+  });
+
+  // 8. 透視投影カメラ位置の滑らかな補間更新
+  game.camTarget.lerp(game.goalTarget, 1 - Math.exp(-dt * 6.5));
+  game.camSpherical.radius = THREE.MathUtils.lerp(game.camSpherical.radius, game.goalSpherical.radius, 1 - Math.exp(-dt * 6.0));
+  game.camSpherical.theta = THREE.MathUtils.lerp(game.camSpherical.theta, game.goalSpherical.theta, 1 - Math.exp(-dt * 7.0));
+  game.camSpherical.phi = THREE.MathUtils.lerp(game.camSpherical.phi, game.goalSpherical.phi, 1 - Math.exp(-dt * 6.5));
+
+  const sinPhi = Math.sin(game.camSpherical.phi);
+  camera.position.set(
+    game.camTarget.x + game.camSpherical.radius * sinPhi * Math.sin(game.camSpherical.theta),
+    Math.max(0.35, game.camTarget.y + game.camSpherical.radius * Math.cos(game.camSpherical.phi)),
+    game.camTarget.z + game.camSpherical.radius * sinPhi * Math.cos(game.camSpherical.theta)
+  );
+  camera.lookAt(game.camTarget);
+
+  updateNonVerbalHandHint(elapsed);
+  renderer.render(scene, camera);
+}
+
+function animateCharacter(actor, elapsed, seed) {
+  const t = elapsed + seed * 0.9;
+  actor.root.rotation.z = 0;
+  actor.headGroup.rotation.set(0, 0, 0);
+
+  if (actor.mood === 'CHEER' || actor.mood === 'ECSTATIC') {
+    const spd = actor.mood === 'ECSTATIC' ? 11 : 7.5;
+    const amp = actor.mood === 'ECSTATIC' ? 0.18 : 0.10;
+    actor.root.position.y = Math.abs(Math.sin(t * spd)) * amp;
+    actor.leftArm.rotation.z = 2.2 + Math.sin(t * 14) * 0.35;
+    actor.rightArm.rotation.z = -2.2 - Math.sin(t * 14) * 0.35;
+    actor.mouth.rotation.z = Math.PI;
+    actor.mouth.scale.set(1.25, 1.35, 1);
+  } else if (actor.mood === 'SAD_SLUMP') {
+    // ズッコケ傾きポーズ（怖くない愛嬌のあるしょんぼり）
+    actor.root.position.y = 0;
+    actor.root.rotation.z = 0.24;
+    actor.headGroup.rotation.x = 0.32;
+    actor.leftArm.rotation.z = 0.35;
+    actor.rightArm.rotation.z = -0.35;
+    actor.mouth.rotation.z = 0;
+    actor.mouth.scale.set(0.9, 0.9, 1);
+  } else if (actor.mood === 'SHAKE_NO' || actor.mood === 'SURPRISED') {
+    actor.root.position.y = 0;
+    actor.headGroup.rotation.y = Math.sin(t * 10) * 0.32;
+    actor.leftArm.rotation.z = 0.8;
+    actor.rightArm.rotation.z = -0.8;
+    actor.mouth.rotation.z = 0;
+  } else if (actor.mood === 'WORRIED') {
+    actor.root.position.y = Math.abs(Math.sin(t * 16)) * 0.03;
+    actor.leftArm.rotation.z = 1.6 + Math.sin(t * 22) * 0.4;
+    actor.rightArm.rotation.z = -1.6 - Math.sin(t * 22) * 0.4;
+    actor.mouth.rotation.z = 0;
+  } else {
+    actor.root.position.y = Math.abs(Math.sin(t * 2.5)) * 0.02;
+    actor.leftArm.rotation.z = 0.25 + Math.sin(t * 2.5) * 0.1;
+    actor.rightArm.rotation.z = -0.25 - Math.sin(t * 2.5) * 0.1;
+    actor.mouth.rotation.z = Math.PI;
+    actor.mouth.scale.set(1, 1, 1);
+  }
+}
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+updateLanternVisuals();
+setupNewRound();
+animate();
+
+/* ============================================================================
+ * 【完了条件4：具体的入力値・発火条件式・到達状態ID・発生する構造変化の検証対応表】
+ * （起動時に verifyTransitionAssertions() でも自動検証済み）
+ *
+ * 1) 過負荷入力（右端寄せ＋高速下ドラッグ）
+ *    - 具体的入力値: { normX: 0.85, dragVelocityY: 1.50, cutDragTotal: 0.35, fryHoldSec: 0.0 }
+ *    - 発火条件式:   (snapped || tension >= 1.0) && spiralLength < 1.10
+ *    - 到達状態ID:   'STATE_FAIL_SNAP' （目標不成立状態：過負荷ちぎれ破綻・自動補正なし）
+ *    - 構造変化:     らせんメッシュが初期破断して6〜10個の3Dカール片が scrapBasket に落下堆積し、
+ *                    フライヤー工程はスキップ、activeSkewer.status = 'BROKEN_RAW'、comboCount = 0 へ変化。
+ *                    店主がズッコケ姿勢になり、次操作は新じゃが再装填（または12個蓄積時の賄いカゴタップ）に限定。
+ *
+ * 2) 範囲中央の安定入力 ＋ 適温フライ引き上げ
+ *    - 具体的入力値: { normX: 0.00, dragVelocityY: 0.40, cutDragTotal: 1.00, fryHoldSec: 2.60 }
+ *    - 発火条件式:   !(snapped && spiralLength < 1.10) && (0.38 <= fryLevel && fryLevel < 0.88) && (1.10 <= spiralLength && spiralLength < 3.60)
+ *    - 到達状態ID:   'STATE_SUCCESS_STANDARD' （目標成立状態：屋台サイズ黄金フライ成立）
+ *    - 構造変化:     らせんメッシュが黄金PBR材質に変化して星メッシュ14個が弾け、完成串が displayRack に
+ *                    実体展示メッシュとして追加蓄積（storedCount += 1, comboCount += 1）、お客さんメッシュが招集増加。
+ *                    次操作として完成ポテト周囲360度の透視投影オービット鑑賞ドラッグ操作が解放。
+ *
+ * 3) 高倍率スイートスポット入力 ＋ 適温フライ引き上げ
+ *    - 具体的入力値: { normX: 0.60, dragVelocityY: 0.35, cutDragTotal: 1.00, fryHoldSec: 3.10 }
+ *    - 発火条件式:   !(snapped && spiralLength < 1.10) && (0.38 <= fryLevel && fryLevel < 0.88) && (spiralLength >= 3.60)
+ *    - 到達状態ID:   'STATE_SUCCESS_SKY_TOWER' （目標成立状態：超ロング雲突き抜けタワー大成立）
+ *    - 構造変化:     街灯(4.0m)・風船束(5.8m)・雲(8.0m)へ届く超ロング黄金スパイラルがそびえ立ち、
+ *                    紙吹雪48枚＆ハート12個が降下、提灯6灯がフル発光し、supplyBowl.nextType = 'JUMBO_GOLD'（次回1.55倍特大じゃがいも）へ遷移。
+ *                    次操作として地上〜上空8mを自在に昇降・見上げ回転できるエレベーターカメラドラッグ操作が解放。
+ *
+ * 4) カット成功後の過熱放置（または0.5秒早すぎ引き上げ）
+ *    - 具体的入力値: { normX: 0.00, dragVelocityY: 0.40, cutDragTotal: 1.00, fryHoldSec: 5.00 }
+ *    - 発火条件式:   !(snapped && spiralLength < 1.10) && (fryLevel < 0.38 || fryLevel >= 0.88)
+ *    - 到達状態ID:   'STATE_FAIL_BURNT_OR_RAW' （目標不成立状態：調理制約違反／過熱炭化破綻・自動補正なし）
+ *    - 構造変化:     らせんメッシュが黒褐色炭化材質＆しんなり変形メッシュとなり灰色煙パフ24個が発生、焦げ片5個がバスケットへ崩落。
+ *                    完成ラックには収納されず失敗木皿トレイ(failTray)に横置き配置され、次操作が失敗串タップ片付け＆再開に変化。
+ * ============================================================================ */
+</script>
+</body>
+</html>
