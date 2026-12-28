@@ -1,0 +1,2543 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>🍦</title>
+<style>
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #1a2a3a;
+    touch-action: none;
+  }
+  #canvas-container {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+  }
+
+  /* 非言語HUD（文字ゼロ・図像アイコンのみ） */
+  #hud-bar {
+    position: fixed;
+    top: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 8px 16px;
+    border-radius: 999px;
+    background: rgba(25, 18, 38, 0.52);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 2px solid rgba(255, 224, 150, 0.45);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+    pointer-events: none;
+    z-index: 10;
+  }
+  .stage-lamps {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .lamp-icon {
+    width: 24px;
+    height: 24px;
+    opacity: 0.28;
+    filter: drop-shadow(0 0 0px transparent);
+    transition: opacity 0.35s ease, transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1), filter 0.35s ease;
+  }
+  .lamp-icon.lit {
+    opacity: 1;
+    transform: scale(1.16);
+    filter: drop-shadow(0 0 8px rgba(255, 210, 90, 0.95));
+  }
+  .meter-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .meter-icon {
+    width: 22px;
+    height: 22px;
+    flex-shrink: 0;
+  }
+  .meter-track {
+    position: relative;
+    width: 72px;
+    height: 11px;
+    border-radius: 99px;
+    background: rgba(255, 255, 255, 0.18);
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+  }
+  .meter-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: 99px;
+    transition: width 0.2s ease-out, background 0.3s ease;
+  }
+  #ribbon-fill {
+    background: linear-gradient(90deg, #fffdf7, #ffe39f);
+  }
+  #ribbon-fill.master-ready {
+    background: linear-gradient(90deg, #ffd54f, #ff8f00, #fff59d);
+    box-shadow: 0 0 10px rgba(255, 215, 64, 0.9);
+  }
+  #queue-fill {
+    background: linear-gradient(90deg, #4dd0e1, #26c6da, #80deea);
+  }
+  .goal-notch {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 25%; /* 15 / 60 = 25% 目標達成ライン */
+    width: 2px;
+    background: rgba(255, 215, 64, 0.9);
+  }
+  #clock-ring-wrap {
+    width: 30px;
+    height: 30px;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* 過負荷ビネット警告（文字なし） */
+  #overload-vignette {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 8;
+    opacity: 0;
+    background: radial-gradient(circle at center, transparent 52%, rgba(255, 50, 50, 0.55) 100%);
+    transition: opacity 0.1s linear;
+  }
+
+  /* 初期ドラッグ誘導ハンドアイコン（文字なし） */
+  #tutorial-hand {
+    position: fixed;
+    left: 50%;
+    top: 54%;
+    width: 76px;
+    height: 76px;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    z-index: 12;
+    opacity: 0.95;
+    transition: opacity 0.4s ease;
+    animation: handSwing 1.8s ease-in-out infinite;
+  }
+  #tutorial-hand.hidden {
+    opacity: 0;
+  }
+  @keyframes handSwing {
+    0%   { transform: translate(-95%, -50%) rotate(-12deg) scale(1); }
+    50%  { transform: translate(5%, -62%) rotate(12deg) scale(1.06); }
+    100% { transform: translate(-95%, -50%) rotate(-12deg) scale(1); }
+  }
+
+  /* 非言語リザルトパネル（文字ゼロ・状態別図像＋蓄積スタンプ＋リトライ矢印ボタン） */
+  #result-panel {
+    position: fixed;
+    left: 50%;
+    bottom: 24px;
+    transform: translateX(-50%) translateY(140%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    padding: 18px 24px;
+    border-radius: 28px;
+    background: rgba(24, 18, 38, 0.78);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 2.5px solid rgba(255, 218, 130, 0.65);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+    z-index: 20;
+    transition: transform 0.5s cubic-bezier(0.22, 1.25, 0.36, 1);
+    max-width: min(92vw, 440px);
+  }
+  #result-panel.visible {
+    transform: translateX(-50%) translateY(0%);
+  }
+  #result-panel.theme-success {
+    border-color: #ffd54f;
+    background: rgba(38, 26, 12, 0.80);
+    box-shadow: 0 16px 48px rgba(255, 193, 7, 0.35);
+  }
+  #result-panel.theme-snatched {
+    border-color: #90caf9;
+    background: rgba(20, 30, 48, 0.82);
+  }
+  #result-panel.theme-overload {
+    border-color: #ff8a80;
+    background: rgba(46, 18, 24, 0.82);
+  }
+  .badge-stage {
+    width: 96px;
+    height: 96px;
+    display: none;
+  }
+  .badge-stage.active {
+    display: block;
+    animation: popIn 0.55s cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+  @keyframes popIn {
+    0% { transform: scale(0.3) rotate(-15deg); opacity: 0; }
+    100% { transform: scale(1) rotate(0deg); opacity: 1; }
+  }
+  .stamp-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+    align-items: center;
+  }
+  .stamp-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px;
+    max-width: 340px;
+    min-height: 18px;
+  }
+  .mini-stamp {
+    width: 16px;
+    height: 16px;
+  }
+  .action-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-top: 4px;
+  }
+  #retry-btn {
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    border: 3px solid #fff3e0;
+    background: linear-gradient(135deg, #ffca28, #ff7043);
+    box-shadow: 0 6px 18px rgba(255, 112, 67, 0.55);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: transform 0.16s ease, box-shadow 0.16s ease;
+    touch-action: manipulation;
+  }
+  #retry-btn:active {
+    transform: scale(0.91);
+  }
+  #sub-action-hint {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.14);
+    border: 1.5px dashed rgba(255, 255, 255, 0.5);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    animation: pulseHint 1.4s ease-in-out infinite;
+  }
+  #sub-action-hint.active {
+    display: flex;
+  }
+  @keyframes pulseHint {
+    0%, 100% { transform: scale(1); opacity: 0.8; }
+    50% { transform: scale(1.12); opacity: 1; }
+  }
+
+  @media (max-width: 520px) {
+    #hud-bar {
+      gap: 8px;
+      padding: 6px 12px;
+    }
+    .meter-track {
+      width: 52px;
+    }
+    .lamp-icon {
+      width: 20px;
+      height: 20px;
+    }
+  }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="canvas-container"></div>
+<div id="overload-vignette"></div>
+
+<!-- 上部非言語HUD（文字・数字ゼロ、すべてSVG図像のみ） -->
+<div id="hud-bar">
+  <!-- 3段階トルコランプ図像 -->
+  <div class="stage-lamps">
+    <svg id="hud-lamp-1" class="lamp-icon lit" viewBox="0 0 32 32">
+      <path d="M14 2h4l2 4h-8z" fill="#ffd54f"/>
+      <polygon points="16,6 25,15 16,26 7,15" fill="#26c6da" stroke="#fff8e1" stroke-width="1.8"/>
+      <circle cx="16" cy="15" r="4" fill="#e0f7fa"/>
+      <path d="M14 26h4l-2 4z" fill="#ffd54f"/>
+    </svg>
+    <svg id="hud-lamp-2" class="lamp-icon" viewBox="0 0 32 32">
+      <path d="M14 2h4l2 4h-8z" fill="#ffd54f"/>
+      <polygon points="16,6 25,15 16,26 7,15" fill="#ffb300" stroke="#fff8e1" stroke-width="1.8"/>
+      <circle cx="16" cy="15" r="4" fill="#fff8e1"/>
+      <path d="M14 26h4l-2 4z" fill="#ffd54f"/>
+    </svg>
+    <svg id="hud-lamp-3" class="lamp-icon" viewBox="0 0 32 32">
+      <path d="M14 2h4l2 4h-8z" fill="#ffd54f"/>
+      <polygon points="16,6 25,15 16,26 7,15" fill="#ec407a" stroke="#fff8e1" stroke-width="1.8"/>
+      <circle cx="16" cy="15" r="4" fill="#fce4ec"/>
+      <path d="M14 26h4l-2 4z" fill="#ffd54f"/>
+    </svg>
+  </div>
+
+  <!-- 蓄積1：トルコアイスの糸ゲージ -->
+  <div class="meter-group">
+    <svg class="meter-icon" viewBox="0 0 32 32">
+      <path d="M6 10 C12 4, 22 4, 24 11 C26 17, 10 17, 10 23 C10 28, 22 28, 26 23" fill="none" stroke="#fff8e1" stroke-width="4.5" stroke-linecap="round"/>
+    </svg>
+    <div class="meter-track">
+      <div id="ribbon-fill" class="meter-fill"></div>
+      <div class="goal-notch"></div>
+    </div>
+  </div>
+
+  <!-- 蓄積2：客の行列ゲージ -->
+  <div class="meter-group">
+    <svg class="meter-icon" viewBox="0 0 32 32">
+      <circle cx="9" cy="11" r="4" fill="#80deea"/>
+      <path d="M3 25 a6 6 0 0 1 12 0" fill="#80deea"/>
+      <circle cx="19" cy="9" r="4.5" fill="#ffe082"/>
+      <path d="M12 25 a7 7 0 0 1 14 0" fill="#ffe082"/>
+    </svg>
+    <div class="meter-track">
+      <div id="queue-fill" class="meter-fill"></div>
+    </div>
+  </div>
+
+  <!-- 非言語ショー時計リング -->
+  <div id="clock-ring-wrap">
+    <svg width="30" height="30" viewBox="0 0 36 36">
+      <circle cx="18" cy="18" r="14" fill="none" stroke="rgba(255,255,255,0.2)" stroke-width="3.5"/>
+      <circle id="clock-arc" cx="18" cy="18" r="14" fill="none" stroke="#ffd54f" stroke-width="3.5"
+        stroke-dasharray="88" stroke-dashoffset="88" stroke-linecap="round"
+        transform="rotate(-90 18 18)"/>
+      <circle cx="18" cy="18" r="4.5" fill="#ffd54f"/>
+    </svg>
+  </div>
+</div>
+
+<!-- 初期ドラッグガイド（文字なし・手のひらと矢印アーク図像のみ） -->
+<div id="tutorial-hand">
+  <svg viewBox="0 0 80 80" width="76" height="76">
+    <circle cx="40" cy="30" r="16" fill="none" stroke="#ffffff" stroke-width="3" stroke-dasharray="5 4" opacity="0.85"/>
+    <path d="M14 26 L6 30 L14 34" fill="none" stroke="#ffd54f" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M66 26 L74 30 L66 34" fill="none" stroke="#ffd54f" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M38 30 C38 25, 44 25, 44 30 L44 46 C46 44, 50 45, 50 49 L50 53 C52 51, 56 53, 56 57 L56 64 C56 71, 49 76, 41 76 C33 76, 28 70, 26 63 L23 54 C21 50, 26 47, 29 51 L33 56 L33 34 C33 29, 38 29, 38 34 Z"
+      fill="#fff8e1" stroke="#3e2723" stroke-width="2.5" stroke-linejoin="round"/>
+  </svg>
+</div>
+
+<!-- 非言語リザルトパネル（文字ゼロ） -->
+<div id="result-panel">
+  <!-- 到達状態1（目標成立）：RESULT_MASTER_FINALE 王冠＆山盛りトルコアイス図像 -->
+  <svg id="badge-master" class="badge-stage" viewBox="0 0 100 100">
+    <circle cx="50" cy="52" r="42" fill="rgba(255, 213, 79, 0.22)" stroke="#ffd54f" stroke-width="3"/>
+    <!-- 王冠 -->
+    <polygon points="28,30 36,14 50,25 64,14 72,30" fill="#ffd54f" stroke="#ff8f00" stroke-width="2" stroke-linejoin="round"/>
+    <!-- 3段山盛りアイス -->
+    <ellipse cx="50" cy="56" rx="20" ry="11" fill="#fff8e1"/>
+    <ellipse cx="50" cy="46" rx="16" ry="9" fill="#f8bbd0"/>
+    <ellipse cx="50" cy="37" rx="11" ry="7" fill="#fffdf7"/>
+    <circle cx="45" cy="45" r="2" fill="#7cb342"/>
+    <circle cx="55" cy="53" r="2" fill="#7cb342"/>
+    <circle cx="51" cy="36" r="2" fill="#7cb342"/>
+    <!-- ゴールドコーン -->
+    <polygon points="34,58 66,58 50,90" fill="#ffb74d" stroke="#e65100" stroke-width="2" stroke-linejoin="round"/>
+    <!-- 3つ星 -->
+    <polygon points="16,46 19,52 25,53 20,57 22,63 16,60 10,63 12,57 7,53 13,52" fill="#ffd54f"/>
+    <polygon points="84,46 87,52 93,53 88,57 90,63 84,60 78,63 80,57 75,53 81,52" fill="#ffd54f"/>
+  </svg>
+
+  <!-- 到達状態2（目標不成立・早期奪取）：RESULT_SNATCHED_EARLY 空っぽ鉄棒＆あっさり奪取図像 -->
+  <svg id="badge-snatched" class="badge-stage" viewBox="0 0 100 100">
+    <circle cx="50" cy="52" r="42" fill="rgba(144, 202, 249, 0.18)" stroke="#90caf9" stroke-width="3"/>
+    <!-- 空っぽの鉄棒 -->
+    <line x1="16" y1="68" x2="56" y2="38" stroke="#cfd8dc" stroke-width="5" stroke-linecap="round"/>
+    <line x1="12" y1="71" x2="24" y2="62" stroke="#ef5350" stroke-width="8" stroke-linecap="round"/>
+    <!-- 点線の消えたアイス輪郭 -->
+    <circle cx="58" cy="36" r="11" fill="none" stroke="#90caf9" stroke-width="2.2" stroke-dasharray="4 3"/>
+    <!-- 逃げていく1玉コーン -->
+    <circle cx="75" cy="54" r="8" fill="#fff8e1"/>
+    <polygon points="68,57 82,57 75,78" fill="#d98b3c"/>
+    <!-- 汗粒 -->
+    <path d="M36 22 C36 22, 42 30, 42 34 A6 6 0 1 1 30 34 C30 30, 36 22, 36 22 Z" fill="#4fc3f7"/>
+  </svg>
+
+  <!-- 到達状態3（目標不成立・過負荷落下破綻）：RESULT_OVERLOAD_DROP 曲がった鉄棒＆落下潰れアイス図像 -->
+  <svg id="badge-overload" class="badge-stage" viewBox="0 0 100 100">
+    <circle cx="50" cy="52" r="42" fill="rgba(255, 138, 128, 0.18)" stroke="#ff8a80" stroke-width="3"/>
+    <!-- グニャリと曲がった鉄棒 -->
+    <path d="M18 36 Q46 16, 66 42" fill="none" stroke="#cfd8dc" stroke-width="5" stroke-linecap="round"/>
+    <line x1="14" y1="39" x2="24" y2="32" stroke="#ef5350" stroke-width="8" stroke-linecap="round"/>
+    <!-- 落下軌跡点線 -->
+    <path d="M66 44 Q70 56, 56 68" fill="none" stroke="#ff8a80" stroke-width="2.5" stroke-dasharray="4 3"/>
+    <!-- 床に落ちてぺちゃんこに潰れたアイス -->
+    <ellipse cx="52" cy="76" rx="24" ry="8" fill="#fff8e1"/>
+    <ellipse cx="52" cy="71" rx="14" ry="7" fill="#fffdf7"/>
+    <circle cx="24" cy="74" r="3" fill="#fff8e1"/>
+    <circle cx="80" cy="75" r="3.5" fill="#fff8e1"/>
+    <!-- 衝撃スパーク -->
+    <line x1="68" y1="24" x2="76" y2="18" stroke="#ffca28" stroke-width="3" stroke-linecap="round"/>
+    <line x1="74" y1="32" x2="84" y2="30" stroke="#ffca28" stroke-width="3" stroke-linecap="round"/>
+  </svg>
+
+  <!-- 蓄積スタンプ列（文字・数字ゼロ、溜めた糸と行列の量をアイコン個数で視覚表示） -->
+  <div class="stamp-rows">
+    <div id="ribbon-stamps" class="stamp-row"></div>
+    <div id="queue-stamps" class="stamp-row"></div>
+  </div>
+
+  <!-- 次に実行可能な操作：リトライボタン ＋ 状態別サブインタラクション図像ヒント -->
+  <div class="action-row">
+    <div id="sub-action-hint">
+      <svg id="sub-action-svg" width="28" height="28" viewBox="0 0 32 32"></svg>
+    </div>
+    <button id="retry-btn" aria-label="🔄">
+      <svg width="34" height="34" viewBox="0 0 36 36">
+        <path d="M28 18 A10 10 0 1 1 25 10.9" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round"/>
+        <polygon points="26,4 28,14 18,12" fill="#ffffff"/>
+      </svg>
+    </button>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+/* ============================================================================
+ * 1. 物量・仕様定数定義（核の指示文の数値をそのまま使用・明示）
+ * ============================================================================ */
+const SPEC_QUANTITIES = Object.freeze({
+  TOTAL_STAGES: 3,                   // 包囲の段階数：3段階
+  ACCUMULATION_TYPES: 2,             // 溜まるものの種類数：2種類（①アイスの糸、②客の行列）
+  STAGE_1_HANDS: 1,                  // 第1段階：目の前の客の「片手」（1本）
+  STAGE_2_HANDS: 3,                  // 第2段階：客の「両手（2本）」＋「子どもの手（1本）」＝計3本
+  STAGE_3_HANDS: 9,                  // 第3段階：上記3本＋「行列全員の手（6本追加）」＝計9本で包囲
+  STAGE_2_UNLOCK_RIBBONS: 5,         // 第2段階への遷移閾値（糸5本以上 または 行列4人以上）
+  STAGE_2_UNLOCK_QUEUE: 4,
+  STAGE_3_UNLOCK_RIBBONS: 12,        // 第3段階への遷移閾値（糸12本以上 かつ 行列10人以上）
+  STAGE_3_UNLOCK_QUEUE: 10,
+  MASTER_GOAL_RIBBONS: 15,           // 目標成立（職人ショー完成）に必要な糸蓄積数：15本以上（かつ第3段階）
+  MAX_RIBBON_MESHES: 60,             // 屋台に蓄積する実在3Dアイスの糸メッシュ上限：60本
+  MAX_QUEUE_CUSTOMERS: 30,           // 広場に蓄積する実在3D行列キャラクター上限：30人
+  SHOW_DURATION_SEC: 38.0,           // アナログ時計1周のショー満了時間：38秒
+  IDLE_SPEED_THRESHOLD: 0.35,        // 静止・油断とみなすドラッグ速度閾値
+  FAST_SWEEP_SPEED: 5.2,             // 素早く大きく逃がしたとみなすドラッグ速度閾値
+  SAFE_WINDOW_RADIUS: 2.65,          // 屋台窓枠の安全可動半径（これを超えると柱・梁の過負荷危険域）
+  OVERLOAD_SPEED_THRESHOLD: 15.5,    // 危険域での暴走スイング過負荷速度閾値
+  OVERLOAD_PUSH_TIME_SEC: 0.65,      // 危険域への押し付け過負荷破綻時間
+  CAPTURE_RADIUS: 0.48,              // 静止時にコーンにアイスが収まる吸着半径
+  CAPTURE_HOLD_SEC: 0.55             // 静止時にコーンに収まるまでの猶予時間（動かせば必ず空振り）
+});
+
+/* 到達状態ID（排他的な3種類の到達状態 + 進行中状態） */
+const TERMINAL_STATES = Object.freeze({
+  PLAYING: 'STATE_PLAYING',
+  MASTER_FINALE: 'RESULT_MASTER_FINALE',     // 目標成立状態：大行列＆山盛りアイスタワー大歓喜フィナーレ
+  SNATCHED_EARLY: 'RESULT_SNATCHED_EARLY',   // 目標不成立状態1：焦らし不足でのあっさり奪取失敗
+  OVERLOAD_DROP: 'RESULT_OVERLOAD_DROP'      // 目標不成立状態2：自動補正なしの過負荷すっぽ抜け落下破綻
+});
+
+/* ============================================================================
+ * 2. コア状態遷移評価関数（ゲーム本編および完了条件4の検証スイートで共用）
+ *    入力変数（正規化座標 nx, ny → 3D操作半径 radialOffset, ドラッグ速度 dragSpeed）
+ *    を条件分岐式で直接評価し、排他的な到達状態IDと構造変化仕様を返す。
+ * ============================================================================ */
+function evaluateTerminalTransition(snapshot, input) {
+  // 正規化座標 nx, ny ∈ [-1, 1] から屋台窓空間のオフセット半径を算出
+  const worldX = input.nx * 3.15;
+  const worldY = 2.30 + input.ny * 1.45;
+  const dx = worldX;
+  const dy = (worldY - 2.30) * 1.22;
+  const radialOffset = Math.hypot(dx, dy);
+  const dragSpeed = input.dragSpeed;
+
+  // 1) 過負荷落下破綻判定（自動クランプ補正を行わず、枠外過負荷入力で独立した破綻状態へ遷移）
+  const isInDangerZone = radialOffset > SPEC_QUANTITIES.SAFE_WINDOW_RADIUS;
+  const overloadTriggered =
+    isInDangerZone &&
+    (dragSpeed > SPEC_QUANTITIES.OVERLOAD_SPEED_THRESHOLD ||
+     snapshot.boundaryPushTime >= SPEC_QUANTITIES.OVERLOAD_PUSH_TIME_SEC) &&
+    snapshot.rodOverload >= 1.0;
+
+  if (overloadTriggered) {
+    return {
+      stateId: TERMINAL_STATES.OVERLOAD_DROP,
+      isGoalAchieved: false,
+      structuralChanges: {
+        visualComposition: 'DETACHED_FALLING_ICE_SPLAT_AND_BENT_ROD_AND_TUMBLED_CROWD',
+        entityStatus: {
+          rodHasIce: false,
+          rodBent: true,
+          iceDroppedSplat: true,
+          finaleTowerBuilt: false,
+          customerPosture: 'TUMBLED_BACKWARD'
+        },
+        nextAllowedOperations: ['TAP_RETRY', 'TAP_SPLAT_JIGGLE']
+      }
+    };
+  }
+
+  // 2) 職人ショー目標達成条件の評価（第3段階到達 かつ アイスの糸15本以上蓄積）
+  const masteryReady =
+    snapshot.stage >= SPEC_QUANTITIES.TOTAL_STAGES &&
+    snapshot.ribbonCount >= SPEC_QUANTITIES.MASTER_GOAL_RIBBONS;
+
+  // 静止・コーン捕獲成立条件
+  const isCapturedByCone =
+    dragSpeed < SPEC_QUANTITIES.IDLE_SPEED_THRESHOLD &&
+    snapshot.nearestConeDist < SPEC_QUANTITIES.CAPTURE_RADIUS &&
+    snapshot.captureHoldTime >= SPEC_QUANTITIES.CAPTURE_HOLD_SEC;
+
+  // 目標成立状態：大行列＆糸蓄積達成後にショー時間満了 または 自らコーンへ着地させて大歓喜フィナーレ
+  if (masteryReady && (snapshot.showTime >= SPEC_QUANTITIES.SHOW_DURATION_SEC || isCapturedByCone)) {
+    return {
+      stateId: TERMINAL_STATES.MASTER_FINALE,
+      isGoalAchieved: true,
+      structuralChanges: {
+        visualComposition: 'TRIPLE_SCOOP_GOLDEN_TOWER_WITH_CROWN_CONFETTI_AND_JUMPING_QUEUE',
+        entityStatus: {
+          rodHasIce: false,
+          rodBent: false,
+          iceDroppedSplat: false,
+          finaleTowerBuilt: true,
+          customerPosture: 'CHEERING_JUMP'
+        },
+        nextAllowedOperations: ['TAP_RETRY', 'DRAG_ORBIT_CELEBRATION', 'TAP_CONFETTI_BURST']
+      }
+    };
+  }
+
+  // 3) 目標不成立状態（早期奪取失敗）：蓄積未達のまま無操作・低速静止し客にあっさり奪われる（または未達のまま時間切れ奪取）
+  if (!masteryReady && (isCapturedByCone || snapshot.showTime >= SPEC_QUANTITIES.SHOW_DURATION_SEC)) {
+    return {
+      stateId: TERMINAL_STATES.SNATCHED_EARLY,
+      isGoalAchieved: false,
+      structuralChanges: {
+        visualComposition: 'EMPTY_DROOPING_ROD_SINGLE_SCOOP_TAKEN_UNLIT_LAMPS',
+        entityStatus: {
+          rodHasIce: false,
+          rodBent: false,
+          iceDroppedSplat: false,
+          finaleTowerBuilt: false,
+          customerPosture: 'WALKING_AWAY_WITH_SINGLE_SCOOP'
+        },
+        nextAllowedOperations: ['TAP_RETRY']
+      }
+    };
+  }
+
+  // いずれの終了条件にも該当しない場合はプレイ継続（入力速度・方向に応じて回避状態が分岐）
+  return {
+    stateId: TERMINAL_STATES.PLAYING,
+    isGoalAchieved: false,
+    evadeBranch:
+      dragSpeed >= SPEC_QUANTITIES.FAST_SWEEP_SPEED
+        ? 'EVADE_FAST_OVERSHOOT'
+        : dragSpeed >= SPEC_QUANTITIES.IDLE_SPEED_THRESHOLD
+          ? 'EVADE_SLOW_GRAZE_TEASE'
+          : 'IDLE_VULNERABLE'
+  };
+}
+
+/* ============================================================================
+ * 3. プロシージャル効果音シンセサイザー（Web Audio API・外部ファイル不要）
+ * ============================================================================ */
+class SoundFX {
+  constructor() {
+    this.ctx = null;
+  }
+  unlock() {
+    if (!this.ctx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) this.ctx = new AudioCtx();
+    }
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume();
+    }
+  }
+  playWhiff(isFast) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = isFast ? 'sine' : 'triangle';
+    const startF = isFast ? 380 : 520;
+    const peakF = isFast ? 880 : 760;
+    osc.frequency.setValueAtTime(startF, now);
+    osc.frequency.exponentialRampToValueAtTime(peakF, now + 0.09);
+    osc.frequency.exponentialRampToValueAtTime(240, now + 0.22);
+    gain.gain.setValueAtTime(0.13, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.23);
+    osc.connect(gain).connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.24);
+  }
+  playStretchTease() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(290, now);
+    osc.frequency.linearRampToValueAtTime(620, now + 0.14);
+    osc.frequency.linearRampToValueAtTime(480, now + 0.24);
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    osc.connect(gain).connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.27);
+    this.playBell(1320, 0.07);
+  }
+  playBell(freq = 1180, vol = 0.12) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    [1, 2.02, 3.1].forEach((ratio, idx) => {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq * ratio, now);
+      gain.gain.setValueAtTime(vol / (idx + 1), now);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.45 / (idx + 1));
+      osc.connect(gain).connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.48);
+    });
+  }
+  playStageUp(stage) {
+    if (!this.ctx) return;
+    const notes = stage === 2 ? [523.25, 659.25, 783.99] : [587.33, 739.99, 880, 1174.66];
+    notes.forEach((n, i) => {
+      setTimeout(() => this.playBell(n, 0.13), i * 85);
+    });
+  }
+  playStrainWarning() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(160, now);
+    osc.frequency.linearRampToValueAtTime(210, now + 0.08);
+    gain.gain.setValueAtTime(0.05, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    osc.connect(gain).connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.1);
+  }
+  playEnding(stateId) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (stateId === TERMINAL_STATES.MASTER_FINALE) {
+      [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) => {
+        setTimeout(() => this.playBell(f, 0.16), i * 95);
+      });
+    } else if (stateId === TERMINAL_STATES.SNATCHED_EARLY) {
+      [392, 349.23, 311.13, 261.63].forEach((f, i) => {
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(f, now + i * 0.15);
+        gain.gain.setValueAtTime(0.12, now + i * 0.15);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.15 + 0.18);
+        osc.connect(gain).connect(this.ctx.destination);
+        osc.start(now + i * 0.15);
+        osc.stop(now + i * 0.15 + 0.2);
+      });
+    } else if (stateId === TERMINAL_STATES.OVERLOAD_DROP) {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(620, now);
+      osc.frequency.exponentialRampToValueAtTime(95, now + 0.38);
+      gain.gain.setValueAtTime(0.15, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+      osc.connect(gain).connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.44);
+    }
+  }
+}
+
+const sfx = new SoundFX();
+
+/* ============================================================================
+ * 4. Three.js 本物の3Dシーン構築（PBR・IBL環境光・ソフトシャドウ・ACESトーンマッピング）
+ * ============================================================================ */
+const container = document.getElementById('canvas-container');
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+container.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0xffeed9, 0.015);
+
+// PBR用IBL環境マップ生成
+const pmremGenerator = new THREE.PMREMGenerator(renderer);
+scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.75;
+
+// 透視投影カメラ（操作・段階・アスペクトに応じて3D移動し遠近パースがリアルタイム変化）
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 160);
+const camBasePos = new THREE.Vector3(0, 2.48, 3.05);
+const camLookTarget = new THREE.Vector3(0, 1.95, -1.8);
+camera.position.copy(camBasePos);
+camera.lookAt(camLookTarget);
+
+// ライティング（環境光＋太陽光シャドウ＋屋台トルコランプ点光源）
+const hemiLight = new THREE.HemisphereLight(0xfff7e8, 0xc59b6d, 0.85);
+scene.add(hemiLight);
+
+const sunLight = new THREE.DirectionalLight(0xfff2d6, 2.15);
+sunLight.position.set(7.5, 13.5, 6.5);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.set(2048, 2048);
+sunLight.shadow.camera.near = 1;
+sunLight.shadow.camera.far = 42;
+sunLight.shadow.camera.left = -12;
+sunLight.shadow.camera.right = 12;
+sunLight.shadow.camera.top = 12;
+sunLight.shadow.camera.bottom = -12;
+sunLight.shadow.bias = -0.0005;
+scene.add(sunLight);
+
+/* PBRマテリアルパレット */
+const MATS = {
+  iceCream: new THREE.MeshPhysicalMaterial({
+    color: 0xfffaf0,
+    roughness: 0.26,
+    metalness: 0.02,
+    clearcoat: 0.38,
+    clearcoatRoughness: 0.22
+  }),
+  icePink: new THREE.MeshPhysicalMaterial({
+    color: 0xf8bbd0,
+    roughness: 0.28,
+    metalness: 0.02,
+    clearcoat: 0.35
+  }),
+  pistachio: new THREE.MeshStandardMaterial({
+    color: 0x7cb342,
+    roughness: 0.45,
+    metalness: 0.05
+  }),
+  iceRibbon: new THREE.MeshPhysicalMaterial({
+    color: 0xfffdf8,
+    roughness: 0.22,
+    metalness: 0.0,
+    clearcoat: 0.45,
+    clearcoatRoughness: 0.18
+  }),
+  goldRibbon: new THREE.MeshPhysicalMaterial({
+    color: 0xfff3d1,
+    roughness: 0.2,
+    metalness: 0.08,
+    clearcoat: 0.55
+  }),
+  steelRod: new THREE.MeshStandardMaterial({
+    color: 0xeceff1,
+    roughness: 0.16,
+    metalness: 0.92
+  }),
+  rodHandle: new THREE.MeshStandardMaterial({
+    color: 0xc62828,
+    roughness: 0.38,
+    metalness: 0.1
+  }),
+  brass: new THREE.MeshStandardMaterial({
+    color: 0xffca28,
+    roughness: 0.2,
+    metalness: 0.88
+  }),
+  woodDark: new THREE.MeshStandardMaterial({
+    color: 0x5d3a1a,
+    roughness: 0.65,
+    metalness: 0.05
+  }),
+  woodWarm: new THREE.MeshStandardMaterial({
+    color: 0x8d5524,
+    roughness: 0.58,
+    metalness: 0.06
+  }),
+  redStripe: new THREE.MeshStandardMaterial({
+    color: 0xd83434,
+    roughness: 0.52,
+    metalness: 0.04
+  }),
+  creamStripe: new THREE.MeshStandardMaterial({
+    color: 0xfff5e4,
+    roughness: 0.55,
+    metalness: 0.03
+  }),
+  coneWaffle: new THREE.MeshStandardMaterial({
+    color: 0xd98b3c,
+    roughness: 0.68,
+    metalness: 0.04
+  }),
+  coneGolden: new THREE.MeshStandardMaterial({
+    color: 0xffb300,
+    roughness: 0.28,
+    metalness: 0.65,
+    emissive: 0x553300,
+    emissiveIntensity: 0.35
+  }),
+  skin: new THREE.MeshStandardMaterial({
+    color: 0xffdcb8,
+    roughness: 0.55,
+    metalness: 0.02
+  }),
+  cheek: new THREE.MeshStandardMaterial({
+    color: 0xff8a80,
+    roughness: 0.5
+  }),
+  eyeDark: new THREE.MeshStandardMaterial({
+    color: 0x1e1b18,
+    roughness: 0.15
+  }),
+  groundBase: new THREE.MeshStandardMaterial({
+    color: 0xe7cfa8,
+    roughness: 0.85,
+    metalness: 0.02
+  }),
+  cobbleA: new THREE.MeshStandardMaterial({
+    color: 0xd7bc91,
+    roughness: 0.78,
+    metalness: 0.04
+  }),
+  cobbleB: new THREE.MeshStandardMaterial({
+    color: 0xc8a97e,
+    roughness: 0.8,
+    metalness: 0.04
+  })
+};
+
+/* ============================================================================
+ * 5. 実在3Dワールド構築（空ドーム・石畳地面・広場街並み・気球・トルコアイス屋台）
+ * ============================================================================ */
+const worldGroup = new THREE.Group();
+scene.add(worldGroup);
+
+// 5-1. 頂点カラー付きスカイドーム
+{
+  const skyGeo = new THREE.SphereGeometry(85, 32, 20);
+  const pos = skyGeo.attributes.position;
+  const colors = [];
+  const topCol = new THREE.Color(0x4fc3f7);
+  const midCol = new THREE.Color(0xb3e5fc);
+  const botCol = new THREE.Color(0xffe0b2);
+  const tmp = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const yNorm = THREE.MathUtils.clamp(pos.getY(i) / 85, -0.2, 1);
+    if (yNorm > 0.25) {
+      tmp.lerpColors(midCol, topCol, (yNorm - 0.25) / 0.75);
+    } else {
+      tmp.lerpColors(botCol, midCol, (yNorm + 0.2) / 0.45);
+    }
+    colors.push(tmp.r, tmp.g, tmp.b);
+  }
+  skyGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  const skyMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false });
+  worldGroup.add(new THREE.Mesh(skyGeo, skyMat));
+}
+
+// 5-2. 地面と立体石畳タイル（InstancedMeshで実在凹凸・遠近パース強化）
+{
+  const ground = new THREE.Mesh(new THREE.CylinderGeometry(48, 48, 0.4, 48), MATS.groundBase);
+  ground.position.y = -0.2;
+  ground.receiveShadow = true;
+  worldGroup.add(ground);
+
+  const tileGeo = new THREE.BoxGeometry(0.92, 0.08, 0.92);
+  const tileCount = 240;
+  const instA = new THREE.InstancedMesh(tileGeo, MATS.cobbleA, tileCount);
+  const instB = new THREE.InstancedMesh(tileGeo, MATS.cobbleB, tileCount);
+  instA.receiveShadow = true;
+  instB.receiveShadow = true;
+  const dummy = new THREE.Object3D();
+  let idxA = 0;
+  let idxB = 0;
+  for (let gx = -11; gx <= 11; gx++) {
+    for (let gz = -22; gz <= 2; gz++) {
+      if ((gx + gz) % 2 === 0 && idxA < tileCount) {
+        dummy.position.set(gx * 1.05 + (gz % 2) * 0.2, 0.01, gz * 1.05);
+        dummy.rotation.y = ((gx * 7 + gz * 13) % 5) * 0.03;
+        dummy.updateMatrix();
+        instA.setMatrixAt(idxA++, dummy.matrix);
+      } else if (idxB < tileCount) {
+        dummy.position.set(gx * 1.05, 0.005, gz * 1.05);
+        dummy.rotation.y = -((gx * 5 + gz * 11) % 5) * 0.03;
+        dummy.updateMatrix();
+        instB.setMatrixAt(idxB++, dummy.matrix);
+      }
+    }
+  }
+  instA.count = idxA;
+  instB.count = idxB;
+  worldGroup.add(instA, instB);
+}
+
+// 5-3. 奥のイスタンブール広場建物・ドーム・街路樹・浮遊する3D熱気球
+const balloons = [];
+{
+  const bldgColors = [0xffe0b2, 0xffccbc, 0xfff9c4, 0xf8bbd0, 0xdcedc8];
+  for (let i = -5; i <= 5; i++) {
+    const bw = 3.2 + Math.abs((i * 17) % 3) * 0.8;
+    const bh = 4.2 + Math.abs((i * 13) % 4) * 1.2;
+    const bz = -24 - Math.abs(i % 2) * 2.8;
+    const bMat = new THREE.MeshStandardMaterial({
+      color: bldgColors[Math.abs(i) % bldgColors.length],
+      roughness: 0.75
+    });
+    const box = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, 3.4), bMat);
+    box.position.set(i * 4.3, bh * 0.5, bz);
+    box.castShadow = true;
+    box.receiveShadow = true;
+    worldGroup.add(box);
+
+    // ドーム屋根または三角屋根
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(bw * 0.42, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.5),
+      new THREE.MeshStandardMaterial({ color: i % 2 === 0 ? 0x26a69a : 0xef6c00, roughness: 0.5 })
+    );
+    dome.position.set(i * 4.3, bh, bz);
+    worldGroup.add(dome);
+  }
+
+  // 広場の木
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6d4c41, roughness: 0.8 });
+  const leafMat = new THREE.MeshStandardMaterial({ color: 0x66bb6a, roughness: 0.65 });
+  [[-7.5, -8], [7.5, -8], [-9.5, -16], [9.5, -16], [-6.2, -19], [6.2, -19]].forEach(([tx, tz]) => {
+    const tg = new THREE.Group();
+    const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.32, 1.8, 10), trunkMat);
+    tr.position.y = 0.9;
+    tr.castShadow = true;
+    const lf1 = new THREE.Mesh(new THREE.ConeGeometry(1.25, 2.8, 12), leafMat);
+    lf1.position.y = 2.7;
+    lf1.castShadow = true;
+    const lf2 = new THREE.Mesh(new THREE.ConeGeometry(0.95, 2.2, 12), leafMat);
+    lf2.position.y = 3.9;
+    lf2.castShadow = true;
+    tg.add(tr, lf1, lf2);
+    tg.position.set(tx, 0, tz);
+    worldGroup.add(tg);
+  });
+
+  // 浮遊する熱気球（実在3Dメッシュ）
+  const balloonConfigs = [
+    { x: -12, y: 12.5, z: -30, col: 0xff7043, s: 1.35 },
+    { x: 11, y: 14.5, z: -34, col: 0x26c6da, s: 1.55 },
+    { x: 2, y: 16.0, z: -38, col: 0xffca28, s: 1.25 }
+  ];
+  balloonConfigs.forEach((cfg, idx) => {
+    const bg = new THREE.Group();
+    const env = new THREE.Mesh(
+      new THREE.SphereGeometry(1.4, 18, 16),
+      new THREE.MeshStandardMaterial({ color: cfg.col, roughness: 0.45 })
+    );
+    env.scale.set(1, 1.22, 1);
+    const band = new THREE.Mesh(
+      new THREE.TorusGeometry(1.36, 0.14, 10, 24),
+      MATS.creamStripe
+    );
+    band.rotation.x = Math.PI * 0.5;
+    const basket = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.45, 0.55), MATS.woodWarm);
+    basket.position.y = -2.2;
+    bg.add(env, band, basket);
+    bg.position.set(cfg.x, cfg.y, cfg.z);
+    bg.scale.setScalar(cfg.s);
+    worldGroup.add(bg);
+    balloons.push({ mesh: bg, baseY: cfg.y, baseX: cfg.x, phase: idx * 2.1 });
+  });
+}
+
+/* ============================================================================
+ * 6. トルコアイス屋台（Dondurma Stand）＆ 3連ランプ・真鍮ポット・ベル・アナログ時計
+ * ============================================================================ */
+const standGroup = new THREE.Group();
+scene.add(standGroup);
+
+const standLamps = [];
+let cowbellGroup = null;
+let clockHandMesh = null;
+let boundaryRingMesh = null;
+
+{
+  // カウンター本体（z = 0）
+  const baseBody = new THREE.Mesh(new THREE.BoxGeometry(5.9, 1.16, 0.96), MATS.redStripe);
+  baseBody.position.set(0, 0.58, 0);
+  baseBody.castShadow = true;
+  baseBody.receiveShadow = true;
+  standGroup.add(baseBody);
+
+  // カウンター前面の伝統装飾パネル
+  for (let i = -2; i <= 2; i++) {
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.78, 1.02), MATS.creamStripe);
+    panel.position.set(i * 1.1, 0.6, 0);
+    const diamond = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), MATS.brass);
+    diamond.position.set(i * 1.1, 0.6, -0.51);
+    diamond.scale.set(1, 1.3, 0.3);
+    standGroup.add(panel, diamond);
+  }
+
+  // 木製カウンター天板（y = 1.24）
+  const counterTop = new THREE.Mesh(new THREE.BoxGeometry(6.3, 0.16, 1.24), MATS.woodWarm);
+  counterTop.position.set(0, 1.20, 0);
+  counterTop.castShadow = true;
+  counterTop.receiveShadow = true;
+  standGroup.add(counterTop);
+
+  // 金色の縁モールディング
+  const trim = new THREE.Mesh(new THREE.BoxGeometry(6.36, 0.05, 1.28), MATS.brass);
+  trim.position.set(0, 1.27, 0);
+  standGroup.add(trim);
+
+  // 左右の柱（x = ±2.82：ここが安全可動域 radialOffset = 2.65 のすぐ外側の視覚フレーム！）
+  [-2.82, 2.82].forEach((px) => {
+    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 2.75, 16), MATS.woodDark);
+    pillar.position.set(px, 2.62, 0);
+    pillar.castShadow = true;
+    standGroup.add(pillar);
+
+    // 柱の金リング装飾
+    [1.45, 2.55, 3.65].forEach((ry) => {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.035, 10, 20), MATS.brass);
+      ring.rotation.x = Math.PI * 0.5;
+      ring.position.set(px, ry, 0);
+      standGroup.add(ring);
+    });
+  });
+
+  // 上部アーチ屋根（赤白ストライプの立体キャノピー）
+  const stripeCount = 9;
+  const stripeW = 6.4 / stripeCount;
+  for (let s = 0; s < stripeCount; s++) {
+    const mat = s % 2 === 0 ? MATS.redStripe : MATS.creamStripe;
+    const sx = -3.2 + stripeW * (s + 0.5);
+    const roofBlock = new THREE.Mesh(new THREE.BoxGeometry(stripeW + 0.01, 0.42, 1.65), mat);
+    roofBlock.position.set(sx, 4.02, 0);
+    roofBlock.castShadow = true;
+    standGroup.add(roofBlock);
+
+    // スカラップ（垂れ飾り）
+    const flap = new THREE.Mesh(new THREE.CylinderGeometry(stripeW * 0.48, stripeW * 0.48, 0.18, 16), mat);
+    flap.rotation.x = Math.PI * 0.5;
+    flap.position.set(sx, 3.78, 0.75);
+    standGroup.add(flap);
+    const flapBack = flap.clone();
+    flapBack.position.z = -0.75;
+    standGroup.add(flapBack);
+  }
+
+  // 屋根頂上の金色フィニアル飾り
+  const crest = new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 14), MATS.brass);
+  crest.position.set(0, 4.38, 0);
+  const spire = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.45, 12), MATS.brass);
+  spire.position.set(0, 4.72, 0);
+  standGroup.add(crest, spire);
+
+  // 真鍮のトルコアイスポット（カウンター左手前）
+  const potGroup = new THREE.Group();
+  potGroup.position.set(-1.95, 1.28, 0.18);
+  const potBase = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.38, 0.46, 20), MATS.brass);
+  potBase.position.y = 0.23;
+  potBase.castShadow = true;
+  const potRim = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.05, 10, 24), MATS.brass);
+  potRim.rotation.x = Math.PI * 0.5;
+  potRim.position.y = 0.46;
+  // ポットの中に練られた白いトルコアイス塊
+  const potIce = new THREE.Mesh(new THREE.SphereGeometry(0.41, 18, 14), MATS.iceCream);
+  potIce.scale.set(1, 0.55, 1);
+  potIce.position.y = 0.45;
+  potGroup.add(potBase, potRim, potIce);
+  standGroup.add(potGroup);
+
+  // 右柱に吊るされた真鍮カウベル（空振りや段階昇格時に揺れる）
+  cowbellGroup = new THREE.Group();
+  cowbellGroup.position.set(2.45, 3.68, 0.12);
+  const bellCord = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.28, 8), MATS.woodDark);
+  bellCord.position.y = -0.14;
+  const bellBody = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.32, 16), MATS.brass);
+  bellBody.position.y = -0.36;
+  const clapper = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 10), MATS.woodDark);
+  clapper.position.y = -0.52;
+  cowbellGroup.add(bellCord, bellBody, clapper);
+  standGroup.add(cowbellGroup);
+
+  // 右柱のアナログショー時計（非言語の時間経過表示）
+  const clockGroup = new THREE.Group();
+  clockGroup.position.set(2.46, 2.65, 0.18);
+  const clockRim = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.08, 24), MATS.brass);
+  clockRim.rotation.x = Math.PI * 0.5;
+  const clockFace = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.27, 0.27, 0.09, 24),
+    new THREE.MeshStandardMaterial({ color: 0xfffdf7, roughness: 0.4 })
+  );
+  clockFace.rotation.x = Math.PI * 0.5;
+  clockGroup.add(clockRim, clockFace);
+  for (let m = 0; m < 12; m++) {
+    const ang = (m / 12) * Math.PI * 2;
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(0.02, 8, 8), MATS.woodDark);
+    dot.position.set(Math.sin(ang) * 0.21, Math.cos(ang) * 0.21, 0.055);
+    clockGroup.add(dot);
+  }
+  clockHandMesh = new THREE.Group();
+  clockHandMesh.position.set(0, 0, 0.06);
+  const handBar = new THREE.Mesh(
+    new THREE.BoxGeometry(0.032, 0.19, 0.02),
+    new THREE.MeshStandardMaterial({ color: 0xd83434, roughness: 0.3 })
+  );
+  handBar.position.y = 0.08;
+  clockHandMesh.add(handBar);
+  clockGroup.add(clockHandMesh);
+  standGroup.add(clockGroup);
+
+  // 3連トルコモザイクランプ（段階1・2・3に対応して3D発光＋PointLight点灯！）
+  const lampColors = [0x26c6da, 0xffb300, 0xec407a];
+  [-1.15, 0, 1.15].forEach((lx, idx) => {
+    const lg = new THREE.Group();
+    lg.position.set(lx, 3.68, 0.08);
+    const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.25, 8), MATS.brass);
+    chain.position.y = 0.12;
+    const capTop = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.1, 12), MATS.brass);
+    capTop.position.y = -0.02;
+    const glassMat = new THREE.MeshPhysicalMaterial({
+      color: lampColors[idx],
+      emissive: lampColors[idx],
+      emissiveIntensity: idx === 0 ? 1.2 : 0.05,
+      roughness: 0.18,
+      transmission: 0.35,
+      transparent: true,
+      opacity: 0.92
+    });
+    const globe = new THREE.Mesh(new THREE.OctahedronGeometry(0.19, 1), glassMat);
+    globe.scale.set(1, 0.82, 1);
+    globe.position.y = -0.18;
+    const finial = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.12, 10), MATS.brass);
+    finial.rotation.x = Math.PI;
+    finial.position.y = -0.36;
+
+    const ptLight = new THREE.PointLight(lampColors[idx], idx === 0 ? 1.6 : 0, 4.8);
+    ptLight.position.y = -0.22;
+
+    lg.add(chain, capTop, globe, finial, ptLight);
+    standGroup.add(lg);
+    standLamps.push({ group: lg, mat: glassMat, light: ptLight });
+  });
+
+  // 屋台窓枠の過負荷境界リング（通常は極薄、危険域 radialOffset > 2.65 に近づくと赤く光って警告）
+  const ringPts = [];
+  for (let i = 0; i <= 64; i++) {
+    const a = (i / 64) * Math.PI * 2;
+    ringPts.push(new THREE.Vector3(
+      Math.cos(a) * SPEC_QUANTITIES.SAFE_WINDOW_RADIUS,
+      2.30 + (Math.sin(a) * SPEC_QUANTITIES.SAFE_WINDOW_RADIUS) / 1.22,
+      0.04
+    ));
+  }
+  const ringCurve = new THREE.CatmullRomCurve3(ringPts, true);
+  boundaryRingMesh = new THREE.Mesh(
+    new THREE.TubeGeometry(ringCurve, 64, 0.025, 8, true),
+    new THREE.MeshBasicMaterial({ color: 0xff5252, transparent: true, opacity: 0.0 })
+  );
+  standGroup.add(boundaryRingMesh);
+}
+
+/* ============================================================================
+ * 7. 要素A：鉄棒（サービングロッド）とトルコアイス塊 3Dメッシュ
+ * ============================================================================ */
+const rodPivotPos = new THREE.Vector3(0.45, 1.48, 1.55); // 店員側手元の支点
+const rodSegments = [];
+const rodGroup = new THREE.Group();
+scene.add(rodGroup);
+
+// しなり変形を表現できるよう複数セグメントの3Dカプセル/円柱で構成
+const ROD_SEG_COUNT = 8;
+for (let i = 0; i < ROD_SEG_COUNT; i++) {
+  const isHandle = i < 2;
+  const seg = new THREE.Mesh(
+    new THREE.CylinderGeometry(isHandle ? 0.055 : 0.028, isHandle ? 0.058 : 0.032, 0.4, 12),
+    isHandle ? MATS.rodHandle : MATS.steelRod
+  );
+  seg.castShadow = true;
+  rodGroup.add(seg);
+  rodSegments.push(seg);
+}
+
+// 鉄棒先端のトルコアイス塊メッシュ（ぷるぷるストレッチ変形対応）
+const iceGroup = new THREE.Group();
+scene.add(iceGroup);
+{
+  const mainScoop = new THREE.Mesh(new THREE.SphereGeometry(0.28, 22, 18), MATS.iceCream);
+  mainScoop.castShadow = true;
+  const subSwirl = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.095, 12, 22), MATS.iceCream);
+  subSwirl.rotation.x = Math.PI * 0.48;
+  subSwirl.position.y = -0.14;
+  const topSwirl = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.26, 16), MATS.icePink);
+  topSwirl.position.y = 0.24;
+  topSwirl.rotation.z = 0.18;
+  iceGroup.add(mainScoop, subSwirl, topSwirl);
+
+  // ピスタチオ粒トッピング
+  for (let p = 0; p < 7; p++) {
+    const a = (p / 7) * Math.PI * 2;
+    const chip = new THREE.Mesh(new THREE.DodecahedronGeometry(0.034, 0), MATS.pistachio);
+    chip.position.set(Math.cos(a) * 0.23, 0.06 + (p % 2) * 0.08, Math.sin(a) * 0.23);
+    iceGroup.add(chip);
+  }
+}
+
+// 捕獲寸前の吸着警告リング（アイスの周りに表示される非言語インジケータ）
+const captureRingMesh = new THREE.Mesh(
+  new THREE.TorusGeometry(0.38, 0.025, 10, 28),
+  new THREE.MeshBasicMaterial({ color: 0xffca28, transparent: true, opacity: 0 })
+);
+scene.add(captureRingMesh);
+
+/* ポットから現在のアイスへリアルタイムに伸び縮みする現役のモチモチ糸（2本） */
+const liveStrands = [];
+const liveStrandAnchors = [
+  new THREE.Vector3(-1.95, 1.72, 0.18), // 真鍮アイスポット中心
+  new THREE.Vector3(-1.75, 1.68, 0.12)
+];
+for (let i = 0; i < 2; i++) {
+  const mesh = new THREE.Mesh(new THREE.BufferGeometry(), MATS.iceRibbon);
+  mesh.castShadow = true;
+  scene.add(mesh);
+  liveStrands.push(mesh);
+}
+
+/* ============================================================================
+ * 8. 要素B：客キャラクターと「伸びてくる手＋ワッフルコーン」3段階システム
+ *    Stage 1: 片手（1本）
+ *    Stage 2: 両手（2本）＋子どもの手（1本）＝計3本
+ *    Stage 3: 行列全員の手（追加6本）＝計9本
+ * ============================================================================ */
+function createWaffleConeMesh(isGolden = false) {
+  const cg = new THREE.Group();
+  const mat = isGolden ? MATS.coneGolden : MATS.coneWaffle;
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.48, 16), mat);
+  cone.rotation.x = Math.PI; // 尖った先を下にする
+  cone.position.y = -0.14;
+  cone.castShadow = true;
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.022, 8, 18), mat);
+  rim.rotation.x = Math.PI * 0.5;
+  rim.position.y = 0.10;
+  cg.add(cone, rim);
+  cg.userData.coneMesh = cone;
+  cg.userData.rimMesh = rim;
+  return cg;
+}
+
+function createCustomerCharacter(shirtColor, hatType = 0, isChild = false) {
+  const g = new THREE.Group();
+  const scale = isChild ? 0.68 : 1.0;
+
+  const shirtMat = new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.62 });
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.32, 0.58, 10, 16), shirtMat);
+  body.position.y = 0.62;
+  body.castShadow = true;
+  g.add(body);
+
+  const head = new THREE.Group();
+  head.position.y = 1.32;
+  const face = new THREE.Mesh(new THREE.SphereGeometry(0.28, 18, 16), MATS.skin);
+  face.castShadow = true;
+  head.add(face);
+
+  // 丸い目とほっぺ
+  [-0.1, 0.1].forEach((ex) => {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 10), MATS.eyeDark);
+    eye.position.set(ex, 0.04, 0.25);
+    const shine = new THREE.Mesh(
+      new THREE.SphereGeometry(0.015, 6, 6),
+      new THREE.MeshBasicMaterial({ color: 0xffffff })
+    );
+    shine.position.set(ex + 0.014, 0.055, 0.282);
+    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), MATS.cheek);
+    cheek.position.set(ex * 1.55, -0.04, 0.23);
+    cheek.scale.set(1.2, 0.7, 0.5);
+    head.add(eye, shine, cheek);
+  });
+
+  // 帽子バリエーション（トルコ帽フェズ・麦わら帽子・ポンポンキャップ）
+  if (hatType % 3 === 0) {
+    const fez = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18, 0.22, 0.24, 16),
+      MATS.redStripe
+    );
+    fez.position.y = 0.28;
+    const tassel = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), MATS.brass);
+    tassel.position.set(0.16, 0.34, 0);
+    head.add(fez, tassel);
+  } else if (hatType % 3 === 1) {
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.04, 18), MATS.cobbleA);
+    brim.position.y = 0.22;
+    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.23, 0.16, 16), MATS.cobbleA);
+    top.position.y = 0.30;
+    head.add(brim, top);
+  } else {
+    const cap = new THREE.Mesh(
+      new THREE.SphereGeometry(0.27, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
+      new THREE.MeshStandardMaterial({ color: 0xffca28, roughness: 0.5 })
+    );
+    cap.position.y = 0.08;
+    const pom = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 10), MATS.creamStripe);
+    pom.position.y = 0.36;
+    head.add(cap, pom);
+  }
+
+  g.add(head);
+  g.scale.setScalar(scale);
+  g.userData.head = head;
+  g.userData.body = body;
+  return g;
+}
+
+// 正面のメイン客（z = -1.05）とカウンター下の子ども（z = -0.78）
+const frontCustomer = createCustomerCharacter(0x29b6f6, 0, false);
+frontCustomer.position.set(0, 0.38, -1.05);
+scene.add(frontCustomer);
+
+// 目標成立可能なときにメイン客の頭上に浮かぶ黄金の王冠3Dインジケータ
+const masteryCrownIndicator = new THREE.Group();
+{
+  const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.17, 0.16, 6), MATS.brass);
+  masteryCrownIndicator.add(ring);
+  masteryCrownIndicator.position.set(0, 2.48, -1.05);
+  masteryCrownIndicator.visible = false;
+  scene.add(masteryCrownIndicator);
+}
+
+const childCustomer = createCustomerCharacter(0xffca28, 2, true);
+childCustomer.position.set(-0.42, -0.45, -0.74); // 第2段階でひょこっと顔を出す！
+scene.add(childCustomer);
+
+// 9本の手ユニット（Stage 1: index 0 の1本, Stage 2: index 0..2 の3本, Stage 3: index 0..8 の9本）
+const HAND_CONFIGS = [
+  // Stage 1: 片手（1本）
+  { unlockStage: 1, sleeve: 0x29b6f6, shoulder: new THREE.Vector3(0.32, 1.55, -0.95), angleSlot: 0.0, isChild: false },
+  // Stage 2: 両手（もう片方の手）＋子どもの手（計3本）
+  { unlockStage: 2, sleeve: 0x29b6f6, shoulder: new THREE.Vector3(-0.36, 1.55, -0.95), angleSlot: Math.PI, isChild: false },
+  { unlockStage: 2, sleeve: 0xffca28, shoulder: new THREE.Vector3(-0.42, 1.12, -0.68), angleSlot: -Math.PI * 0.5, isChild: true },
+  // Stage 3: 行列全員の手（6本追加 → 合計9本）
+  { unlockStage: 3, sleeve: 0xab47bc, shoulder: new THREE.Vector3(-1.85, 1.85, -1.05), angleSlot: Math.PI * 0.78, isChild: false },
+  { unlockStage: 3, sleeve: 0x66bb6a, shoulder: new THREE.Vector3(1.85, 1.85, -1.05), angleSlot: Math.PI * 0.22, isChild: false },
+  { unlockStage: 3, sleeve: 0xff7043, shoulder: new THREE.Vector3(-2.35, 2.55, -0.95), angleSlot: Math.PI * 0.62, isChild: false },
+  { unlockStage: 3, sleeve: 0xec407a, shoulder: new THREE.Vector3(2.35, 2.55, -0.95), angleSlot: Math.PI * 0.38, isChild: false },
+  { unlockStage: 3, sleeve: 0x26a69a, shoulder: new THREE.Vector3(-1.25, 2.95, -1.10), angleSlot: -Math.PI * 0.78, isChild: false },
+  { unlockStage: 3, sleeve: 0xffa726, shoulder: new THREE.Vector3(1.25, 2.95, -1.10), angleSlot: -Math.PI * 0.25, isChild: false }
+];
+
+const customerHands = [];
+HAND_CONFIGS.forEach((cfg, idx) => {
+  const root = new THREE.Group();
+  root.visible = cfg.unlockStage === 1;
+  scene.add(root);
+
+  const sleeveMat = new THREE.MeshStandardMaterial({ color: cfg.sleeve, roughness: 0.58 });
+  const armMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.105, 1.0, 12), sleeveMat);
+  armMesh.castShadow = true;
+
+  const wristGroup = new THREE.Group();
+  const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.025, 8, 16), MATS.creamStripe);
+  cuff.rotation.x = Math.PI * 0.5;
+  const palm = new THREE.Mesh(new THREE.SphereGeometry(0.115, 14, 12), MATS.skin);
+  palm.castShadow = true;
+  const thumb = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 10), MATS.skin);
+  thumb.position.set(0.09, 0.03, 0.04);
+
+  const coneObj = createWaffleConeMesh(false);
+  coneObj.position.set(0, 0.16, 0.04);
+
+  // 空振り時のコミカルな汗粒3Dエフェクト
+  const sweatDrop = new THREE.Mesh(
+    new THREE.ConeGeometry(0.05, 0.14, 10),
+    new THREE.MeshStandardMaterial({ color: 0x4fc3f7, roughness: 0.2 })
+  );
+  sweatDrop.position.set(0.18, 0.34, 0);
+  sweatDrop.visible = false;
+
+  wristGroup.add(cuff, palm, thumb, coneObj, sweatDrop);
+  if (cfg.isChild) {
+    armMesh.scale.set(0.78, 1, 0.78);
+    wristGroup.scale.setScalar(0.82);
+  }
+  root.add(armMesh, wristGroup);
+
+  customerHands.push({
+    idx,
+    cfg,
+    root,
+    armMesh,
+    wristGroup,
+    coneObj,
+    sweatDrop,
+    pos: cfg.shoulder.clone().add(new THREE.Vector3(0, 0.3, 0.65)),
+    vel: new THREE.Vector3(),
+    state: 'FOLLOW', // 'FOLLOW' | 'WINDUP' | 'LUNGE' | 'OVERSHOOT_TUMBLE' | 'GRAZE_SHIVER'
+    timer: 0.4 + idx * 0.22,
+    lungeTarget: new THREE.Vector3(),
+    overshootDir: new THREE.Vector3()
+  });
+});
+
+/* ============================================================================
+ * 9. 要素C1 & C2：2種類の蓄積（①トルコアイスの糸 60本、②客の行列 30人）
+ * ============================================================================ */
+const ribbonPoolGroup = new THREE.Group();
+scene.add(ribbonPoolGroup);
+const activeRibbonMeshes = [];
+
+function spawnAccumulatedIceRibbon(fromPos, toPos, isThickTease = false) {
+  // 最大60本の3Dチューブメッシュを屋台周りに蓄積（上限超過時は最古のメッシュを破棄して入れ替え）
+  if (activeRibbonMeshes.length >= SPEC_QUANTITIES.MAX_RIBBON_MESHES) {
+    const oldest = activeRibbonMeshes.shift();
+    ribbonPoolGroup.remove(oldest.mesh);
+    oldest.mesh.geometry.dispose();
+  }
+
+  // カウンター手すり・アイスポット・窓枠フックへ美しくU字ドレープして垂れ下がる3D曲線を生成
+  const hookX = THREE.MathUtils.clamp(
+    (fromPos.x + toPos.x) * 0.5 + (Math.random() - 0.5) * 1.2,
+    -2.45,
+    2.45
+  );
+  const anchorA = new THREE.Vector3(
+    THREE.MathUtils.clamp(fromPos.x, -2.5, 2.5),
+    THREE.MathUtils.clamp(fromPos.y * 0.62 + 0.52, 1.26, 2.55),
+    -0.25 + (Math.random() - 0.5) * 0.35
+  );
+  const anchorB = new THREE.Vector3(
+    hookX,
+    1.28 + Math.random() * 0.35,
+    0.22 + (Math.random() - 0.5) * 0.3
+  );
+  const sagY = Math.min(anchorA.y, anchorB.y) - (0.28 + Math.random() * 0.52);
+  const mid1 = new THREE.Vector3(
+    THREE.MathUtils.lerp(anchorA.x, anchorB.x, 0.35),
+    sagY,
+    THREE.MathUtils.lerp(anchorA.z, anchorB.z, 0.35) - 0.12
+  );
+  const mid2 = new THREE.Vector3(
+    THREE.MathUtils.lerp(anchorA.x, anchorB.x, 0.68),
+    sagY + 0.06,
+    THREE.MathUtils.lerp(anchorA.z, anchorB.z, 0.68) + 0.08
+  );
+
+  const curve = new THREE.CatmullRomCurve3([anchorA, mid1, mid2, anchorB]);
+  const radius = isThickTease ? 0.048 : 0.028;
+  const geo = new THREE.TubeGeometry(curve, 20, radius, 8, false);
+  const mesh = new THREE.Mesh(geo, isThickTease ? MATS.goldRibbon : MATS.iceRibbon);
+  mesh.castShadow = true;
+  ribbonPoolGroup.add(mesh);
+  activeRibbonMeshes.push({
+    mesh,
+    bornTime: performance.now() * 0.001,
+    bounceAmp: isThickTease ? 0.24 : 0.15
+  });
+}
+
+// 客の行列グループ（最大30人が奥の広場へS字カーブで行列を作る）
+const queueGroup = new THREE.Group();
+scene.add(queueGroup);
+const queuedCustomers = [];
+const SHIRT_PALETTE = [
+  0xff7043, 0x26c6da, 0xab47bc, 0x66bb6a, 0xffca28,
+  0xec407a, 0x42a5f5, 0x26a69a, 0xffa726, 0x7e57c2
+];
+
+function getQueueSlotPosition(slotIndex) {
+  // 正面客の後ろ z = -2.1 から奥 z = -21 へ気持ちよく蛇行する行列座標
+  const z = -2.1 - slotIndex * 0.64;
+  const x = Math.sin(slotIndex * 0.55) * 1.45;
+  return new THREE.Vector3(x, 0, z);
+}
+
+function addCustomerToQueue() {
+  if (queuedCustomers.length >= SPEC_QUANTITIES.MAX_QUEUE_CUSTOMERS - 1) return;
+  const idx = queuedCustomers.length;
+  const col = SHIRT_PALETTE[idx % SHIRT_PALETTE.length];
+  const charMesh = createCustomerCharacter(col, idx, idx % 5 === 3);
+  const targetPos = getQueueSlotPosition(idx);
+  // 広場奥の左右からトコトコ走ってきて列に合流する！
+  charMesh.position.set(targetPos.x + (idx % 2 === 0 ? -4.5 : 4.5), 0, targetPos.z - 2.2);
+  queueGroup.add(charMesh);
+  queuedCustomers.push({
+    mesh: charMesh,
+    targetPos,
+    phase: idx * 0.7,
+    hopTimer: 0.45
+  });
+}
+
+/* ============================================================================
+ * 10. 到達状態別の専用3D演出メッシュ（フィナーレ山盛りタワー＆紙吹雪 / 過負荷落下スプラット）
+ * ============================================================================ */
+const endingEffectsGroup = new THREE.Group();
+scene.add(endingEffectsGroup);
+
+let confettiParticles = [];
+let droppedSplatGroup = null;
+let finaleTowerGroup = null;
+let singleSnatchedScoop = null;
+
+function clearEndingEffects() {
+  if (singleSnatchedScoop && singleSnatchedScoop.parent) {
+    singleSnatchedScoop.parent.remove(singleSnatchedScoop);
+  }
+  while (endingEffectsGroup.children.length > 0) {
+    const c = endingEffectsGroup.children[0];
+    endingEffectsGroup.remove(c);
+  }
+  confettiParticles = [];
+  droppedSplatGroup = null;
+  finaleTowerGroup = null;
+  singleSnatchedScoop = null;
+}
+
+function buildMasterFinale3D(coneWorldPos) {
+  finaleTowerGroup = new THREE.Group();
+  finaleTowerGroup.position.copy(coneWorldPos).add(new THREE.Vector3(0, 0.22, 0));
+
+  const s1 = new THREE.Mesh(new THREE.SphereGeometry(0.32, 20, 16), MATS.iceCream);
+  const s2 = new THREE.Mesh(new THREE.SphereGeometry(0.26, 20, 16), MATS.icePink);
+  s2.position.y = 0.34;
+  const s3 = new THREE.Mesh(new THREE.SphereGeometry(0.21, 18, 14), MATS.iceCream);
+  s3.position.y = 0.62;
+  const peak = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.28, 16), MATS.goldRibbon);
+  peak.position.y = 0.86;
+
+  // 頂上の黄金ミニ王冠
+  const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.11, 0.14, 6), MATS.brass);
+  crown.position.y = 1.04;
+  finaleTowerGroup.add(s1, s2, s3, peak, crown);
+
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    const chip = new THREE.Mesh(new THREE.DodecahedronGeometry(0.036, 0), MATS.pistachio);
+    chip.position.set(Math.cos(a) * 0.25, 0.15 + (i % 3) * 0.22, Math.sin(a) * 0.25);
+    finaleTowerGroup.add(chip);
+  }
+  endingEffectsGroup.add(finaleTowerGroup);
+
+  spawnConfettiBurst(new THREE.Vector3(0, 2.8, -0.5), 80);
+}
+
+function spawnConfettiBurst(origin, count = 45) {
+  const cols = [0xffca28, 0x26c6da, 0xec407a, 0x66bb6a, 0xff7043, 0xffffff];
+  const geo = new THREE.BoxGeometry(0.11, 0.02, 0.16);
+  for (let i = 0; i < count; i++) {
+    const mesh = new THREE.Mesh(
+      geo,
+      new THREE.MeshStandardMaterial({ color: cols[i % cols.length], roughness: 0.4 })
+    );
+    mesh.position.copy(origin).add(new THREE.Vector3(
+      (Math.random() - 0.5) * 1.4,
+      (Math.random() - 0.5) * 0.8,
+      (Math.random() - 0.5) * 1.2
+    ));
+    endingEffectsGroup.add(mesh);
+    confettiParticles.push({
+      mesh,
+      vel: new THREE.Vector3(
+        (Math.random() - 0.5) * 5.2,
+        2.5 + Math.random() * 4.5,
+        (Math.random() - 0.5) * 4.5
+      ),
+      rotVel: new THREE.Vector3(Math.random() * 8, Math.random() * 8, Math.random() * 8)
+    });
+  }
+}
+
+function buildOverloadDrop3D(startPos, velocityDir) {
+  droppedSplatGroup = new THREE.Group();
+  droppedSplatGroup.position.copy(startPos);
+
+  const blob = new THREE.Mesh(new THREE.SphereGeometry(0.30, 20, 16), MATS.iceCream);
+  blob.castShadow = true;
+  droppedSplatGroup.add(blob);
+
+  const droplets = [];
+  for (let i = 0; i < 8; i++) {
+    const d = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 10), i % 3 === 0 ? MATS.icePink : MATS.iceCream);
+    d.visible = false;
+    droppedSplatGroup.add(d);
+    droplets.push({ mesh: d, angle: (i / 8) * Math.PI * 2, dist: 0.36 + (i % 2) * 0.16 });
+  }
+
+  droppedSplatGroup.userData = {
+    blob,
+    droplets,
+    vel: new THREE.Vector3(velocityDir.x * 1.8, 2.2, -0.8),
+    landed: false,
+    jiggleTimer: 0
+  };
+  endingEffectsGroup.add(droppedSplatGroup);
+}
+
+/* ============================================================================
+ * 11. ゲーム状態変数と連鎖・入力制御
+ * ============================================================================ */
+const state = {
+  terminalState: TERMINAL_STATES.PLAYING,
+  hasStarted: false,
+  stage: 1,
+  ribbonCount: 0,
+  queueCount: 1, // 正面のメイン客1人から開始
+  whiffCombo: 0,
+  showTime: 0,
+  rodOverload: 0,
+  boundaryPushTime: 0,
+  captureHoldTime: 0,
+  nearestConeDist: 99,
+  bellSwing: 0,
+
+  // 入力とアイスの3D座標・速度
+  isPointerDown: false,
+  inputNX: 0,
+  inputNY: 0,
+  icePos: new THREE.Vector3(0, 2.25, -0.25),
+  targetIcePos: new THREE.Vector3(0, 2.25, -0.25),
+  iceVel: new THREE.Vector3(),
+  dragSpeed: 0,
+  recentPeakSpeed: 0,
+  evadeDir: new THREE.Vector2(1, 0),
+
+  // フィナーレ後のオービット鑑賞角度
+  celebrationOrbitX: 0,
+  celebrationOrbitY: 0,
+  lastPointerClient: new THREE.Vector2()
+};
+
+// HUD要素参照
+const hudLamps = [
+  document.getElementById('hud-lamp-1'),
+  document.getElementById('hud-lamp-2'),
+  document.getElementById('hud-lamp-3')
+];
+const ribbonFillEl = document.getElementById('ribbon-fill');
+const queueFillEl = document.getElementById('queue-fill');
+const clockArcEl = document.getElementById('clock-arc');
+const overloadVignetteEl = document.getElementById('overload-vignette');
+const tutorialHandEl = document.getElementById('tutorial-hand');
+const resultPanelEl = document.getElementById('result-panel');
+const badgeMasterEl = document.getElementById('badge-master');
+const badgeSnatchedEl = document.getElementById('badge-snatched');
+const badgeOverloadEl = document.getElementById('badge-overload');
+const ribbonStampsEl = document.getElementById('ribbon-stamps');
+const queueStampsEl = document.getElementById('queue-stamps');
+const subActionHintEl = document.getElementById('sub-action-hint');
+const subActionSvgEl = document.getElementById('sub-action-svg');
+const retryBtnEl = document.getElementById('retry-btn');
+
+// レイキャスト用平面（z = 0 付近の屋台窓空間）
+const raycaster = new THREE.Raycaster();
+const controlPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0.05);
+const rayHitPoint = new THREE.Vector3();
+
+function screenToWindowInput(clientX, clientY) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+  const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera({ x: ndcX, y: ndcY }, camera);
+  if (raycaster.ray.intersectPlane(controlPlane, rayHitPoint)) {
+    const nx = THREE.MathUtils.clamp(rayHitPoint.x / 3.15, -1.08, 1.08);
+    const ny = THREE.MathUtils.clamp((rayHitPoint.y - 2.30) / 1.45, -1.05, 1.08);
+    return { nx, ny };
+  }
+  return { nx: ndcX, ny: ndcY };
+}
+
+/* タップ＆ドラッグ操作イベント（唯一の操作系） */
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  sfx.unlock();
+  state.isPointerDown = true;
+  state.lastPointerClient.set(e.clientX, e.clientY);
+
+  if (state.terminalState === TERMINAL_STATES.PLAYING) {
+    if (!state.hasStarted) {
+      state.hasStarted = true;
+      tutorialHandEl.classList.add('hidden');
+    }
+    const inp = screenToWindowInput(e.clientX, e.clientY);
+    state.inputNX = inp.nx;
+    state.inputNY = inp.ny;
+  } else if (state.terminalState === TERMINAL_STATES.MASTER_FINALE) {
+    // 目標成立状態でのみ実行可能な祝福操作：タップで紙吹雪追加バースト
+    spawnConfettiBurst(new THREE.Vector3((Math.random() - 0.5) * 2.2, 2.5, -0.6), 30);
+    sfx.playBell(1046.5, 0.1);
+  } else if (state.terminalState === TERMINAL_STATES.OVERLOAD_DROP) {
+    // 過負荷落下破綻状態でのみ実行可能なリアクション操作：落下アイスをタップしてぷるぷる振動
+    if (droppedSplatGroup && droppedSplatGroup.userData.landed) {
+      droppedSplatGroup.userData.jiggleTimer = 0.65;
+      sfx.playWhiff(false);
+    }
+  }
+});
+
+window.addEventListener('pointermove', (e) => {
+  if (!state.isPointerDown) return;
+  if (state.terminalState === TERMINAL_STATES.PLAYING) {
+    const inp = screenToWindowInput(e.clientX, e.clientY);
+    state.inputNX = inp.nx;
+    state.inputNY = inp.ny;
+  } else if (state.terminalState === TERMINAL_STATES.MASTER_FINALE) {
+    // 目標成立状態でのみ実行可能な操作：ドラッグで祝祭カメラを360度見回し
+    const dx = (e.clientX - state.lastPointerClient.x) / window.innerWidth;
+    const dy = (e.clientY - state.lastPointerClient.y) / window.innerHeight;
+    state.celebrationOrbitX = THREE.MathUtils.clamp(state.celebrationOrbitX + dx * 3.2, -1.35, 1.35);
+    state.celebrationOrbitY = THREE.MathUtils.clamp(state.celebrationOrbitY + dy * 1.8, -0.45, 0.75);
+    state.lastPointerClient.set(e.clientX, e.clientY);
+  }
+});
+
+function handlePointerUp() {
+  state.isPointerDown = false;
+}
+window.addEventListener('pointerup', handlePointerUp);
+window.addEventListener('pointercancel', handlePointerUp);
+
+retryBtnEl.addEventListener('pointerdown', (e) => {
+  e.stopPropagation();
+  sfx.unlock();
+  sfx.playBell(880, 0.12);
+  resetGame();
+});
+
+/* ============================================================================
+ * 12. 状態伝播（連鎖）：空振り発火 → 糸蓄積 → 行列合流 → 包囲段階昇格
+ * ============================================================================ */
+function triggerWhiffChain(hand, isFastSweep) {
+  state.whiffCombo++;
+  state.captureHoldTime = Math.max(0, state.captureHoldTime - 0.25);
+
+  const coneWorld = hand.pos.clone().add(new THREE.Vector3(0, 0.16, 0));
+  if (isFastSweep) {
+    // 素早く大きく逃がしたとき：その方向へ手群が釣られて大振り空振り
+    spawnAccumulatedIceRibbon(coneWorld, state.icePos, false);
+    state.ribbonCount++;
+    sfx.playWhiff(true);
+  } else {
+    // ゆっくり小刻みに焦らした寸止め場面：極太のアイスの糸が2本分伸びて客が一気に集まる！
+    spawnAccumulatedIceRibbon(coneWorld, state.icePos, true);
+    spawnAccumulatedIceRibbon(coneWorld.clone().add(new THREE.Vector3(0.15, -0.05, 0)), state.icePos, false);
+    state.ribbonCount += 2;
+    state.bellSwing = 0.7;
+    sfx.playStretchTease();
+  }
+
+  // 空振り連鎖によって屋台の奥に行列の客が合流（蓄積2）
+  const newCustomersToAdd = isFastSweep ? (state.whiffCombo % 2 === 1 ? 1 : 0) : 1;
+  for (let c = 0; c < newCustomersToAdd; c++) {
+    if (state.queueCount < SPEC_QUANTITIES.MAX_QUEUE_CUSTOMERS) {
+      addCustomerToQueue();
+      state.queueCount = 1 + queuedCustomers.length;
+    }
+  }
+
+  // 並んでいる客たちが一斉にピョンと跳ねて盛り上がる
+  queuedCustomers.forEach((qc, i) => {
+    if (i % 2 === state.whiffCombo % 2) qc.hopTimer = 0.35;
+  });
+
+  // 蓄積変数を参照して包囲段階（Stage 1 → 2 → 3）を昇格させ、ランプとアクティブな手の数をフィードバック更新
+  let nextStage = state.stage;
+  if (
+    state.stage === 1 &&
+    (state.ribbonCount >= SPEC_QUANTITIES.STAGE_2_UNLOCK_RIBBONS ||
+     state.queueCount >= SPEC_QUANTITIES.STAGE_2_UNLOCK_QUEUE)
+  ) {
+    nextStage = 2;
+  }
+  if (
+    state.stage < 3 &&
+    state.ribbonCount >= SPEC_QUANTITIES.STAGE_3_UNLOCK_RIBBONS &&
+    state.queueCount >= SPEC_QUANTITIES.STAGE_3_UNLOCK_QUEUE
+  ) {
+    nextStage = 3;
+  }
+
+  if (nextStage > state.stage) {
+    state.stage = nextStage;
+    state.bellSwing = 1.1;
+    sfx.playStageUp(state.stage);
+    updateStageVisuals();
+  }
+
+  updateHudGauges();
+}
+
+function updateStageVisuals() {
+  // 3DトルコランプとHUDランプアイコンの点灯同期
+  standLamps.forEach((lamp, idx) => {
+    const lit = idx < state.stage;
+    lamp.mat.emissiveIntensity = lit ? 1.35 : 0.06;
+    lamp.light.intensity = lit ? 1.7 : 0;
+    hudLamps[idx].classList.toggle('lit', lit);
+  });
+
+  // 段階に応じた客の手の有効化（1本 → 3本 → 9本）
+  customerHands.forEach((h) => {
+    const shouldShow = h.cfg.unlockStage <= state.stage;
+    if (shouldShow && !h.root.visible) {
+      h.root.visible = true;
+      h.pos.copy(h.cfg.shoulder).add(new THREE.Vector3(0, 0.2, 0.3));
+      h.state = 'FOLLOW';
+      h.timer = 0.35 + h.idx * 0.14;
+    }
+  });
+}
+
+function updateHudGauges() {
+  const ribbonPct = Math.min(100, (state.ribbonCount / SPEC_QUANTITIES.MAX_RIBBON_MESHES) * 100);
+  const queuePct = Math.min(100, (state.queueCount / SPEC_QUANTITIES.MAX_QUEUE_CUSTOMERS) * 100);
+  ribbonFillEl.style.width = `${ribbonPct}%`;
+  queueFillEl.style.width = `${queuePct}%`;
+
+  const masteryReady =
+    state.stage >= SPEC_QUANTITIES.TOTAL_STAGES &&
+    state.ribbonCount >= SPEC_QUANTITIES.MASTER_GOAL_RIBBONS;
+  ribbonFillEl.classList.toggle('master-ready', masteryReady);
+  masteryCrownIndicator.visible = masteryReady && state.terminalState === TERMINAL_STATES.PLAYING;
+
+  // メイン客のコーンをゴールデンコーンへアップグレード
+  const mainCone = customerHands[0].coneObj;
+  const targetMat = masteryReady ? MATS.coneGolden : MATS.coneWaffle;
+  if (mainCone.userData.coneMesh.material !== targetMat) {
+    mainCone.userData.coneMesh.material = targetMat;
+    mainCone.userData.rimMesh.material = targetMat;
+  }
+}
+
+/* ============================================================================
+ * 13. 到達状態への遷移処理（3種類の排他的終了状態と非言語リザルト表示）
+ * ============================================================================ */
+function applyTerminalTransition(result) {
+  state.terminalState = result.stateId;
+  sfx.playEnding(result.stateId);
+  captureRingMesh.material.opacity = 0;
+  overloadVignetteEl.style.opacity = '0';
+  masteryCrownIndicator.visible = false;
+
+  // 現役の伸び糸を非表示化
+  liveStrands.forEach((ls) => { ls.visible = false; });
+
+  if (result.stateId === TERMINAL_STATES.MASTER_FINALE) {
+    // 目標成立状態：コーン上に3段山盛りトルコアイスタワー＋王冠＋紙吹雪＋全員バンザイジャンプ
+    iceGroup.visible = false;
+    const targetHand = customerHands[0];
+    targetHand.pos.set(0, 1.85, -0.32);
+    buildMasterFinale3D(targetHand.pos);
+    customerHands.forEach((h, i) => {
+      if (i > 0) h.root.visible = false;
+    });
+  } else if (result.stateId === TERMINAL_STATES.SNATCHED_EARLY) {
+    // 目標不成立状態1：焦らし不足のまま1玉だけあっさりコーンに奪われて客が背を向ける
+    iceGroup.visible = false;
+    const targetHand = customerHands[0];
+    singleSnatchedScoop = new THREE.Mesh(new THREE.SphereGeometry(0.23, 18, 14), MATS.iceCream);
+    singleSnatchedScoop.position.set(0, 0.24, 0);
+    targetHand.coneObj.add(singleSnatchedScoop);
+    customerHands.forEach((h, i) => {
+      if (i > 0) h.root.visible = false;
+    });
+  } else if (result.stateId === TERMINAL_STATES.OVERLOAD_DROP) {
+    // 目標不成立状態2：過負荷すっぽ抜けでアイスが落下し床/カウンターでぺちゃんこスプラット、全員ズッコケ
+    iceGroup.visible = false;
+    buildOverloadDrop3D(state.icePos, state.evadeDir);
+    customerHands.forEach((h) => {
+      if (h.root.visible) h.sweatDrop.visible = true;
+    });
+  }
+
+  showNonVerbalResultPanel(result.stateId);
+}
+
+function showNonVerbalResultPanel(stateId) {
+  resultPanelEl.classList.remove('theme-success', 'theme-snatched', 'theme-overload');
+  badgeMasterEl.classList.remove('active');
+  badgeSnatchedEl.classList.remove('active');
+  badgeOverloadEl.classList.remove('active');
+  subActionHintEl.classList.remove('active');
+
+  if (stateId === TERMINAL_STATES.MASTER_FINALE) {
+    resultPanelEl.classList.add('theme-success');
+    badgeMasterEl.classList.add('active');
+    subActionHintEl.classList.add('active');
+    // 360度見回し＆紙吹雪タップを示す図像アイコン（文字なし）
+    subActionSvgEl.innerHTML =
+      '<ellipse cx="16" cy="16" rx="12" ry="6" fill="none" stroke="#ffd54f" stroke-width="2.4"/>' +
+      '<circle cx="16" cy="16" r="4" fill="#fff8e1"/>';
+  } else if (stateId === TERMINAL_STATES.SNATCHED_EARLY) {
+    resultPanelEl.classList.add('theme-snatched');
+    badgeSnatchedEl.classList.add('active');
+  } else if (stateId === TERMINAL_STATES.OVERLOAD_DROP) {
+    resultPanelEl.classList.add('theme-overload');
+    badgeOverloadEl.classList.add('active');
+    subActionHintEl.classList.add('active');
+    // 落下アイスタップ振動を示す指紋波紋図像アイコン（文字なし）
+    subActionSvgEl.innerHTML =
+      '<circle cx="16" cy="18" r="5" fill="#fff8e1"/>' +
+      '<path d="M8 14 A10 10 0 0 1 24 14" fill="none" stroke="#ff8a80" stroke-width="2.4" stroke-linecap="round"/>';
+  }
+
+  // 蓄積したアイスの糸スタンプ（3本につき1つの渦巻きリボン図像、最大20個）
+  ribbonStampsEl.innerHTML = '';
+  const rIcons = Math.min(20, Math.max(state.ribbonCount > 0 ? 1 : 0, Math.ceil(state.ribbonCount / 3)));
+  for (let i = 0; i < rIcons; i++) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('class', 'mini-stamp');
+    svg.innerHTML = '<path d="M4 8 C9 3, 18 3, 19 9 C20 14, 7 14, 8 18 C9 21, 17 21, 20 17" fill="none" stroke="#ffe082" stroke-width="3.2" stroke-linecap="round"/>';
+    ribbonStampsEl.appendChild(svg);
+  }
+
+  // 蓄積した行列の客スタンプ（2人につき1つの人型シルエット図像、最大15個）
+  queueStampsEl.innerHTML = '';
+  const qIcons = Math.min(15, Math.ceil(state.queueCount / 2));
+  for (let i = 0; i < qIcons; i++) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('class', 'mini-stamp');
+    svg.innerHTML = '<circle cx="12" cy="8" r="4.5" fill="#80deea"/><path d="M5 21 a7 7 0 0 1 14 0" fill="#80deea"/>';
+    queueStampsEl.appendChild(svg);
+  }
+
+  resultPanelEl.classList.add('visible');
+}
+
+function resetGame() {
+  resultPanelEl.classList.remove('visible');
+  clearEndingEffects();
+
+  if (singleSnatchedScoop && singleSnatchedScoop.parent) {
+    singleSnatchedScoop.parent.remove(singleSnatchedScoop);
+  }
+
+  // 蓄積した糸メッシュのリセット
+  activeRibbonMeshes.forEach((item) => {
+    ribbonPoolGroup.remove(item.mesh);
+    item.mesh.geometry.dispose();
+  });
+  activeRibbonMeshes.length = 0;
+
+  // 蓄積した行列客メッシュのリセット
+  queuedCustomers.forEach((qc) => {
+    queueGroup.remove(qc.mesh);
+  });
+  queuedCustomers.length = 0;
+
+  // 状態変数リセット
+  state.terminalState = TERMINAL_STATES.PLAYING;
+  state.hasStarted = false;
+  state.stage = 1;
+  state.ribbonCount = 0;
+  state.queueCount = 1;
+  state.whiffCombo = 0;
+  state.showTime = 0;
+  state.rodOverload = 0;
+  state.boundaryPushTime = 0;
+  state.captureHoldTime = 0;
+  state.nearestConeDist = 99;
+  state.bellSwing = 0;
+  state.inputNX = 0;
+  state.inputNY = 0;
+  state.icePos.set(0, 2.25, -0.25);
+  state.targetIcePos.set(0, 2.25, -0.25);
+  state.iceVel.set(0, 0, 0);
+  state.dragSpeed = 0;
+  state.recentPeakSpeed = 0;
+  state.celebrationOrbitX = 0;
+  state.celebrationOrbitY = 0;
+
+  iceGroup.visible = true;
+  iceGroup.scale.set(1, 1, 1);
+  liveStrands.forEach((ls) => { ls.visible = true; });
+  tutorialHandEl.classList.remove('hidden');
+
+  frontCustomer.rotation.set(0, 0, 0);
+  frontCustomer.position.set(0, 0.38, -1.05);
+  childCustomer.position.set(-0.42, -0.45, -0.74);
+  childCustomer.rotation.set(0, 0, 0);
+
+  customerHands.forEach((h, idx) => {
+    h.root.visible = h.cfg.unlockStage === 1;
+    h.sweatDrop.visible = false;
+    h.pos.copy(h.cfg.shoulder).add(new THREE.Vector3(0, 0.3, 0.65));
+    h.vel.set(0, 0, 0);
+    h.state = 'FOLLOW';
+    h.timer = 0.45 + idx * 0.2;
+  });
+
+  updateStageVisuals();
+  updateHudGauges();
+  clockArcEl.setAttribute('stroke-dashoffset', '88');
+  clockHandMesh.rotation.z = 0;
+  boundaryRingMesh.material.opacity = 0;
+  overloadVignetteEl.style.opacity = '0';
+}
+
+/* ============================================================================
+ * 14. メイン3D更新ループ（物理補間・手群の包囲/空振り・鉄棒しなり・動的透視カメラ）
+ * ============================================================================ */
+const clock = new THREE.Clock();
+const tmpVecA = new THREE.Vector3();
+const tmpVecB = new THREE.Vector3();
+const upAxis = new THREE.Vector3(0, 1, 0);
+
+function updateRodAndIce(dt, elapsed) {
+  const worldX = state.inputNX * 3.15;
+  const worldY = 2.30 + state.inputNY * 1.45;
+  const radialOffset = Math.hypot(worldX, (worldY - 2.30) * 1.22);
+
+  // 中心ほど客側（-Z）へ差し出し、外周へ逃がすほど店員側（+Z）へ手前に引き込む立体ドーム軌道！
+  const domeZ = -0.34 + Math.min(1.15, radialOffset / 2.65) * 0.72;
+  const idleBob = !state.hasStarted ? Math.sin(elapsed * 3.6) * 0.08 : 0;
+  state.targetIcePos.set(worldX, Math.max(0.95, worldY + idleBob), domeZ);
+
+  const prevPos = state.icePos.clone();
+  const followRate = Math.min(1, dt * 20);
+  state.icePos.lerp(state.targetIcePos, followRate);
+
+  if (dt > 0.0001) {
+    state.iceVel.subVectors(state.icePos, prevPos).divideScalar(dt);
+    state.dragSpeed = state.iceVel.length();
+    state.recentPeakSpeed = Math.max(state.dragSpeed, state.recentPeakSpeed - dt * 14.0);
+    if (state.dragSpeed > 0.25) {
+      state.evadeDir.set(state.iceVel.x, state.iceVel.y).normalize();
+    }
+  }
+
+  // 過負荷ゾーン（屋台の柱・梁の外周 radialOffset > 2.65）の判定と鉄棒のしなり蓄積
+  if (state.terminalState === TERMINAL_STATES.PLAYING && state.hasStarted) {
+    if (radialOffset > SPEC_QUANTITIES.SAFE_WINDOW_RADIUS) {
+      state.boundaryPushTime += dt;
+      const rate = state.dragSpeed > SPEC_QUANTITIES.OVERLOAD_SPEED_THRESHOLD ? 2.4 : 1.55;
+      state.rodOverload = Math.min(1.05, state.rodOverload + dt * rate);
+      if (Math.random() < 0.22) sfx.playStrainWarning();
+    } else {
+      state.boundaryPushTime = Math.max(0, state.boundaryPushTime - dt * 2.5);
+      state.rodOverload = Math.max(0, state.rodOverload - dt * 1.8);
+    }
+    boundaryRingMesh.material.opacity = state.rodOverload * 0.75;
+    overloadVignetteEl.style.opacity = String(Math.max(0, (state.rodOverload - 0.15) * 0.9));
+  }
+
+  // アイス塊のモチモチ伸縮変形（Squash & Stretch）
+  iceGroup.position.copy(state.icePos);
+  const stretch = 1 + Math.min(0.38, state.dragSpeed * 0.032);
+  const squash = 1 / Math.sqrt(stretch);
+  iceGroup.scale.set(squash, stretch, squash);
+  if (state.dragSpeed > 0.4) {
+    iceGroup.rotation.z = THREE.MathUtils.lerp(iceGroup.rotation.z, -state.iceVel.x * 0.08, 0.25);
+  } else {
+    iceGroup.rotation.z = THREE.MathUtils.lerp(iceGroup.rotation.z, Math.sin(elapsed * 4) * 0.06, 0.15);
+  }
+
+  // 鉄棒の3Dセグメント配置（過負荷時および落下破綻時はグニャリと弓なりに曲がって振動！）
+  const isBentBroken = state.terminalState === TERMINAL_STATES.OVERLOAD_DROP;
+  const isDrooping = state.terminalState === TERMINAL_STATES.SNATCHED_EARLY;
+  const rodTip = state.icePos.clone();
+  if (isBentBroken) {
+    rodTip.set(
+      Math.sign(state.icePos.x || 1) * 2.1,
+      2.35 + Math.sin(elapsed * 22) * 0.18,
+      0.25
+    );
+  } else if (isDrooping) {
+    rodTip.set(0.15, 1.38, 0.1);
+  }
+
+  const bendFactor = isBentBroken ? 0.65 : state.rodOverload * 0.42;
+  let prevPt = rodPivotPos.clone();
+  for (let i = 0; i < ROD_SEG_COUNT; i++) {
+    const t1 = (i + 1) / ROD_SEG_COUNT;
+    const nextPt = new THREE.Vector3().lerpVectors(rodPivotPos, rodTip, t1);
+    const arch = Math.sin(t1 * Math.PI) * bendFactor;
+    nextPt.y += arch;
+    nextPt.x += arch * 0.4 * Math.sin(elapsed * 35);
+
+    const seg = rodSegments[i];
+    seg.position.lerpVectors(prevPt, nextPt, 0.5);
+    tmpVecA.subVectors(nextPt, prevPt);
+    const len = tmpVecA.length();
+    seg.scale.set(1, len / 0.4, 1);
+    seg.quaternion.setFromUnitVectors(upAxis, tmpVecA.normalize());
+    prevPt = nextPt;
+  }
+
+  // 真鍮ポットからアイス塊へリアルタイムに繋がる現役のモチモチ糸を更新
+  if (state.terminalState === TERMINAL_STATES.PLAYING) {
+    liveStrands.forEach((mesh, idx) => {
+      const start = liveStrandAnchors[idx];
+      const end = state.icePos;
+      const mid = new THREE.Vector3().lerpVectors(start, end, 0.5);
+      mid.y -= 0.25 + Math.sin(elapsed * 5 + idx) * 0.06;
+      const curve = new THREE.CatmullRomCurve3([start, mid, end]);
+      mesh.geometry.dispose();
+      mesh.geometry = new THREE.TubeGeometry(curve, 14, 0.022 - idx * 0.005, 6, false);
+    });
+  }
+}
+
+function updateHandsAndCharacters(dt, elapsed) {
+  // 第2段階以上でカウンター下から子どもがひょこっと顔を出すアニメーション
+  const childTargetY = state.stage >= 2 ? 0.22 : -0.48;
+  childCustomer.position.y = THREE.MathUtils.lerp(childCustomer.position.y, childTargetY, dt * 5);
+
+  if (state.terminalState !== TERMINAL_STATES.PLAYING) {
+    // 終了状態ごとのキャラクター姿勢変化
+    if (state.terminalState === TERMINAL_STATES.MASTER_FINALE) {
+      const hop = Math.abs(Math.sin(elapsed * 8.5)) * 0.34;
+      frontCustomer.position.y = 0.38 + hop;
+      childCustomer.position.y = 0.25 + Math.abs(Math.sin(elapsed * 9.5 + 1)) * 0.28;
+      queuedCustomers.forEach((qc, i) => {
+        qc.mesh.position.y = Math.abs(Math.sin(elapsed * 8 + i * 0.6)) * 0.32;
+        qc.mesh.rotation.y = Math.sin(elapsed * 4 + i) * 0.25;
+      });
+    } else if (state.terminalState === TERMINAL_STATES.SNATCHED_EARLY) {
+      frontCustomer.rotation.y = THREE.MathUtils.lerp(frontCustomer.rotation.y, Math.PI * 0.75, dt * 3);
+      frontCustomer.position.z -= dt * 0.45;
+    } else if (state.terminalState === TERMINAL_STATES.OVERLOAD_DROP) {
+      frontCustomer.rotation.x = THREE.MathUtils.lerp(frontCustomer.rotation.x, -0.65, dt * 6);
+      childCustomer.rotation.x = THREE.MathUtils.lerp(childCustomer.rotation.x, -0.55, dt * 6);
+      queuedCustomers.forEach((qc) => {
+        qc.mesh.rotation.x = THREE.MathUtils.lerp(qc.mesh.rotation.x, -0.68, dt * 6);
+      });
+    }
+    return;
+  }
+
+  // メイン客と子どもがアイスを目で追う
+  frontCustomer.userData.head.rotation.y = THREE.MathUtils.clamp(state.icePos.x * 0.28, -0.6, 0.6);
+  frontCustomer.userData.head.rotation.x = THREE.MathUtils.clamp(-(state.icePos.y - 2.1) * 0.22, -0.4, 0.4);
+  childCustomer.userData.head.rotation.y = THREE.MathUtils.clamp((state.icePos.x + 0.4) * 0.3, -0.6, 0.6);
+
+  // 行列の客たちの合流歩行＆覗き込み
+  queuedCustomers.forEach((qc) => {
+    qc.mesh.position.x = THREE.MathUtils.lerp(qc.mesh.position.x, qc.targetPos.x, dt * 3.8);
+    qc.mesh.position.z = THREE.MathUtils.lerp(qc.mesh.position.z, qc.targetPos.z, dt * 3.8);
+    if (qc.hopTimer > 0) {
+      qc.hopTimer -= dt;
+      qc.mesh.position.y = Math.sin((qc.hopTimer / 0.35) * Math.PI) * 0.28;
+    } else {
+      qc.mesh.position.y = Math.abs(Math.sin(elapsed * 3.2 + qc.phase)) * 0.04;
+    }
+    qc.mesh.userData.head.rotation.y = THREE.MathUtils.clamp(state.icePos.x * 0.22, -0.5, 0.5);
+  });
+
+  // アクティブな手群の包囲・突進・寛容な空振り判定
+  let minConeDist = 99;
+  const isMovingToEvade = state.dragSpeed >= SPEC_QUANTITIES.IDLE_SPEED_THRESHOLD;
+  const isFastSweep = state.dragSpeed >= SPEC_QUANTITIES.FAST_SWEEP_SPEED;
+
+  customerHands.forEach((h) => {
+    if (!h.root.visible) return;
+    h.timer -= dt;
+
+    // 逃がす方向と速さに応じた包囲スロット位置の動的変化
+    const surroundRadius = isMovingToEvade && !isFastSweep ? 0.56 : 0.78;
+    const dirShiftX = -state.evadeDir.x * 0.28; // 反対側から回り込んで挟み撃ちする構図
+    const dirShiftY = state.evadeDir.y > 0.4 && h.cfg.isChild ? 0.45 : 0; // 上へ逃がすと子どもが下からジャンプ狙い
+    const slotAngle = h.cfg.angleSlot + Math.sin(elapsed * 1.6 + h.idx) * 0.25;
+
+    const desiredFollowPos = new THREE.Vector3(
+      THREE.MathUtils.clamp(state.icePos.x + Math.cos(slotAngle) * surroundRadius + dirShiftX, -2.55, 2.55),
+      THREE.MathUtils.clamp(state.icePos.y + Math.sin(slotAngle) * surroundRadius * 0.75 + dirShiftY, 1.05, 3.45),
+      state.icePos.z - 0.18
+    );
+
+    if (h.state === 'FOLLOW') {
+      h.sweatDrop.visible = false;
+      const chaseSpeed = state.hasStarted ? (isMovingToEvade ? 4.2 : 6.8) : 1.8;
+      h.pos.lerp(desiredFollowPos, Math.min(1, dt * chaseSpeed));
+
+      // 静止している場合はコーンがアイスの真下へスッと寄ってくる
+      if (state.hasStarted && !isMovingToEvade && h.idx === 0) {
+        h.pos.lerp(state.icePos.clone().add(new THREE.Vector3(0, -0.18, 0)), Math.min(1, dt * 6.5));
+      }
+
+      if (state.hasStarted && h.timer <= 0) {
+        h.state = 'WINDUP';
+        h.timer = 0.20;
+        h.lungeTarget.copy(state.icePos);
+      }
+    } else if (h.state === 'WINDUP') {
+      // 突進直前の予備動作（少し後ろへ引く）
+      h.pos.z -= dt * 0.75;
+      if (h.timer <= 0) {
+        h.state = 'LUNGE';
+        h.timer = 0.28;
+      }
+    } else if (h.state === 'LUNGE') {
+      h.pos.lerp(h.lungeTarget, Math.min(1, dt * 15));
+      const distToIce = h.pos.distanceTo(state.icePos);
+      const escapedLockSpot = state.icePos.distanceTo(h.lungeTarget) >= 0.34;
+      const effectiveFast = isFastSweep || state.recentPeakSpeed >= SPEC_QUANTITIES.FAST_SWEEP_SPEED;
+
+      // 【寛容な空振り保証】ドラッグ中、または突進先からアイスを逃がしていれば必ず気持ちよく空振り発火！
+      if ((isMovingToEvade && (distToIce < 1.05 || h.timer <= 0.06)) || (escapedLockSpot && h.timer <= 0.12)) {
+        if (effectiveFast) {
+          h.state = 'OVERSHOOT_TUMBLE';
+          h.timer = 0.85;
+          h.overshootDir.set(state.evadeDir.x * 1.9, state.evadeDir.y * 1.5, 0.15);
+          h.sweatDrop.visible = true;
+          triggerWhiffChain(h, true);
+
+          // 素早く大きく逃がしたとき：近くにいた他の手も一斉にその方向へ釣られて大振りし、反対側に大きな隙ができる！
+          customerHands.forEach((other) => {
+            if (other !== h && other.root.visible && other.state === 'FOLLOW' && other.pos.distanceTo(state.icePos) < 1.5) {
+              other.state = 'OVERSHOOT_TUMBLE';
+              other.timer = 0.75;
+              other.overshootDir.copy(h.overshootDir);
+              other.sweatDrop.visible = true;
+            }
+          });
+        } else {
+          // ゆっくり小刻みに焦らしたとき：スリリングな寸止め場面（コーンがプルプル震えて極太糸が伸びる）
+          h.state = 'GRAZE_SHIVER';
+          h.timer = 0.50;
+          h.sweatDrop.visible = true;
+          triggerWhiffChain(h, false);
+        }
+      } else if (h.timer <= 0) {
+        h.state = 'FOLLOW';
+        h.timer = 0.45 + (h.idx % 3) * 0.22;
+      }
+    } else if (h.state === 'OVERSHOOT_TUMBLE') {
+      // 釣られた方向へ勢い余って空を切り、目を回すように揺れる
+      h.pos.addScaledVector(h.overshootDir, dt * 1.6);
+      h.pos.x = THREE.MathUtils.clamp(h.pos.x, -2.85, 2.85);
+      h.pos.y = THREE.MathUtils.clamp(h.pos.y, 0.95, 3.6);
+      h.wristGroup.rotation.z = Math.sin(elapsed * 26 + h.idx) * 0.65;
+      if (h.timer <= 0) {
+        h.wristGroup.rotation.z = 0;
+        h.state = 'FOLLOW';
+        h.timer = 0.5 + (h.idx % 3) * 0.2;
+      }
+    } else if (h.state === 'GRAZE_SHIVER') {
+      // 寸止めで悔しがってプルプル震える
+      h.pos.x += Math.sin(elapsed * 48 + h.idx) * 0.018;
+      h.wristGroup.rotation.z = Math.sin(elapsed * 38) * 0.28;
+      if (h.timer <= 0) {
+        h.wristGroup.rotation.z = 0;
+        h.state = 'FOLLOW';
+        h.timer = 0.38 + (h.idx % 2) * 0.18;
+      }
+    }
+
+    // 肩から手首までの3D腕メッシュ接続
+    h.wristGroup.position.copy(h.pos);
+    const shoulder = h.cfg.shoulder;
+    h.armMesh.position.lerpVectors(shoulder, h.pos, 0.5);
+    tmpVecB.subVectors(h.pos, shoulder);
+    const armLen = Math.max(0.2, tmpVecB.length());
+    h.armMesh.scale.y = armLen;
+    h.armMesh.quaternion.setFromUnitVectors(upAxis, tmpVecB.normalize());
+
+    // コーン開口部とアイス塊の最短距離計測
+    const coneRimPos = h.pos.clone().add(new THREE.Vector3(0, 0.22, 0.04));
+    const d = coneRimPos.distanceTo(state.icePos);
+    if (d < minConeDist) minConeDist = d;
+  });
+
+  state.nearestConeDist = minConeDist;
+
+  // 静止・油断時のコーン吸着タイマー更新（動かせば即座に減衰して空振りする！）
+  if (state.hasStarted) {
+    if (!isMovingToEvade && minConeDist < SPEC_QUANTITIES.CAPTURE_RADIUS) {
+      state.captureHoldTime += dt;
+      captureRingMesh.position.copy(state.icePos);
+      captureRingMesh.lookAt(camera.position);
+      const pct = Math.min(1, state.captureHoldTime / SPEC_QUANTITIES.CAPTURE_HOLD_SEC);
+      captureRingMesh.scale.setScalar(1.3 - pct * 0.55);
+      captureRingMesh.material.opacity = pct * 0.85;
+    } else {
+      state.captureHoldTime = Math.max(0, state.captureHoldTime - dt * 3.2);
+      captureRingMesh.material.opacity = 0;
+    }
+  }
+}
+
+function updateDynamicCamera(dt, elapsed) {
+  // 画面アスペクト比に応じたベース距離調整（縦長スマホでも屋台柱と遠近全体が見える）
+  const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+  const aspectPullBack = aspect < 1.15 ? (1.15 - aspect) * 2.45 : 0;
+
+  let desiredCamPos;
+  let desiredLook;
+
+  if (state.terminalState === TERMINAL_STATES.MASTER_FINALE) {
+    // 目標成立時：プレイヤーのドラッグで山盛りアイスタワーと大行列を立体オービット鑑賞できる！
+    const radius = 3.25 + aspectPullBack * 0.7;
+    const ang = state.celebrationOrbitX;
+    desiredCamPos = new THREE.Vector3(
+      Math.sin(ang) * radius,
+      2.35 + state.celebrationOrbitY * 1.1,
+      Math.cos(ang) * radius - 0.3
+    );
+    desiredLook = new THREE.Vector3(0, 2.05, -0.65);
+  } else {
+    // プレイ中：アイスの3D位置（左右・上下・奥行き）と包囲段階に連動してカメラが3D移動し本物の遠近視差を生む！
+    const stagePull = (state.stage - 1) * 0.22;
+    desiredCamPos = new THREE.Vector3(
+      state.icePos.x * 0.42,
+      2.46 + (state.icePos.y - 2.25) * 0.28,
+      2.95 + aspectPullBack + stagePull + state.icePos.z * 0.45
+    );
+    desiredLook = new THREE.Vector3(
+      state.icePos.x * 0.48,
+      1.92 + (state.icePos.y - 2.2) * 0.32,
+      -2.2
+    );
+  }
+
+  camera.position.lerp(desiredCamPos, Math.min(1, dt * 6.5));
+  camLookTarget.lerp(desiredLook, Math.min(1, dt * 8.0));
+  camera.lookAt(camLookTarget);
+
+  // 高速スイング時の心地よい動的FOV変化
+  const targetFov = 50 + Math.min(5, state.dragSpeed * 0.32);
+  if (Math.abs(camera.fov - targetFov) > 0.05) {
+    camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, dt * 6);
+    camera.updateProjectionMatrix();
+  }
+}
+
+function updateEnvironmentAndEndingFX(dt, elapsed) {
+  // 熱気球の浮遊
+  balloons.forEach((b) => {
+    b.mesh.position.y = b.baseY + Math.sin(elapsed * 0.6 + b.phase) * 0.55;
+    b.mesh.position.x = b.baseX + Math.cos(elapsed * 0.35 + b.phase) * 0.7;
+  });
+
+  // 蓄積したアイスの糸のモチモチ弾性揺れ
+  activeRibbonMeshes.forEach((item) => {
+    const age = elapsed - item.bornTime;
+    if (age < 1.8) {
+      const damp = Math.exp(-age * 2.4);
+      item.mesh.position.y = Math.sin(age * 18) * item.bounceAmp * damp;
+    } else {
+      item.mesh.position.y = 0;
+    }
+  });
+
+  // カウベルの振り子揺れ
+  if (state.bellSwing > 0.001) {
+    state.bellSwing = Math.max(0, state.bellSwing - dt * 1.4);
+    cowbellGroup.rotation.z = Math.sin(elapsed * 26) * state.bellSwing * 0.45;
+  } else {
+    cowbellGroup.rotation.z = 0;
+  }
+
+  // 王冠インジケータの回転
+  if (masteryCrownIndicator.visible) {
+    masteryCrownIndicator.rotation.y = elapsed * 2.6;
+    masteryCrownIndicator.position.y = 2.45 + Math.sin(elapsed * 5) * 0.08;
+  }
+
+  // 紙吹雪の3D重力舞い落ち
+  confettiParticles.forEach((p) => {
+    p.vel.y -= 7.8 * dt;
+    p.vel.multiplyScalar(0.985);
+    p.mesh.position.addScaledVector(p.vel, dt);
+    p.mesh.rotation.x += p.rotVel.x * dt;
+    p.mesh.rotation.y += p.rotVel.y * dt;
+    if (p.mesh.position.y < 0.05) {
+      p.mesh.position.y = 0.05;
+      p.vel.set(0, 0, 0);
+    }
+  });
+
+  // 過負荷落下アイスの重力落下＆着地スプラット変形・タップぷるぷる振動
+  if (droppedSplatGroup) {
+    const ud = droppedSplatGroup.userData;
+    if (!ud.landed) {
+      ud.vel.y -= 17.5 * dt;
+      droppedSplatGroup.position.addScaledVector(ud.vel, dt);
+      const floorY = Math.abs(droppedSplatGroup.position.z) < 0.58 && Math.abs(droppedSplatGroup.position.x) < 3.0 ? 1.32 : 0.08;
+      if (droppedSplatGroup.position.y <= floorY) {
+        droppedSplatGroup.position.y = floorY;
+        ud.landed = true;
+        ud.jiggleTimer = 0.7;
+        ud.blob.scale.set(1.75, 0.34, 1.75);
+        ud.droplets.forEach((dr) => {
+          dr.mesh.visible = true;
+          dr.mesh.position.set(Math.cos(dr.angle) * dr.dist, 0.02, Math.sin(dr.angle) * dr.dist);
+          dr.mesh.scale.set(1.3, 0.45, 1.3);
+        });
+      }
+    } else if (ud.jiggleTimer > 0) {
+      ud.jiggleTimer = Math.max(0, ud.jiggleTimer - dt);
+      const w = Math.sin(ud.jiggleTimer * 36) * ud.jiggleTimer * 0.45;
+      ud.blob.scale.set(1.75 + w, 0.34 - w * 0.35, 1.75 + w);
+    }
+  }
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(0.05, clock.getDelta());
+  const elapsed = clock.elapsedTime;
+
+  updateRodAndIce(dt, elapsed);
+  updateHandsAndCharacters(dt, elapsed);
+
+  if (state.terminalState === TERMINAL_STATES.PLAYING && state.hasStarted) {
+    state.showTime += dt;
+    const progress = Math.min(1, state.showTime / SPEC_QUANTITIES.SHOW_DURATION_SEC);
+    clockArcEl.setAttribute('stroke-dashoffset', String(88 * (1 - progress)));
+    clockHandMesh.rotation.z = -progress * Math.PI * 2;
+
+    // 入力変数（座標 nx, ny, 速度 dragSpeed）を状態遷移評価式へ直接渡して評価
+    const evalRes = evaluateTerminalTransition(
+      {
+        stage: state.stage,
+        ribbonCount: state.ribbonCount,
+        showTime: state.showTime,
+        rodOverload: state.rodOverload,
+        boundaryPushTime: state.boundaryPushTime,
+        nearestConeDist: state.nearestConeDist,
+        captureHoldTime: state.captureHoldTime
+      },
+      {
+        nx: state.inputNX,
+        ny: state.inputNY,
+        dragSpeed: state.dragSpeed
+      }
+    );
+
+    if (evalRes.stateId !== TERMINAL_STATES.PLAYING) {
+      applyTerminalTransition(evalRes);
+    }
+  }
+
+  updateDynamicCamera(dt, elapsed);
+  updateEnvironmentAndEndingFX(dt, elapsed);
+  renderer.render(scene, camera);
+}
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+/* ============================================================================
+ * 15. 【完了条件4 検証用アサーション関数および対応関係明記】
+ *
+ * 有効入力範囲（nx ∈ [-1.0, 1.0], ny ∈ [-1.0, 1.0], dragSpeed ∈ [0.0, 20.0]）内の
+ * 3つの異なる具体的入力値を条件式 evaluateTerminalTransition() に代入し、
+ * 3種類の排他的な到達状態IDへ遷移し構造変化が発生することを自動検証する。
+ *
+ * ■ 対応関係1（最小値 / 無操作・静止入力 → 目標不成立状態：早期奪取失敗）
+ *   - 具体的入力値: { nx: 0.0, ny: 0.0, dragSpeed: 0.0 } （無操作静止、captureHoldTime = 0.60s）
+ *   - 発火条件式: !(stage >= 3 && ribbonCount >= 15) && (dragSpeed < 0.35 && nearestConeDist < 0.48 && captureHoldTime >= 0.55)
+ *   - 到達状態ID: 'RESULT_SNATCHED_EARLY'
+ *   - 発生する構造変化:
+ *       ・表示要素の構成: 鉄棒のアイス塊が消え、正面客のコーンに1玉のみ乗って退場し、未点灯ランプが残る
+ *       ・物理的/論理的ステータス: rodHasIce=false, rodBent=false, iceDroppedSplat=false, finaleTowerBuilt=false
+ *       ・次に実行可能な操作: ['TAP_RETRY']（ドラッグ逃がし無効、リトライボタンタップのみ）
+ *
+ * ■ 対応関係2（範囲中央の値 / 窓枠内での適正回避ドラッグ → 目標成立状態：職人ショー大歓喜フィナーレ）
+ *   - 具体的入力値: { nx: 0.35, ny: 0.25, dragSpeed: 4.5 } （radialOffset ≈ 1.18 <= 2.65 で3段階＆糸15本蓄積達成後、showTime = 38.0s）
+ *   - 発火条件式: rodOverload < 1.0 && (stage >= 3 && ribbonCount >= 15) && (showTime >= 38.0 || isCapturedByCone)
+ *   - 到達状態ID: 'RESULT_MASTER_FINALE'
+ *   - 発生する構造変化:
+ *       ・表示要素の構成: コーン上に3段山盛りアイスタワー＋黄金王冠＋紙吹雪80個が生成され、行列全員が歓喜ジャンプ
+ *       ・物理的/論理的ステータス: rodHasIce=false, finaleTowerBuilt=true, customerPosture='CHEERING_JUMP'
+ *       ・次に実行可能な操作: ['TAP_RETRY', 'DRAG_ORBIT_CELEBRATION', 'TAP_CONFETTI_BURST']（360度カメラ見回し＆紙吹雪バースト操作が可能）
+ *
+ * ■ 対応関係3（最大値 / 窓枠外周への過負荷暴走ドラッグ → 目標不成立状態：過負荷すっぽ抜け落下破綻）
+ *   - 具体的入力値: { nx: 0.95, ny: 0.92, dragSpeed: 18.0 } （radialOffset ≈ 3.42 > 2.65 の危険域暴走で rodOverload = 1.0）
+ *   - 発火条件式: (radialOffset > 2.65 && (dragSpeed > 15.5 || boundaryPushTime >= 0.65)) && rodOverload >= 1.0
+ *   - 到達状態ID: 'RESULT_OVERLOAD_DROP'
+ *   - 発生する構造変化:
+ *       ・表示要素の構成: 自動補正せずアイス塊が分離落下して平たいスプラット塊＋飛沫8個に変形、鉄棒が曲がり客全員が後方ズッコケ姿勢になる
+ *       ・物理的/論理的ステータス: rodHasIce=false, rodBent=true, iceDroppedSplat=true, customerPosture='TUMBLED_BACKWARD'
+ *       ・次に実行可能な操作: ['TAP_RETRY', 'TAP_SPLAT_JIGGLE']（潰れたアイスをタップしてぷるぷる揺らす専用リアクション＋リトライが可能）
+ * ============================================================================ */
+function runTransitionVerificationSuite() {
+  // ケース1：最小値（無操作・静止）
+  const resCase1 = evaluateTerminalTransition(
+    { stage: 1, ribbonCount: 2, showTime: 4.0, rodOverload: 0.0, boundaryPushTime: 0.0, nearestConeDist: 0.25, captureHoldTime: 0.60 },
+    { nx: 0.0, ny: 0.0, dragSpeed: 0.0 }
+  );
+
+  // ケース2：範囲中央の値（窓枠内での適正ドラッグで3段階＆糸15本達成）
+  const resCase2 = evaluateTerminalTransition(
+    { stage: 3, ribbonCount: 18, showTime: 38.0, rodOverload: 0.0, boundaryPushTime: 0.0, nearestConeDist: 0.95, captureHoldTime: 0.0 },
+    { nx: 0.35, ny: 0.25, dragSpeed: 4.5 }
+  );
+
+  // ケース3：最大値（窓枠外への過負荷高速ドラッグ）
+  const resCase3 = evaluateTerminalTransition(
+    { stage: 2, ribbonCount: 8, showTime: 12.0, rodOverload: 1.0, boundaryPushTime: 0.70, nearestConeDist: 1.60, captureHoldTime: 0.0 },
+    { nx: 0.95, ny: 0.92, dragSpeed: 18.0 }
+  );
+
+  console.assert(resCase1.stateId === 'RESULT_SNATCHED_EARLY', 'Case 1 must transition to RESULT_SNATCHED_EARLY');
+  console.assert(resCase2.stateId === 'RESULT_MASTER_FINALE', 'Case 2 must transition to RESULT_MASTER_FINALE');
+  console.assert(resCase3.stateId === 'RESULT_OVERLOAD_DROP', 'Case 3 must transition to RESULT_OVERLOAD_DROP');
+
+  const uniqueStates = new Set([resCase1.stateId, resCase2.stateId, resCase3.stateId]);
+  console.assert(uniqueStates.size === 3, 'All 3 inputs must produce 3 mutually exclusive state IDs');
+  console.assert(resCase2.isGoalAchieved === true && resCase1.isGoalAchieved === false && resCase3.isGoalAchieved === false,
+    'Must include both goal-achieved and uncorrected goal-failed states');
+
+  return { resCase1, resCase2, resCase3 };
+}
+
+runTransitionVerificationSuite();
+updateStageVisuals();
+updateHudGauges();
+animate();
+</script>
+</body>
+</html>
