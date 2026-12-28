@@ -1,0 +1,2547 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>👑💤</title>
+<style>
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: radial-gradient(circle at 50% 35%, #2a2356 0%, #14102e 70%, #0b081c 100%);
+    touch-action: none;
+  }
+  #app {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+    cursor: grab;
+  }
+  canvas.dragging-item {
+    cursor: grabbing;
+  }
+  /* Non-verbal bubble loader (zero text, zero numbers) */
+  #loader {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    background: radial-gradient(circle at 50% 40%, #2a2356 0%, #120e29 100%);
+    z-index: 20;
+    transition: opacity 0.45s ease;
+    pointer-events: none;
+  }
+  #loader.hidden {
+    opacity: 0;
+  }
+  .load-bubble {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 32% 30%, rgba(255,255,255,0.95), rgba(175,225,255,0.45) 55%, rgba(215,180,255,0.2));
+    box-shadow: 0 0 18px rgba(185, 225, 255, 0.55), inset 0 0 8px rgba(255,255,255,0.8);
+    animation: bubblePulse 1.1s infinite ease-in-out;
+  }
+  .load-bubble:nth-child(2) { width: 36px; height: 36px; animation-delay: 0.18s; }
+  .load-bubble:nth-child(3) { width: 48px; height: 48px; animation-delay: 0.36s; }
+  @keyframes bubblePulse {
+    0%, 100% { transform: translateY(0) scale(0.88); opacity: 0.65; }
+    50% { transform: translateY(-14px) scale(1.12); opacity: 1; }
+  }
+</style>
+</head>
+<body>
+<div id="loader">
+  <div class="load-bubble"></div>
+  <div class="load-bubble"></div>
+  <div class="load-bubble"></div>
+</div>
+<div id="app"></div>
+
+<script type="module">
+/* ============================================================================
+ * 眠れる王様のふわふわ積み放題 3D (Non-Verbal True 3D Interactive Game)
+ * - 文字・数字UI一切なし（完全ノンバーバル：絵・光・動きのみで伝達）
+ * - 操作：タップとドラッグのみ（アイテム投入・床落ち回収・透視カメラ遠近回転）
+ * - Three.js 真の3D：実在メッシュ・透視投影カメラ・PBR・PMREM環境光・影・ACESトーンマッピング
+ * ============================================================================ */
+
+async function loadThree() {
+  const urls = [
+    'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js',
+    'https://unpkg.com/three@0.160.0/build/three.module.js'
+  ];
+  for (const url of urls) {
+    try {
+      return await import(url);
+    } catch (err) {
+      console.warn('Fallback CDN retry:', url, err);
+    }
+  }
+  throw new Error('Three.js load failed');
+}
+
+/* ============================================================================
+ * 物量・閾値・寸法の数値定義 (Quantitative Specifications)
+ * ============================================================================ */
+const CONFIG = Object.freeze({
+  // 段階遷移の閾値（いびき泡の数・積載数）
+  PALACE_UNLOCK_BUBBLES: 6,       // 周囲のいびき泡6個で「小さなベッド」→「大きな宮殿のベッド」＋3種目解放
+  FLOAT_ASCEND_BUBBLES: 16,       // 周囲のいびき泡16個で「ベッドごと空中浮遊」目標成立状態へ遷移
+  MAX_SINGLE_STACK: 8,            // 1つの山が8個に達すると過負荷破綻（山崩れ＆王様寝返り）
+  MAX_TOTAL_STACK: 22,            // 3山の合計が22個に達しても過負荷破綻（山崩れ＆王様寝返り）
+  WARNING_STACK_COUNT: 6,         // 6個以上で山が大きく揺れ、7個で限界警告しずくエフェクト
+
+  // ベッドの受け止め有効半径（m）
+  SMALL_BED_ACCEPT_RADIUS: 1.48,  // 段階1：小さなベッド受け止め半径 1.48m
+  PALACE_BED_ACCEPT_RADIUS: 2.25, // 段階2・3：宮殿の大ベッド受け止め半径 2.25m
+
+  // ベッド・浮遊の寸法（m）
+  SMALL_BED_SIZE: { w: 1.85, h: 0.58, d: 2.65 },
+  PALACE_BED_SIZE: { w: 3.05, h: 0.78, d: 3.55, pillarH: 2.95 },
+  FLOAT_TARGET_HEIGHT: 3.05,      // 浮遊時のベッド上昇高度 +3.05m
+
+  // 種類別アイテム寸法と1段あたりの積み上がり高さ（m）
+  ITEM_SPECS: {
+    pillow:  { stepH: 0.25, w: 0.94, h: 0.26, d: 0.66, anchorX: -0.62, anchorZ: -0.22 },
+    cushion: { stepH: 0.28, radius: 0.43, h: 0.29,     anchorX:  0.00, anchorZ:  0.08 },
+    plush:   { stepH: 0.39, bodyR: 0.23, headR: 0.18,  anchorX:  0.62, anchorZ:  0.34 }
+  },
+
+  // いびき泡の物量（m・個数）
+  NOSE_BUBBLE_MIN_R: 0.18,        // 王様の鼻先いびき泡の最小半径 0.18m
+  NOSE_BUBBLE_STEP_R: 0.036,      // 1個載せるごとの鼻先いびき泡膨張量 +0.036m
+  NOSE_BUBBLE_MAX_R: 0.92,        // 王様の鼻先いびき泡の最大半径 0.92m
+  AMBIENT_BUBBLE_MIN_R: 0.23,     // ベッド周囲に積もる泡の半径 0.23m〜0.40m
+  AMBIENT_BUBBLE_MAX_R: 0.40,
+  MAX_VISIBLE_AMBIENT_BUBBLES: 32,// 周囲に同時保持する最大泡メッシュ数 32個
+  MAX_FALLEN_FLOOR_ITEMS: 8,      // ベッド外の床に転がしておける最大迷子アイテム数 8個
+
+  // 透視投影カメラの距離・角度範囲（操作により遠近が実際に変化）
+  CAM_FOV: 46,
+  CAM_MIN_RADIUS: 4.8,
+  CAM_MAX_RADIUS: 11.4,
+  CAM_INITIAL_RADIUS: 7.5,
+  CAM_MIN_PHI: 0.38,
+  CAM_MAX_PHI: 1.20,
+  TAP_THRESHOLD_PX: 12            // 12px未満の移動はタップ、12px以上はドラッグとして判定
+});
+
+/* ============================================================================
+ * 排他的到達状態IDの定義 (Exclusive Outcome State IDs)
+ * ============================================================================ */
+const OUTCOME_STATES = Object.freeze({
+  STACK_ACCUMULATED:  'STATE_STACK_ACCUMULATED',  // ベッド内積載＆泡蓄積（段階1）
+  PALACE_UNLOCKED:    'STATE_PALACE_UNLOCKED',    // 段階2到達：宮殿大ベッド進化＆3種目ぬいぐるみ解放
+  FLOATING_ASCENDED:  'STATE_FLOATING_ASCENDED',  // 目標成立状態（段階3）：いびき泡浮遊ベッド到達
+  DROP_OUTSIDE_FALL:  'STATE_DROP_OUTSIDE_FALL',  // 目標不成立状態①（自動補正なし）：ベッド外への落下・空振り
+  OVERLOAD_COLLAPSE:  'STATE_OVERLOAD_COLLAPSE',  // 目標不成立状態②（過負荷破綻）：山崩れ＆王様寝返りリセット発火
+  CAMERA_ORBIT_SHIFT: 'STATE_CAMERA_ORBIT_SHIFT'  // 透視カメラ軌道・遠近距離変化状態
+});
+
+/* ============================================================================
+ * 純粋関数による入力条件分岐評価器（完了条件1・2・4対応）
+ * 入力変数（座標 dropX/dropZ、ドラッグ距離 dragDistancePx、選択種別 itemType）と
+ * 現在の状態スナップショットを直接評価して排他的な到達状態IDと構造変化を返す
+ * ============================================================================ */
+function evaluateInputOutcome(snapshot, input) {
+  // トレイロック中（過負荷崩落＆王様寝返り進行中）は新規アイテム投入不可
+  if (snapshot.trayLocked && input.itemType !== null) {
+    return {
+      outcomeStateId: OUTCOME_STATES.OVERLOAD_COLLAPSE,
+      acceptedOnBed: false,
+      structuralChange: {
+        elementComposition: 'SCATTERING_DEBRIS_ACTIVE',
+        entityStatus: 'COLLAPSING_LOCKED',
+        nextAvailableActions: ['ORBIT_CAMERA_ONLY']
+      }
+    };
+  }
+
+  // アイテム非選択時の背景ドラッグ → 透視カメラ軌道＆遠近距離シフト
+  if (input.itemType === null) {
+    return {
+      outcomeStateId: OUTCOME_STATES.CAMERA_ORBIT_SHIFT,
+      acceptedOnBed: false,
+      structuralChange: {
+        elementComposition: 'PERSPECTIVE_FRUSTUM_UPDATED',
+        entityStatus: 'USER_ORBITING_3D_CAMERA',
+        nextAvailableActions: ['TAP_TRAY', 'DRAG_DROP_ITEM', 'ORBIT_CAMERA']
+      }
+    };
+  }
+
+  // 未解放アイテム（段階1での plush 等）の制約チェック
+  if (input.itemType === 'plush' && !snapshot.plushUnlocked) {
+    return {
+      outcomeStateId: OUTCOME_STATES.DROP_OUTSIDE_FALL,
+      acceptedOnBed: false,
+      structuralChange: {
+        elementComposition: 'LOCKED_SLOT_REJECTED',
+        entityStatus: 'SLOT_LOCKED',
+        nextAvailableActions: ['TAP_UNLOCKED_TRAY', 'DRAG_UNLOCKED_ITEM', 'ORBIT_CAMERA']
+      }
+    };
+  }
+
+  const radialDist = Math.hypot(input.dropX, input.dropZ);
+  const isTapInput = (input.actionType === 'TAP_TRAY' || input.actionType === 'TAP_FALLEN') &&
+                     (input.dragDistancePx < CONFIG.TAP_THRESHOLD_PX);
+  const isInsideBedZone = isTapInput || (radialDist <= snapshot.bedAcceptRadius);
+
+  // 分岐A：ベッド受け止め範囲外へドラッグ＆ドロップ → 自動補正せず床へ重力落下（目標不成立状態①）
+  if (!isInsideBedZone) {
+    return {
+      outcomeStateId: OUTCOME_STATES.DROP_OUTSIDE_FALL,
+      acceptedOnBed: false,
+      radialDist,
+      structuralChange: {
+        elementComposition: 'FALLEN_ITEM_ADDED_ON_FLOOR_RING',
+        entityStatus: 'FALLEN_ON_FLOOR_GRAVITY_BOUNCE',
+        nextAvailableActions: ['PICKUP_FALLEN_ITEM', 'TAP_TRAY', 'DRAG_DROP_ITEM', 'ORBIT_CAMERA']
+      }
+    };
+  }
+
+  // ベッド受け止め範囲内への投入：次の山の個数と総個数・いびき泡数を算出
+  const currentSingleCount = snapshot.stackCounts[input.itemType] || 0;
+  const nextSingleStackCount = currentSingleCount + 1;
+  const nextTotalCount = snapshot.totalStacked + 1;
+
+  // 分岐B：単一山上限(>=8) または 総積載上限(>=22) → 過負荷による山崩れ破綻＆寝返り（目標不成立状態②）
+  if (nextSingleStackCount >= CONFIG.MAX_SINGLE_STACK || nextTotalCount >= CONFIG.MAX_TOTAL_STACK) {
+    return {
+      outcomeStateId: OUTCOME_STATES.OVERLOAD_COLLAPSE,
+      acceptedOnBed: true,
+      overloadedStack: input.itemType,
+      nextSingleStackCount,
+      nextTotalCount,
+      structuralChange: {
+        elementComposition: 'ALL_STACKS_SCATTERED_AND_TRAY_RETRACTED',
+        entityStatus: 'CRITICAL_COLLAPSING_AND_KING_ROLLING_OVER',
+        nextAvailableActions: ['ORBIT_CAMERA_ONLY_UNTIL_ROLL_COMPLETE']
+      }
+    };
+  }
+
+  // 3山の高さ揃い共鳴ボーナス判定（全解放済み山が同じ高さ≥1になるとき泡+2、通常は泡+1）
+  const tempCounts = { ...snapshot.stackCounts, [input.itemType]: nextSingleStackCount };
+  const unlockedTypes = snapshot.plushUnlocked ? ['pillow', 'cushion', 'plush'] : ['pillow', 'cushion'];
+  const allEqualAndPositive = tempCounts[unlockedTypes[0]] > 0 &&
+    unlockedTypes.every(t => tempCounts[t] === tempCounts[unlockedTypes[0]]);
+  const bubbleGain = allEqualAndPositive ? 2 : 1;
+  const nextBubbleCount = snapshot.settledBubbles + bubbleGain;
+
+  // 分岐C：いびき泡が16個以上に到達 → ベッドごと空中浮遊（目標成立状態！）
+  if (nextBubbleCount >= CONFIG.FLOAT_ASCEND_BUBBLES) {
+    return {
+      outcomeStateId: OUTCOME_STATES.FLOATING_ASCENDED,
+      acceptedOnBed: true,
+      bubbleGain,
+      nextSingleStackCount,
+      nextTotalCount,
+      nextBubbleCount,
+      harmonyBonus: allEqualAndPositive,
+      structuralChange: {
+        elementComposition: 'BED_ELEVATED_3M_WITH_BUBBLE_CLOUD_AND_STAR_RING',
+        entityStatus: 'FLOATING_BED_BUOYANT_OSCILLATION',
+        nextAvailableActions: ['STACK_ON_FLOATING_BED_ALL_3_TYPES', 'ORBIT_3D_LOW_ANGLE_CAMERA']
+      }
+    };
+  }
+
+  // 分岐D：いびき泡が6個以上に到達 → 大きな宮殿のベッドへ進化＆3種目（ぬいぐるみ）解放
+  if (nextBubbleCount >= CONFIG.PALACE_UNLOCK_BUBBLES && snapshot.bedMode === 'SMALL_BED') {
+    return {
+      outcomeStateId: OUTCOME_STATES.PALACE_UNLOCKED,
+      acceptedOnBed: true,
+      bubbleGain,
+      nextSingleStackCount,
+      nextTotalCount,
+      nextBubbleCount,
+      harmonyBonus: allEqualAndPositive,
+      structuralChange: {
+        elementComposition: 'PALACE_CANOPY_BED_EXPANDED_AND_PLUSH_TRAY_ADDED',
+        entityStatus: 'PALACE_BED_ACTIVE_3_STACKS_ENABLED',
+        nextAvailableActions: ['TAP_OR_DRAG_PILLOW_CUSHION_AND_NEW_PLUSH', 'ORBIT_CAMERA']
+      }
+    };
+  }
+
+  // 分岐E：通常の山積み上げ＆いびき泡蓄積
+  return {
+    outcomeStateId: OUTCOME_STATES.STACK_ACCUMULATED,
+    acceptedOnBed: true,
+    bubbleGain,
+    nextSingleStackCount,
+    nextTotalCount,
+    nextBubbleCount,
+    harmonyBonus: allEqualAndPositive,
+    structuralChange: {
+      elementComposition: 'STACK_MESH_ADDED_AND_AMBIENT_SNORE_BUBBLE_SPAWNED',
+      entityStatus: 'STACKED_ELASTIC_BOUNCE',
+      nextAvailableActions: ['TAP_TRAY', 'DRAG_DROP_ITEM', 'ORBIT_CAMERA']
+    }
+  };
+}
+
+/* ============================================================================
+ * 完了条件4の自動検証アサーション関数 (Verification Assertions for 3 Concrete Inputs)
+ * 有効入力範囲内の3つの異なる具体的入力値を条件式に代入し、3種類の排他的到達状態IDと
+ * 構造変化へ遷移することを検証する（画面には文字を出さず console.assert とオブジェクト記録）
+ * ============================================================================ */
+function runCompletionVerificationAssertions() {
+  // ケース1：ベッド外周フロア座標へのドラッグ＆ドロップ入力 → STATE_DROP_OUTSIDE_FALL（落下・空振り不成立）
+  const snapshotCase1 = {
+    bedMode: 'SMALL_BED',
+    bedAcceptRadius: CONFIG.SMALL_BED_ACCEPT_RADIUS, // 1.48m
+    plushUnlocked: false,
+    trayLocked: false,
+    stackCounts: { pillow: 2, cushion: 1, plush: 0 },
+    totalStacked: 3,
+    settledBubbles: 3
+  };
+  const concreteInput1 = {
+    actionType: 'DRAG_DROP_ITEM',
+    itemType: 'pillow',
+    dropX: 3.20,
+    dropZ: 1.80,
+    dragDistancePx: 185
+  };
+  const res1 = evaluateInputOutcome(snapshotCase1, concreteInput1);
+
+  // ケース2：有効範囲中央への分散積載入力（泡16個到達） → STATE_FLOATING_ASCENDED（空中浮遊・目標成立）
+  const snapshotCase2 = {
+    bedMode: 'PALACE_BED',
+    bedAcceptRadius: CONFIG.PALACE_BED_ACCEPT_RADIUS, // 2.25m
+    plushUnlocked: true,
+    trayLocked: false,
+    stackCounts: { pillow: 5, cushion: 5, plush: 5 },
+    totalStacked: 15,
+    settledBubbles: 15
+  };
+  const concreteInput2 = {
+    actionType: 'DRAG_DROP_ITEM',
+    itemType: 'plush',
+    dropX: 0.15,
+    dropZ: 0.45,
+    dragDistancePx: 140
+  };
+  const res2 = evaluateInputOutcome(snapshotCase2, concreteInput2);
+
+  // ケース3：単一山7個状態での同種8個目偏り投入 → STATE_OVERLOAD_COLLAPSE（過負荷破綻・山崩れ＆寝返り）
+  const snapshotCase3 = {
+    bedMode: 'PALACE_BED',
+    bedAcceptRadius: CONFIG.PALACE_BED_ACCEPT_RADIUS,
+    plushUnlocked: true,
+    trayLocked: false,
+    stackCounts: { pillow: 7, cushion: 1, plush: 0 },
+    totalStacked: 8,
+    settledBubbles: 8
+  };
+  const concreteInput3 = {
+    actionType: 'TAP_TRAY',
+    itemType: 'pillow',
+    dropX: -0.62,
+    dropZ: -0.22,
+    dragDistancePx: 3
+  };
+  const res3 = evaluateInputOutcome(snapshotCase3, concreteInput3);
+
+  console.assert(
+    res1.outcomeStateId === OUTCOME_STATES.DROP_OUTSIDE_FALL,
+    'Assertion 1 Failed: Expected STATE_DROP_OUTSIDE_FALL', res1
+  );
+  console.assert(
+    res2.outcomeStateId === OUTCOME_STATES.FLOATING_ASCENDED,
+    'Assertion 2 Failed: Expected STATE_FLOATING_ASCENDED', res2
+  );
+  console.assert(
+    res3.outcomeStateId === OUTCOME_STATES.OVERLOAD_COLLAPSE,
+    'Assertion 3 Failed: Expected STATE_OVERLOAD_COLLAPSE', res3
+  );
+  console.assert(
+    new Set([res1.outcomeStateId, res2.outcomeStateId, res3.outcomeStateId]).size === 3,
+    'Assertion Distinctness Failed: All 3 outcome IDs must be mutually exclusive'
+  );
+
+  window.__VERIFICATION_MATRIX__ = [
+    {
+      caseId: 1,
+      concreteInput: concreteInput1,
+      conditionExpression: 'input.itemType !== null && input.dragDistancePx >= 12 && Math.hypot(input.dropX, input.dropZ) > snapshot.bedAcceptRadius',
+      outcomeStateId: res1.outcomeStateId,
+      structuralChange: res1.structuralChange
+    },
+    {
+      caseId: 2,
+      concreteInput: concreteInput2,
+      conditionExpression: 'Math.hypot(input.dropX, input.dropZ) <= snapshot.bedAcceptRadius && nextSingleStackCount < 8 && nextTotalCount < 22 && nextBubbleCount >= 16',
+      outcomeStateId: res2.outcomeStateId,
+      structuralChange: res2.structuralChange
+    },
+    {
+      caseId: 3,
+      concreteInput: concreteInput3,
+      conditionExpression: '(input.dragDistancePx < 12 || Math.hypot(input.dropX, input.dropZ) <= snapshot.bedAcceptRadius) && (nextSingleStackCount >= 8 || nextTotalCount >= 22)',
+      outcomeStateId: res3.outcomeStateId,
+      structuralChange: res3.structuralChange
+    }
+  ];
+}
+
+/* ============================================================================
+ * 優しい効果音シンセサイザー (Web Audio API - 外部音源不要・完全ノンバーバル音響)
+ * ============================================================================ */
+class CozySoundSynth {
+  constructor() {
+    this.ctx = null;
+  }
+  unlock() {
+    try {
+      if (!this.ctx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) this.ctx = new AudioCtx();
+      }
+      if (this.ctx && this.ctx.state === 'suspended') {
+        this.ctx.resume();
+      }
+    } catch (_) {}
+  }
+  playTone(freq, duration = 0.16, type = 'sine', gainVal = 0.12, slideTo = null, delay = 0) {
+    if (!this.ctx) return;
+    try {
+      const now = this.ctx.currentTime + delay;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      if (slideTo) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(30, slideTo), now + duration);
+      }
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(gainVal, now + 0.018);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + duration + 0.02);
+    } catch (_) {}
+  }
+  playPickup() {
+    this.unlock();
+    this.playTone(380, 0.11, 'sine', 0.10, 560);
+  }
+  playStack(stackIndex, harmony = false) {
+    this.unlock();
+    const scale = [293.66, 329.63, 369.99, 440.0, 493.88, 587.33, 659.25, 739.99];
+    const base = scale[Math.min(stackIndex, scale.length - 1)];
+    this.playTone(base * 0.75, 0.19, 'triangle', 0.13, base * 1.15);
+    // いびき泡がぷくっと膨らむ音
+    this.playTone(190 + stackIndex * 18, 0.24, 'sine', 0.09, 320 + stackIndex * 25, 0.07);
+    if (harmony) {
+      [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+        this.playTone(f, 0.26, 'sine', 0.08, f * 1.03, 0.05 + i * 0.055);
+      });
+    }
+  }
+  playMissDrop() {
+    this.unlock();
+    this.playTone(260, 0.18, 'triangle', 0.11, 125);
+    this.playTone(155, 0.14, 'sine', 0.08, 110, 0.14);
+  }
+  playPalaceUpgrade() {
+    this.unlock();
+    const notes = [392.0, 493.88, 587.33, 783.99, 987.77];
+    notes.forEach((f, i) => this.playTone(f, 0.34, 'triangle', 0.11, f * 1.02, i * 0.07));
+  }
+  playFloatAscend() {
+    this.unlock();
+    const notes = [329.63, 415.30, 493.88, 659.25, 830.61, 987.77];
+    notes.forEach((f, i) => this.playTone(f, 0.48, 'sine', 0.09, f * 1.05, i * 0.08));
+  }
+  playCollapseAndRoll() {
+    this.unlock();
+    // ぽよよ〜ん＆ゴロロ〜ン
+    this.playTone(340, 0.42, 'sawtooth', 0.07, 95);
+    this.playTone(220, 0.50, 'triangle', 0.13, 75, 0.10);
+    for (let i = 0; i < 6; i++) {
+      this.playTone(620 + i * 90, 0.09, 'sine', 0.07, 980 + i * 70, 0.28 + i * 0.06);
+    }
+  }
+}
+
+/* ============================================================================
+ * メイン3Dゲームアプリケーション起動
+ * ============================================================================ */
+(async function bootGame() {
+  runCompletionVerificationAssertions();
+
+  const THREE = await loadThree();
+  const sound = new CozySoundSynth();
+  const container = document.getElementById('app');
+  const loaderEl = document.getElementById('loader');
+
+  /* --------------------------------------------------------------------------
+   * 1. Renderer / Scene / PerspectiveCamera / ACES / Shadows / PMREM Environment
+   * -------------------------------------------------------------------------- */
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.12;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  container.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.FogExp2(0x1b153c, 0.018);
+
+  const camera = new THREE.PerspectiveCamera(
+    CONFIG.CAM_FOV,
+    window.innerWidth / window.innerHeight,
+    0.1,
+    120
+  );
+
+  // プロシージャルEquirectangular環境マップ生成（PMREMによる本格PBR環境反射・環境光）
+  function buildRoyalEnvironment(rendererInstance) {
+    const envCanvas = document.createElement('canvas');
+    envCanvas.width = 256;
+    envCanvas.height = 128;
+    const ctx = envCanvas.getContext('2d');
+    const grad = ctx.createLinearGradient(0, 0, 0, 128);
+    grad.addColorStop(0.0, '#5f6caf');
+    grad.addColorStop(0.35, '#ffdfb8');
+    grad.addColorStop(0.55, '#ffd1a6');
+    grad.addColorStop(1.0, '#37285c');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 128);
+
+    // 柔らかいシャンデリア光源ハイライトスポット
+    const spots = [
+      { x: 64, y: 34, r: 26, c: 'rgba(255,250,230,0.95)' },
+      { x: 185, y: 30, r: 30, c: 'rgba(255,235,195,0.9)' },
+      { x: 128, y: 52, r: 22, c: 'rgba(190,230,255,0.75)' }
+    ];
+    for (const s of spots) {
+      const rg = ctx.createRadialGradient(s.x, s.y, 1, s.x, s.y, s.r);
+      rg.addColorStop(0, s.c);
+      rg.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const envTex = new THREE.CanvasTexture(envCanvas);
+    envTex.mapping = THREE.EquirectangularReflectionMapping;
+    envTex.colorSpace = THREE.SRGBColorSpace;
+    const pmrem = new THREE.PMREMGenerator(rendererInstance);
+    const envRT = pmrem.fromEquirectangular(envTex);
+    envTex.dispose();
+    pmrem.dispose();
+    return envRT.texture;
+  }
+  scene.environment = buildRoyalEnvironment(renderer);
+
+  // ライティング構成（環境光＋メインシャドウ太陽光＋暖色ナイトランプ）
+  const hemiLight = new THREE.HemisphereLight(0xfff4e4, 0x4d3c7a, 0.85);
+  scene.add(hemiLight);
+
+  const mainDirLight = new THREE.DirectionalLight(0xfff1d6, 2.05);
+  mainDirLight.position.set(5.8, 11.5, 6.4);
+  mainDirLight.castShadow = true;
+  mainDirLight.shadow.mapSize.set(2048, 2048);
+  mainDirLight.shadow.camera.near = 1.0;
+  mainDirLight.shadow.camera.far = 32;
+  const dCam = 8.5;
+  mainDirLight.shadow.camera.left = -dCam;
+  mainDirLight.shadow.camera.right = dCam;
+  mainDirLight.shadow.camera.top = dCam;
+  mainDirLight.shadow.camera.bottom = -dCam;
+  mainDirLight.shadow.bias = -0.0005;
+  scene.add(mainDirLight);
+
+  const warmLampLeft = new THREE.PointLight(0xffb45c, 1.8, 11, 1.6);
+  warmLampLeft.position.set(-3.2, 2.2, -1.8);
+  scene.add(warmLampLeft);
+
+  const coolRimRight = new THREE.PointLight(0x8fd8ff, 1.3, 13, 1.5);
+  coolRimRight.position.set(3.8, 3.5, -2.5);
+  scene.add(coolRimRight);
+
+  /* --------------------------------------------------------------------------
+   * 2. プロシージャルPBRテクスチャ＆共通ジオメトリ生成ヘルパー
+   * -------------------------------------------------------------------------- */
+  function makePatternTexture(type, primaryHex, secondaryHex) {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = primaryHex;
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillStyle = secondaryHex;
+
+    if (type === 'checkerFloor') {
+      const sz = 32;
+      for (let y = 0; y < 8; y++) {
+        for (let x = 0; x < 8; x++) {
+          if ((x + y) % 2 === 0) ctx.fillRect(x * sz, y * sz, sz, sz);
+        }
+      }
+    } else if (type === 'stripes') {
+      for (let i = 0; i < 8; i++) {
+        ctx.fillRect(i * 32, 0, 14, 256);
+      }
+    } else if (type === 'dots') {
+      for (let y = 16; y < 256; y += 36) {
+        for (let x = 16; x < 256; x += 36) {
+          ctx.beginPath();
+          ctx.arc(x + ((y / 36) % 2) * 14, y, 8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  // ふかふか枕用の膨らみ角丸ジオメトリ（外部アドオン不要）
+  function createFluffyPillowGeometry(w, h, d) {
+    const geo = new THREE.BoxGeometry(w, h, d, 14, 8, 12);
+    const pos = geo.attributes.position;
+    const hw = w * 0.5, hh = h * 0.5, hd = d * 0.5;
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i);
+      const vy = pos.getY(i);
+      const vz = pos.getZ(i);
+      const nx = vx / hw;
+      const ny = vy / hh;
+      const nz = vz / hd;
+      // 中央がふっくら膨らみ、角が丸く絞られる変形
+      const bulge = Math.cos(nx * Math.PI * 0.42) * Math.cos(nz * Math.PI * 0.42);
+      const pinch = 1.0 - 0.14 * (nx * nx * nz * nz);
+      pos.setXYZ(
+        i,
+        vx * pinch,
+        vy * (0.58 + 0.58 * bulge),
+        vz * pinch
+      );
+    }
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  const SHARED = {
+    pillowGeo: createFluffyPillowGeometry(
+      CONFIG.ITEM_SPECS.pillow.w,
+      CONFIG.ITEM_SPECS.pillow.h,
+      CONFIG.ITEM_SPECS.pillow.d
+    ),
+    tasselGeo: new THREE.SphereGeometry(0.065, 10, 10),
+    cushionBodyGeo: new THREE.SphereGeometry(CONFIG.ITEM_SPECS.cushion.radius, 22, 16),
+    cushionRimGeo: new THREE.TorusGeometry(CONFIG.ITEM_SPECS.cushion.radius * 0.93, 0.055, 10, 26),
+    buttonGeo: new THREE.CylinderGeometry(0.075, 0.075, 0.04, 14),
+    plushBodyGeo: new THREE.SphereGeometry(CONFIG.ITEM_SPECS.plush.bodyR, 18, 16),
+    plushHeadGeo: new THREE.SphereGeometry(CONFIG.ITEM_SPECS.plush.headR, 18, 16),
+    plushEarGeo: new THREE.SphereGeometry(0.078, 12, 12),
+    plushLimbGeo: new THREE.SphereGeometry(0.082, 12, 12),
+    plushSnoutGeo: new THREE.SphereGeometry(0.062, 12, 12),
+    plushEyeGeo: new THREE.SphereGeometry(0.024, 8, 8),
+    bubbleGeo: new THREE.SphereGeometry(1, 24, 20),
+    starGeo: new THREE.OctahedronGeometry(0.11, 0),
+    pillowPatterns: [
+      makePatternTexture('stripes', '#a8d8ff', '#ffffff'),
+      makePatternTexture('dots', '#d9b8ff', '#fff7d6'),
+      makePatternTexture('stripes', '#a9f0d1', '#ffffff'),
+      makePatternTexture('dots', '#ffc4d6', '#ffffff')
+    ],
+    cushionColors: [0xff7eb6, 0xffbe55, 0x72d6c9, 0xb98eff],
+    plushColors: [0xd99b66, 0xf7d6e0, 0xffe6a7, 0xb8d8be],
+    goldMat: new THREE.MeshStandardMaterial({
+      color: 0xffcf48,
+      metalness: 0.86,
+      roughness: 0.18
+    }),
+    darkEyeMat: new THREE.MeshStandardMaterial({
+      color: 0x24192e,
+      roughness: 0.3,
+      metalness: 0.05
+    }),
+    bubbleMat: new THREE.MeshPhysicalMaterial({
+      color: 0xdff6ff,
+      emissive: 0x3b2d72,
+      emissiveIntensity: 0.22,
+      roughness: 0.06,
+      metalness: 0.08,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      transparent: true,
+      opacity: 0.56,
+      depthWrite: false
+    }),
+    bubbleInnerMat: new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.32,
+      depthWrite: false
+    })
+  };
+
+  /* --------------------------------------------------------------------------
+   * 3. 3種類のふわふわアイテム実在3Dメッシュ生成ファクトリ
+   * -------------------------------------------------------------------------- */
+  function createFluffyItemMesh(type, variantSeed = 0) {
+    const group = new THREE.Group();
+    group.userData.itemType = type;
+
+    if (type === 'pillow') {
+      const tex = SHARED.pillowPatterns[variantSeed % SHARED.pillowPatterns.length];
+      const mat = new THREE.MeshStandardMaterial({
+        map: tex,
+        roughness: 0.78,
+        metalness: 0.02
+      });
+      const body = new THREE.Mesh(SHARED.pillowGeo, mat);
+      body.castShadow = true;
+      body.receiveShadow = true;
+      group.add(body);
+
+      const hw = CONFIG.ITEM_SPECS.pillow.w * 0.45;
+      const hd = CONFIG.ITEM_SPECS.pillow.d * 0.45;
+      const corners = [
+        [hw, 0, hd], [-hw, 0, hd], [hw, 0, -hd], [-hw, 0, -hd]
+      ];
+      for (const [cx, cy, cz] of corners) {
+        const tassel = new THREE.Mesh(SHARED.tasselGeo, SHARED.goldMat);
+        tassel.position.set(cx, cy, cz);
+        tassel.castShadow = true;
+        group.add(tassel);
+      }
+    } else if (type === 'cushion') {
+      const col = SHARED.cushionColors[variantSeed % SHARED.cushionColors.length];
+      const mat = new THREE.MeshStandardMaterial({
+        color: col,
+        roughness: 0.72,
+        metalness: 0.04
+      });
+      const body = new THREE.Mesh(SHARED.cushionBodyGeo, mat);
+      body.scale.set(1, 0.42, 1);
+      body.castShadow = true;
+      body.receiveShadow = true;
+      group.add(body);
+
+      const rimMat = new THREE.MeshStandardMaterial({
+        color: 0xfff3d6,
+        roughness: 0.65,
+        metalness: 0.08
+      });
+      const rim = new THREE.Mesh(SHARED.cushionRimGeo, rimMat);
+      rim.rotation.x = Math.PI * 0.5;
+      rim.castShadow = true;
+      group.add(rim);
+
+      const btnTop = new THREE.Mesh(SHARED.buttonGeo, SHARED.goldMat);
+      btnTop.position.y = 0.16;
+      group.add(btnTop);
+      const btnBot = new THREE.Mesh(SHARED.buttonGeo, SHARED.goldMat);
+      btnBot.position.y = -0.16;
+      group.add(btnBot);
+    } else if (type === 'plush') {
+      // くま・うさぎ風の丸っこい3Dぬいぐるみ複合メッシュ
+      const furCol = SHARED.plushColors[variantSeed % SHARED.plushColors.length];
+      const isBunny = (variantSeed % 2 === 1);
+      const furMat = new THREE.MeshStandardMaterial({
+        color: furCol,
+        roughness: 0.9,
+        metalness: 0.01
+      });
+      const creamMat = new THREE.MeshStandardMaterial({
+        color: 0xfff6eb,
+        roughness: 0.85,
+        metalness: 0.01
+      });
+
+      const torso = new THREE.Mesh(SHARED.plushBodyGeo, furMat);
+      torso.scale.set(1.0, 0.92, 0.92);
+      torso.position.y = -0.04;
+      torso.castShadow = true;
+      torso.receiveShadow = true;
+      group.add(torso);
+
+      const belly = new THREE.Mesh(SHARED.plushSnoutGeo, creamMat);
+      belly.scale.set(2.1, 2.0, 0.9);
+      belly.position.set(0, -0.04, 0.18);
+      group.add(belly);
+
+      const head = new THREE.Mesh(SHARED.plushHeadGeo, furMat);
+      head.position.set(0, 0.22, 0.02);
+      head.castShadow = true;
+      group.add(head);
+
+      const snout = new THREE.Mesh(SHARED.plushSnoutGeo, creamMat);
+      snout.position.set(0, 0.19, 0.18);
+      snout.scale.set(1.1, 0.85, 0.85);
+      group.add(snout);
+
+      const nose = new THREE.Mesh(SHARED.plushEyeGeo, SHARED.darkEyeMat);
+      nose.position.set(0, 0.21, 0.23);
+      nose.scale.set(1.3, 1.0, 1.0);
+      group.add(nose);
+
+      for (const side of [-1, 1]) {
+        const ear = new THREE.Mesh(SHARED.plushEarGeo, furMat);
+        if (isBunny) {
+          ear.scale.set(0.75, 2.2, 0.55);
+          ear.position.set(side * 0.10, 0.44, 0.0);
+          ear.rotation.z = -side * 0.15;
+        } else {
+          ear.position.set(side * 0.15, 0.36, 0.0);
+        }
+        ear.castShadow = true;
+        group.add(ear);
+
+        const eye = new THREE.Mesh(SHARED.plushEyeGeo, SHARED.darkEyeMat);
+        eye.position.set(side * 0.072, 0.245, 0.175);
+        group.add(eye);
+
+        const arm = new THREE.Mesh(SHARED.plushLimbGeo, furMat);
+        arm.position.set(side * 0.22, 0.01, 0.06);
+        arm.scale.set(0.85, 0.85, 1.1);
+        arm.castShadow = true;
+        group.add(arm);
+
+        const leg = new THREE.Mesh(SHARED.plushLimbGeo, furMat);
+        leg.position.set(side * 0.14, -0.18, 0.15);
+        leg.scale.set(0.95, 0.85, 1.25);
+        leg.castShadow = true;
+        group.add(leg);
+      }
+    }
+    return group;
+  }
+
+  function createSnoreBubbleMesh(radius = 0.3) {
+    const g = new THREE.Group();
+    const outer = new THREE.Mesh(SHARED.bubbleGeo, SHARED.bubbleMat);
+    g.add(outer);
+    const highlight = new THREE.Mesh(SHARED.bubbleGeo, SHARED.bubbleInnerMat);
+    highlight.scale.setScalar(0.26);
+    highlight.position.set(-0.34, 0.36, 0.34);
+    g.add(highlight);
+    g.scale.setScalar(radius);
+    return g;
+  }
+
+  /* --------------------------------------------------------------------------
+   * 4. 地面・王宮フロア・星空背景（すべて実在の3Dメッシュ）
+   * -------------------------------------------------------------------------- */
+  const worldRoot = new THREE.Group();
+  scene.add(worldRoot);
+
+  // 石畳＆大理石チェッカー円形フロア
+  const floorTex = makePatternTexture('checkerFloor', '#3f356e', '#32295a');
+  floorTex.repeat.set(7, 7);
+  const floorMat = new THREE.MeshStandardMaterial({
+    map: floorTex,
+    roughness: 0.52,
+    metalness: 0.08
+  });
+  const floorMesh = new THREE.Mesh(new THREE.CylinderGeometry(11.5, 12.0, 0.6, 48), floorMat);
+  floorMesh.position.y = -0.3;
+  floorMesh.receiveShadow = true;
+  worldRoot.add(floorMesh);
+
+  // フロア外周のゴールド段差リム
+  const floorRim = new THREE.Mesh(
+    new THREE.TorusGeometry(11.45, 0.14, 12, 64),
+    SHARED.goldMat
+  );
+  floorRim.rotation.x = Math.PI * 0.5;
+  floorRim.position.y = 0.02;
+  worldRoot.add(floorRim);
+
+  // ベッド下のロイヤルラグ（段階1は素朴な丸ラグ、段階2で真紅＆金縁の大宮殿ラグに拡大）
+  const rugGroup = new THREE.Group();
+  const rugMat = new THREE.MeshStandardMaterial({
+    color: 0x9e2a47,
+    roughness: 0.88,
+    metalness: 0.04
+  });
+  const rugMesh = new THREE.Mesh(new THREE.CylinderGeometry(2.35, 2.4, 0.045, 40), rugMat);
+  rugMesh.position.y = 0.022;
+  rugMesh.receiveShadow = true;
+  rugGroup.add(rugMesh);
+
+  const rugGoldTrim = new THREE.Mesh(new THREE.TorusGeometry(2.37, 0.045, 10, 48), SHARED.goldMat);
+  rugGoldTrim.rotation.x = Math.PI * 0.5;
+  rugGoldTrim.position.y = 0.035;
+  rugGroup.add(rugGoldTrim);
+  worldRoot.add(rugGroup);
+
+  // 宮殿進化（段階2）で床からせり上がる大理石の宮殿柱＆ランタン群
+  const palaceArchGroup = new THREE.Group();
+  palaceArchGroup.position.y = -5.0; // 初期は床下に格納
+  const marbleMat = new THREE.MeshStandardMaterial({
+    color: 0xf4effa,
+    roughness: 0.28,
+    metalness: 0.06
+  });
+  for (let i = 0; i < 6; i++) {
+    const ang = (i / 6) * Math.PI * 2 + Math.PI * 0.16;
+    if (Math.sin(ang) > 0.55) continue; // カメラ正面手前は見やすいよう開ける
+    const px = Math.cos(ang) * 6.4;
+    const pz = Math.sin(ang) * 6.4;
+    const colGroup = new THREE.Group();
+    colGroup.position.set(px, 0, pz);
+
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.35, 0.95), marbleMat);
+    base.position.y = 0.175;
+    base.castShadow = true;
+    base.receiveShadow = true;
+    colGroup.add(base);
+
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 4.2, 18), marbleMat);
+    shaft.position.y = 2.45;
+    shaft.castShadow = true;
+    shaft.receiveShadow = true;
+    colGroup.add(shaft);
+
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.28, 0.92), SHARED.goldMat);
+    cap.position.y = 4.65;
+    colGroup.add(cap);
+
+    const orb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.24, 16, 16),
+      new THREE.MeshStandardMaterial({
+        color: 0xffe4a0,
+        emissive: 0xffaa33,
+        emissiveIntensity: 1.1,
+        roughness: 0.2
+      })
+    );
+    orb.position.y = 5.02;
+    colGroup.add(orb);
+
+    palaceArchGroup.add(colGroup);
+  }
+  worldRoot.add(palaceArchGroup);
+
+  // 空に浮かぶ立体星と三日月（浮遊時に近くなる3Dランドマーク）
+  const skyDecorGroup = new THREE.Group();
+  const moonMesh = new THREE.Mesh(
+    new THREE.TorusGeometry(1.15, 0.32, 16, 32, Math.PI * 1.35),
+    new THREE.MeshStandardMaterial({
+      color: 0xfff0a8,
+      emissive: 0xffc94d,
+      emissiveIntensity: 0.65,
+      roughness: 0.25,
+      metalness: 0.3
+    })
+  );
+  moonMesh.position.set(-6.5, 7.6, -9.5);
+  moonMesh.rotation.z = 0.55;
+  skyDecorGroup.add(moonMesh);
+
+  const skyStars = [];
+  const starMat = new THREE.MeshStandardMaterial({
+    color: 0xfff3b0,
+    emissive: 0xffd25a,
+    emissiveIntensity: 0.8,
+    roughness: 0.2,
+    metalness: 0.5
+  });
+  for (let i = 0; i < 36; i++) {
+    const st = new THREE.Mesh(SHARED.starGeo, starMat);
+    const a = (i / 36) * Math.PI * 2;
+    const rad = 7.5 + (i % 4) * 2.4;
+    st.position.set(
+      Math.cos(a) * rad,
+      2.8 + (i % 7) * 1.15,
+      Math.sin(a) * rad - 1.5
+    );
+    st.scale.setScalar(0.8 + (i % 3) * 0.45);
+    skyDecorGroup.add(st);
+    skyStars.push(st);
+  }
+  scene.add(skyDecorGroup);
+
+  // ドロップ有効範囲を示すソフトな床面・ベッド周辺リング（ノンバーバル視覚ガイド）
+  const dropZoneRingMat = new THREE.MeshBasicMaterial({
+    color: 0xffdf7a,
+    transparent: true,
+    opacity: 0.0,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  });
+  const dropZoneRing = new THREE.Mesh(new THREE.RingGeometry(0.92, 1.0, 48), dropZoneRingMat);
+  dropZoneRing.rotation.x = -Math.PI * 0.5;
+  dropZoneRing.position.y = 0.06;
+  worldRoot.add(dropZoneRing);
+
+  const dropCursorSpotMat = new THREE.MeshBasicMaterial({
+    color: 0x7effc6,
+    transparent: true,
+    opacity: 0.0,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  });
+  const dropCursorSpot = new THREE.Mesh(new THREE.RingGeometry(0.18, 0.34, 28), dropCursorSpotMat);
+  dropCursorSpot.rotation.x = -Math.PI * 0.5;
+  dropCursorSpot.position.y = 0.07;
+  worldRoot.add(dropCursorSpot);
+
+  /* --------------------------------------------------------------------------
+   * 5. ベッド舞台アセンブリ（小さなベッド ⇔ 豪華な宮殿の天蓋ベッド ⇔ 空中浮遊）
+   * -------------------------------------------------------------------------- */
+  const bedAssembly = new THREE.Group();
+  worldRoot.add(bedAssembly);
+
+  const woodMat = new THREE.MeshStandardMaterial({
+    color: 0x8b542f,
+    roughness: 0.62,
+    metalness: 0.08
+  });
+  const royalVelvetMat = new THREE.MeshStandardMaterial({
+    color: 0xb81d45,
+    roughness: 0.75,
+    metalness: 0.06
+  });
+  const mattressMat = new THREE.MeshStandardMaterial({
+    color: 0xfffaf0,
+    roughness: 0.82,
+    metalness: 0.01
+  });
+
+  // 小さなベッドと宮殿ベッドの共通ベース（スケールと装飾パーツ展開で滑らかに構造進化）
+  const bedBaseGroup = new THREE.Group();
+  bedAssembly.add(bedBaseGroup);
+
+  const bedFrameMesh = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.30, 2.65), woodMat);
+  bedFrameMesh.position.y = 0.30;
+  bedFrameMesh.castShadow = true;
+  bedFrameMesh.receiveShadow = true;
+  bedBaseGroup.add(bedFrameMesh);
+
+  const mattressMesh = new THREE.Mesh(createFluffyPillowGeometry(1.74, 0.32, 2.48), mattressMat);
+  mattressMesh.position.y = 0.54;
+  mattressMesh.castShadow = true;
+  mattressMesh.receiveShadow = true;
+  bedBaseGroup.add(mattressMesh);
+
+  const blanketMesh = new THREE.Mesh(createFluffyPillowGeometry(1.78, 0.24, 1.72), royalVelvetMat);
+  blanketMesh.position.set(0, 0.62, 0.34);
+  blanketMesh.castShadow = true;
+  blanketMesh.receiveShadow = true;
+  bedBaseGroup.add(blanketMesh);
+
+  const headboardMesh = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.95, 0.16), woodMat);
+  headboardMesh.position.set(0, 0.82, -1.28);
+  headboardMesh.castShadow = true;
+  bedBaseGroup.add(headboardMesh);
+
+  const footboardMesh = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.52, 0.14), woodMat);
+  footboardMesh.position.set(0, 0.52, 1.28);
+  footboardMesh.castShadow = true;
+  bedBaseGroup.add(footboardMesh);
+
+  for (const [lx, lz] of [[-0.82, -1.2], [0.82, -1.2], [-0.82, 1.2], [0.82, 1.2]]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.08, 0.30, 12), woodMat);
+    leg.position.set(lx, 0.15, lz);
+    leg.castShadow = true;
+    bedBaseGroup.add(leg);
+  }
+
+  // 王様の頭の下のロイヤル大枕
+  const kingHeadPillow = new THREE.Mesh(
+    createFluffyPillowGeometry(1.15, 0.26, 0.62),
+    new THREE.MeshStandardMaterial({ color: 0xfff3d1, roughness: 0.72 })
+  );
+  kingHeadPillow.position.set(0, 0.73, -0.88);
+  kingHeadPillow.castShadow = true;
+  bedBaseGroup.add(kingHeadPillow);
+
+  // 宮殿の大ベッド用豪華天蓋＆金装飾パーツ（段階2で展開）
+  const palaceCanopyGroup = new THREE.Group();
+  palaceCanopyGroup.scale.setScalar(0.001);
+  palaceCanopyGroup.visible = false;
+  bedAssembly.add(palaceCanopyGroup);
+
+  const goldTrimFrame = new THREE.Mesh(new THREE.BoxGeometry(3.12, 0.36, 3.62), SHARED.goldMat);
+  goldTrimFrame.position.y = 0.32;
+  goldTrimFrame.castShadow = true;
+  palaceCanopyGroup.add(goldTrimFrame);
+
+  const palaceHeadCrest = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 1.15, 1.25, 20), SHARED.goldMat);
+  palaceHeadCrest.scale.set(1.2, 1.0, 0.16);
+  palaceHeadCrest.position.set(0, 1.35, -1.72);
+  palaceHeadCrest.castShadow = true;
+  palaceCanopyGroup.add(palaceHeadCrest);
+
+  for (const [px, pz] of [[-1.42, -1.65], [1.42, -1.65], [-1.42, 1.65], [1.42, 1.65]]) {
+    const pillar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.085, 0.105, CONFIG.PALACE_BED_SIZE.pillarH, 14),
+      SHARED.goldMat
+    );
+    pillar.position.set(px, CONFIG.PALACE_BED_SIZE.pillarH * 0.5 + 0.2, pz);
+    pillar.castShadow = true;
+    palaceCanopyGroup.add(pillar);
+
+    const finial = new THREE.Mesh(new THREE.SphereGeometry(0.16, 14, 14), SHARED.goldMat);
+    finial.position.set(px, CONFIG.PALACE_BED_SIZE.pillarH + 0.28, pz);
+    palaceCanopyGroup.add(finial);
+  }
+
+  // 天蓋の上部フレーム（王様の山が上に突き抜けても見やすいオープン王冠リング天蓋！）
+  const canopyRingLeft = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.18, 3.42), SHARED.goldMat);
+  canopyRingLeft.position.set(-1.42, CONFIG.PALACE_BED_SIZE.pillarH + 0.16, 0);
+  palaceCanopyGroup.add(canopyRingLeft);
+
+  const canopyRingRight = canopyRingLeft.clone();
+  canopyRingRight.position.x = 1.42;
+  palaceCanopyGroup.add(canopyRingRight);
+
+  const canopyRingBack = new THREE.Mesh(new THREE.BoxGeometry(2.96, 0.22, 0.14), SHARED.goldMat);
+  canopyRingBack.position.set(0, CONFIG.PALACE_BED_SIZE.pillarH + 0.18, -1.65);
+  palaceCanopyGroup.add(canopyRingBack);
+
+  const canopyRingFront = canopyRingBack.clone();
+  canopyRingFront.position.z = 1.65;
+  palaceCanopyGroup.add(canopyRingFront);
+
+  // 浮遊段階（段階3）でベッド周囲を回るキラキラ星屑オービットリング
+  const floatingStarOrbitGroup = new THREE.Group();
+  floatingStarOrbitGroup.visible = false;
+  for (let i = 0; i < 14; i++) {
+    const st = new THREE.Mesh(SHARED.starGeo, starMat);
+    const a = (i / 14) * Math.PI * 2;
+    st.position.set(Math.cos(a) * 2.45, 0.2 + (i % 3) * 0.25, Math.sin(a) * 2.45);
+    st.scale.setScalar(1.15);
+    floatingStarOrbitGroup.add(st);
+  }
+  bedAssembly.add(floatingStarOrbitGroup);
+
+  /* --------------------------------------------------------------------------
+   * 6. ぐっすり眠る王様の実在3Dキャラクターメッシュ (KingCharacter)
+   * -------------------------------------------------------------------------- */
+  const kingPivot = new THREE.Group(); // 寝返り回転軸
+  kingPivot.position.set(0, 0.92, -0.05);
+  bedAssembly.add(kingPivot);
+
+  const kingBodyGroup = new THREE.Group();
+  kingPivot.add(kingBodyGroup);
+
+  const skinMat = new THREE.MeshStandardMaterial({
+    color: 0xffcfb3,
+    roughness: 0.62,
+    metalness: 0.02
+  });
+  const robeMat = new THREE.MeshStandardMaterial({
+    color: 0xd9234b,
+    roughness: 0.68,
+    metalness: 0.06
+  });
+  const furTrimMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.92,
+    metalness: 0.0
+  });
+  const beardMat = new THREE.MeshStandardMaterial({
+    color: 0xf7f5fa,
+    roughness: 0.85,
+    metalness: 0.02
+  });
+
+  // 王様のぽっこり大きなお腹（物が積まれるメインクッションボディ！）
+  const kingBelly = new THREE.Mesh(new THREE.SphereGeometry(0.62, 26, 22), robeMat);
+  kingBelly.scale.set(1.08, 0.76, 1.24);
+  kingBelly.position.set(0, 0.12, 0.12);
+  kingBelly.castShadow = true;
+  kingBelly.receiveShadow = true;
+  kingBodyGroup.add(kingBelly);
+
+  // 金のベルト＆バックル（Z軸方向の胴体断面XY楕円にぴったり沿う配置）
+  const beltMesh = new THREE.Mesh(
+    new THREE.TorusGeometry(0.60, 0.052, 12, 36),
+    new THREE.MeshStandardMaterial({ color: 0x2c1f3d, roughness: 0.5 })
+  );
+  beltMesh.scale.set(1.10, 0.77, 1.0);
+  beltMesh.position.set(0, 0.12, 0.24);
+  kingBodyGroup.add(beltMesh);
+
+  const buckleMesh = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.09, 0.18), SHARED.goldMat);
+  buckleMesh.position.set(0, 0.59, 0.24);
+  kingBodyGroup.add(buckleMesh);
+
+  // 首元の白い王室ファー襟巻き
+  const collarMesh = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.125, 12, 24), furTrimMat);
+  collarMesh.position.set(0, 0.20, -0.52);
+  collarMesh.rotation.x = -0.22;
+  collarMesh.castShadow = true;
+  kingBodyGroup.add(collarMesh);
+
+  // 王様の頭（仰向けで幸せそうに熟睡）
+  const kingHeadGroup = new THREE.Group();
+  kingHeadGroup.position.set(0, 0.25, -0.82);
+  kingBodyGroup.add(kingHeadGroup);
+
+  const headSphere = new THREE.Mesh(new THREE.SphereGeometry(0.33, 24, 20), skinMat);
+  headSphere.castShadow = true;
+  kingHeadGroup.add(headSphere);
+
+  // ぷっくりした赤い鼻（ここからいびき泡が膨らむ！）
+  const noseMat = new THREE.MeshStandardMaterial({ color: 0xff968a, roughness: 0.5 });
+  const kingNose = new THREE.Mesh(new THREE.SphereGeometry(0.095, 16, 16), noseMat);
+  kingNose.position.set(0, 0.33, 0.04);
+  kingHeadGroup.add(kingNose);
+
+  // ほんのり赤いほっぺ＆幸せそうに閉じた目（にっこりU字アーチ）
+  const cheekMat = new THREE.MeshStandardMaterial({ color: 0xff9aa8, roughness: 0.7 });
+  for (const side of [-1, 1]) {
+    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.068, 12, 12), cheekMat);
+    cheek.scale.set(1.2, 0.5, 1.0);
+    cheek.position.set(side * 0.17, 0.28, 0.08);
+    kingHeadGroup.add(cheek);
+
+    const closedEye = new THREE.Mesh(
+      new THREE.TorusGeometry(0.055, 0.015, 8, 16, Math.PI),
+      SHARED.darkEyeMat
+    );
+    closedEye.position.set(side * 0.125, 0.315, -0.04);
+    closedEye.rotation.x = -Math.PI * 0.5;
+    kingHeadGroup.add(closedEye);
+  }
+
+  // モコモコの白い口ひげ＆あごひげ
+  for (const side of [-1, 1]) {
+    const mustache = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 14), beardMat);
+    mustache.scale.set(1.45, 0.72, 0.85);
+    mustache.position.set(side * 0.11, 0.28, 0.15);
+    mustache.rotation.y = side * 0.22;
+    kingHeadGroup.add(mustache);
+  }
+  for (let i = -2; i <= 2; i++) {
+    const bPuff = new THREE.Mesh(new THREE.SphereGeometry(0.13 - Math.abs(i) * 0.015, 14, 14), beardMat);
+    bPuff.position.set(i * 0.095, 0.18 + (2 - Math.abs(i)) * 0.02, 0.24 + (2 - Math.abs(i)) * 0.03);
+    bPuff.castShadow = true;
+    kingHeadGroup.add(bPuff);
+  }
+
+  // 黄金の王冠（PBRメタル＋宝石）
+  const crownGroup = new THREE.Group();
+  crownGroup.position.set(0, 0.14, -0.28);
+  crownGroup.rotation.x = -Math.PI * 0.38;
+  kingHeadGroup.add(crownGroup);
+
+  const crownBand = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.21, 0.18, 18), SHARED.goldMat);
+  crownBand.castShadow = true;
+  crownGroup.add(crownBand);
+
+  const rubyMat = new THREE.MeshStandardMaterial({
+    color: 0xff2255,
+    emissive: 0x550018,
+    roughness: 0.12,
+    metalness: 0.2
+  });
+  for (let i = 0; i < 6; i++) {
+    const ca = (i / 6) * Math.PI * 2;
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.16, 8), SHARED.goldMat);
+    spike.position.set(Math.cos(ca) * 0.21, 0.16, Math.sin(ca) * 0.21);
+    crownGroup.add(spike);
+
+    const tipBall = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 8), SHARED.goldMat);
+    tipBall.position.set(Math.cos(ca) * 0.21, 0.24, Math.sin(ca) * 0.21);
+    crownGroup.add(tipBall);
+
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.036, 0), rubyMat);
+    gem.position.set(Math.cos(ca) * 0.228, 0.02, Math.sin(ca) * 0.228);
+    crownGroup.add(gem);
+  }
+
+  // 王様の両腕と可愛い足先スリッパ
+  const slipperMat = new THREE.MeshStandardMaterial({ color: 0x6a3fd9, roughness: 0.7 });
+  for (const side of [-1, 1]) {
+    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.115, 0.42, 8, 12), robeMat);
+    arm.position.set(side * 0.68, 0.08, -0.05);
+    arm.rotation.x = Math.PI * 0.45;
+    arm.rotation.z = -side * 0.25;
+    arm.castShadow = true;
+    kingBodyGroup.add(arm);
+
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.105, 12, 12), skinMat);
+    hand.position.set(side * 0.74, 0.08, 0.24);
+    kingBodyGroup.add(hand);
+
+    const foot = new THREE.Mesh(new THREE.SphereGeometry(0.14, 14, 14), slipperMat);
+    foot.scale.set(0.95, 1.35, 0.85);
+    foot.position.set(side * 0.28, 0.14, 1.02);
+    foot.rotation.z = -side * 0.25;
+    foot.castShadow = true;
+    kingBodyGroup.add(foot);
+
+    const pom = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 10), SHARED.goldMat);
+    pom.position.set(side * 0.31, 0.29, 1.06);
+    kingBodyGroup.add(pom);
+  }
+
+  // 王様の鼻先で膨らむメインいびき泡メッシュ
+  const noseBubbleMesh = createSnoreBubbleMesh(1.0);
+  noseBubbleMesh.position.set(0, 0.48, 0.06);
+  kingHeadGroup.add(noseBubbleMesh);
+
+  /* --------------------------------------------------------------------------
+   * 7. 3種類の山コンテナ（王様のお腹の上に連動して呼吸・バウンス・揺動）
+   * -------------------------------------------------------------------------- */
+  const stacksAnchorRoot = new THREE.Group();
+  // 王様のお腹の表面高さに配置
+  stacksAnchorRoot.position.set(0, 0.56, 0.10);
+  kingBodyGroup.add(stacksAnchorRoot);
+
+  const stackContainers = {
+    pillow: new THREE.Group(),
+    cushion: new THREE.Group(),
+    plush: new THREE.Group()
+  };
+  for (const type of ['pillow', 'cushion', 'plush']) {
+    const spec = CONFIG.ITEM_SPECS[type];
+    stackContainers[type].position.set(spec.anchorX, 0, spec.anchorZ);
+    stacksAnchorRoot.add(stackContainers[type]);
+  }
+
+  /* --------------------------------------------------------------------------
+   * 8. カメラ手前3D空間に浮かぶ「ふわふわ供給トレイ台座」（完全ノンバーバル3D UI）
+   * -------------------------------------------------------------------------- */
+  const supplyTrayRoot = new THREE.Group();
+  scene.add(supplyTrayRoot);
+
+  const traySlots = {};
+  const slotLayout = [
+    { type: 'pillow',  offsetX: -1.18 },
+    { type: 'cushion', offsetX:  0.00 },
+    { type: 'plush',   offsetX:  1.18 }
+  ];
+
+  const padCushionMat = new THREE.MeshStandardMaterial({
+    color: 0x45357a,
+    roughness: 0.65,
+    metalness: 0.15
+  });
+  const lockedCloudMat = new THREE.MeshStandardMaterial({
+    color: 0x7d73a8,
+    roughness: 0.85,
+    transparent: true,
+    opacity: 0.52
+  });
+
+  for (const sl of slotLayout) {
+    const slotGroup = new THREE.Group();
+    slotGroup.position.set(sl.offsetX, 0, 0);
+    supplyTrayRoot.add(slotGroup);
+
+    // 雲＆金縁の丸台座メッシュ
+    const baseDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.40, 0.12, 24), padCushionMat);
+    baseDisc.castShadow = true;
+    slotGroup.add(baseDisc);
+
+    const goldRing = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.032, 10, 28), SHARED.goldMat);
+    goldRing.rotation.x = Math.PI * 0.5;
+    goldRing.position.y = 0.05;
+    slotGroup.add(goldRing);
+
+    // 選択用ヒット球（指で押しやすい大きめ当たり判定メッシュ）
+    const hitSphere = new THREE.Mesh(
+      new THREE.SphereGeometry(0.56, 12, 12),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    hitSphere.position.y = 0.25;
+    hitSphere.userData.traySlotType = sl.type;
+    slotGroup.add(hitSphere);
+
+    // プレビュー実在3Dアイテム
+    const previewItem = createFluffyItemMesh(sl.type, 0);
+    previewItem.position.y = 0.28;
+    previewItem.scale.setScalar(0.76);
+    slotGroup.add(previewItem);
+
+    // 未解放時の小さな眠り雲カバー（plush用、段階2でパッと弾けて消える）
+    const lockCloud = new THREE.Group();
+    for (let k = 0; k < 4; k++) {
+      const puff = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 12), lockedCloudMat);
+      const a = (k / 4) * Math.PI * 2;
+      puff.position.set(Math.cos(a) * 0.13, 0.24 + (k % 2) * 0.04, Math.sin(a) * 0.13);
+      lockCloud.add(puff);
+    }
+    slotGroup.add(lockCloud);
+
+    traySlots[sl.type] = {
+      group: slotGroup,
+      hitSphere,
+      previewItem,
+      lockCloud,
+      goldRing,
+      bounce: 0
+    };
+  }
+
+  // 初回ノンバーバル操作ガイド（トレイから王様のお腹へ流れる柔らかい光の粒アーチ）
+  const guideArcDots = [];
+  const guideDotMat = new THREE.MeshBasicMaterial({
+    color: 0xffe999,
+    transparent: true,
+    opacity: 0.75
+  });
+  for (let i = 0; i < 9; i++) {
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 10), guideDotMat.clone());
+    scene.add(dot);
+    guideArcDots.push(dot);
+  }
+
+  /* --------------------------------------------------------------------------
+   * 9. ゲーム状態・要素間状態伝播データ構造 (Game State & Entities)
+   * -------------------------------------------------------------------------- */
+  const gameState = {
+    time: 0,
+    hasEverStacked: false,
+    variantCounter: 1,
+    loopCycleCount: 0,
+    kingSleepFlip: 1, // 寝返りリセットごとに王様の寝相角度ニュアンスが変化
+
+    // 要素C：舞台ベッドの状態
+    bedMode: 'SMALL_BED', // 'SMALL_BED' | 'PALACE_BED' | 'FLOATING_BED'
+    bedAcceptRadius: CONFIG.SMALL_BED_ACCEPT_RADIUS,
+    bedCurrentY: 0,
+    bedTargetY: 0,
+    palaceMorph: 0,       // 0.0(小ベッド) -> 1.0(宮殿大ベッド)
+
+    // 要素D：供給トレイの状態
+    plushUnlocked: false,
+    trayLocked: false,
+    trayHideProgress: 0,  // 0.0(表示) -> 1.0(格納ロック)
+
+    // 要素A：種類ごとの山（蓄積①）
+    stacks: {
+      pillow:  { items: [], bounceVel: 0, bounceScale: 1, pendingEmit: 0 },
+      cushion: { items: [], bounceVel: 0, bounceScale: 1, pendingEmit: 0 },
+      plush:   { items: [], bounceVel: 0, bounceScale: 1, pendingEmit: 0 }
+    },
+    stackStability: 'STABLE', // 'STABLE' | 'CRITICAL_COLLAPSING'
+
+    // 要素B：王様のいびき泡＆周囲に積もるいびき泡（蓄積②）
+    noseBubbleBaseR: CONFIG.NOSE_BUBBLE_MIN_R,
+    noseBubbleTargetR: CONFIG.NOSE_BUBBLE_MIN_R,
+    noseBubblePulse: 0,
+    pendingBubbleEmits: 0,
+    settledBubbleCount: 0,
+    ambientBubbles: [], // { mesh, state: 'FLYING'|'SETTLED'|'LIFTING'|'POPPING', pos, vel, targetPos, radius, phase }
+
+    // キャラクター（王様）状態
+    kingState: 'SLEEPING', // 'SLEEPING' | 'ROLLING_OVER'
+    kingRollAngle: 0,
+    kingBellyBounce: 0,
+    popTriggeredInRoll: false,
+
+    // 飛行中・床落ち（自動補正なし）・崩落飛散オブジェクト＆エフェクト粒子
+    flyingToStackItems: [], // トレイ/床から山へ弧を描いて飛ぶアイテム
+    fallenFloorItems: [],   // STATE_DROP_OUTSIDE_FALL で床に転がり落ちた回収可能アイテム
+    scatteringDebris: [],   // STATE_OVERLOAD_COLLAPSE で崩れ飛ぶアイテム群
+    vfxParticles: [],       // シャボン破裂・星屑・限界汗しずく・着地波紋リング
+
+    // 直近の到達状態ID（検証・状態追跡用）
+    currentOutcomeStateId: OUTCOME_STATES.STACK_ACCUMULATED,
+
+    // 透視投影カメラの球面座標（ドラッグ操作で遠近・角度が実際に変化）
+    camTheta: 0.0,
+    camPhi: 0.88,
+    camRadius: CONFIG.CAM_INITIAL_RADIUS,
+    camTargetTheta: 0.0,
+    camTargetPhi: 0.88,
+    camTargetRadius: CONFIG.CAM_INITIAL_RADIUS,
+    camLookAtY: 1.05
+  };
+
+  function getSnapshotFromGame() {
+    const pCount = gameState.stacks.pillow.items.length;
+    const cCount = gameState.stacks.cushion.items.length;
+    const lCount = gameState.stacks.plush.items.length;
+    return {
+      bedMode: gameState.bedMode,
+      bedAcceptRadius: gameState.bedAcceptRadius,
+      plushUnlocked: gameState.plushUnlocked,
+      trayLocked: gameState.trayLocked,
+      stackCounts: { pillow: pCount, cushion: cCount, plush: lCount },
+      totalStacked: pCount + cCount + lCount,
+      settledBubbles: gameState.settledBubbleCount
+    };
+  }
+
+  /* --------------------------------------------------------------------------
+   * 10. パーティクル・波紋・泡生成ヘルパー
+   * -------------------------------------------------------------------------- */
+  function spawnBurstParticles(origin, count = 10, colorHex = 0xffe885, isDroplet = false) {
+    const mat = new THREE.MeshStandardMaterial({
+      color: colorHex,
+      emissive: colorHex,
+      emissiveIntensity: 0.45,
+      roughness: 0.25
+    });
+    for (let i = 0; i < count; i++) {
+      const geo = isDroplet ? SHARED.tasselGeo : SHARED.starGeo;
+      const m = new THREE.Mesh(geo, mat);
+      m.position.copy(origin);
+      const a = (i / count) * Math.PI * 2 + Math.random() * 0.4;
+      const spd = 1.6 + Math.random() * 2.4;
+      const vel = new THREE.Vector3(
+        Math.cos(a) * spd,
+        2.2 + Math.random() * 2.5,
+        Math.sin(a) * spd
+      );
+      scene.add(m);
+      gameState.vfxParticles.push({
+        mesh: m,
+        mat,
+        vel,
+        life: 0,
+        maxLife: 0.65 + Math.random() * 0.35
+      });
+    }
+  }
+
+  function spawnFloorRipple(x, y, z, colorHex = 0x82e9ff) {
+    const mat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.15, 0.26, 28), mat);
+    ring.rotation.x = -Math.PI * 0.5;
+    ring.position.set(x, y + 0.04, z);
+    scene.add(ring);
+    gameState.vfxParticles.push({
+      mesh: ring,
+      mat,
+      isRipple: true,
+      life: 0,
+      maxLife: 0.55
+    });
+  }
+
+  // 王様の鼻先から周囲の床へ積もるいびき泡を1個放出（要素B発火）
+  function emitAmbientSnoreBubble() {
+    const noseWorld = new THREE.Vector3();
+    noseBubbleMesh.getWorldPosition(noseWorld);
+
+    const idx = gameState.ambientBubbles.length;
+    const ringLayer = Math.floor(idx / 12);
+    const angle = (idx * 0.58) + ringLayer * 0.35;
+    const baseRingR = (gameState.bedMode === 'SMALL_BED' ? 1.55 : 2.32) + (idx % 3) * 0.22;
+    const radius = CONFIG.AMBIENT_BUBBLE_MIN_R + ((idx * 37) % 10) * 0.017;
+
+    const targetPos = new THREE.Vector3(
+      Math.cos(angle) * baseRingR,
+      radius * 0.88 + ringLayer * 0.36,
+      Math.sin(angle) * baseRingR * 1.08
+    );
+
+    const bMesh = createSnoreBubbleMesh(radius);
+    bMesh.position.copy(noseWorld);
+    worldRoot.add(bMesh);
+
+    // 上限32個を超えたら一番古い泡をぷちんと優しく弾けさせて入れ替え
+    if (gameState.ambientBubbles.length >= CONFIG.MAX_VISIBLE_AMBIENT_BUBBLES) {
+      const oldest = gameState.ambientBubbles.shift();
+      if (oldest && oldest.mesh.parent) oldest.mesh.parent.remove(oldest.mesh);
+    }
+
+    gameState.ambientBubbles.push({
+      mesh: bMesh,
+      state: gameState.bedMode === 'FLOATING_BED' ? 'LIFTING' : 'FLYING',
+      startPos: noseWorld.clone(),
+      targetPos,
+      liftSlotAngle: angle,
+      flightT: 0,
+      radius,
+      wobblePhase: Math.random() * Math.PI * 2
+    });
+  }
+
+  /* --------------------------------------------------------------------------
+   * 11. 入力評価結果の適用と状態遷移の実行 (Applying Evaluated Outcomes)
+   * -------------------------------------------------------------------------- */
+  function commitStackItemArrival(itemMesh, itemType, evaluationResult) {
+    const st = gameState.stacks[itemType];
+    const spec = CONFIG.ITEM_SPECS[itemType];
+    const index = st.items.length;
+
+    // 要素A（種類別の山）の状態変化：実在メッシュを山の頂点に追加
+    if (itemMesh.parent) itemMesh.parent.remove(itemMesh);
+    itemMesh.scale.setScalar(1.0);
+    itemMesh.position.set(
+      Math.sin(index * 1.7) * 0.035,
+      index * spec.stepH + spec.stepH * 0.5,
+      Math.cos(index * 2.1) * 0.035
+    );
+    itemMesh.rotation.set(0, (index % 2 === 0 ? 0.14 : -0.14) + Math.sin(index) * 0.08, 0);
+    stackContainers[itemType].add(itemMesh);
+    st.items.push(itemMesh);
+
+    // 弾性バウンスと王様のお腹のぽよん振動
+    st.bounceVel = 0.36;
+    gameState.kingBellyBounce = 0.28;
+    gameState.hasEverStacked = true;
+
+    const arrivalWorld = new THREE.Vector3();
+    itemMesh.getWorldPosition(arrivalWorld);
+
+    // 過負荷破綻判定（STATE_OVERLOAD_COLLAPSE への遷移発火）
+    if (evaluationResult.outcomeStateId === OUTCOME_STATES.OVERLOAD_COLLAPSE) {
+      gameState.currentOutcomeStateId = OUTCOME_STATES.OVERLOAD_COLLAPSE;
+      triggerOverloadCollapse();
+      return;
+    }
+
+    // 要素A → 要素B（王様のいびき泡システム）への状態伝播トリガーをセット
+    st.pendingEmit += (evaluationResult.bubbleGain || 1);
+    sound.playStack(index, evaluationResult.harmonyBonus);
+
+    if (evaluationResult.harmonyBonus) {
+      spawnBurstParticles(arrivalWorld, 12, 0xffe46b, false);
+    } else {
+      spawnBurstParticles(arrivalWorld, 5, 0xffffff, false);
+    }
+  }
+
+  // 過負荷破綻チェーン Step 1: StackManager が CRITICAL_COLLAPSING へ遷移し全積載メッシュが物理飛散
+  function triggerOverloadCollapse() {
+    if (gameState.stackStability === 'CRITICAL_COLLAPSING') return;
+    gameState.stackStability = 'CRITICAL_COLLAPSING';
+    gameState.trayLocked = true; // 供給トレイを格納し新規投入操作をロック
+    sound.playCollapseAndRoll();
+
+    // 積み上がっていた3つの山の全メッシュを独立飛散剛体（scatteringDebris）へ変換
+    for (const type of ['pillow', 'cushion', 'plush']) {
+      const st = gameState.stacks[type];
+      while (st.items.length > 0) {
+        const mesh = st.items.pop();
+        const worldPos = new THREE.Vector3();
+        const worldQuat = new THREE.Quaternion();
+        mesh.getWorldPosition(worldPos);
+        mesh.getWorldQuaternion(worldQuat);
+        if (mesh.parent) mesh.parent.remove(mesh);
+
+        mesh.position.copy(worldPos);
+        mesh.quaternion.copy(worldQuat);
+        worldRoot.add(mesh);
+
+        const outAngle = Math.random() * Math.PI * 2;
+        const hSpd = 2.6 + Math.random() * 3.8;
+        gameState.scatteringDebris.push({
+          mesh,
+          itemType: type,
+          vel: new THREE.Vector3(
+            Math.cos(outAngle) * hSpd,
+            3.8 + Math.random() * 3.6,
+            Math.sin(outAngle) * hSpd
+          ),
+          rotVel: new THREE.Vector3(
+            (Math.random() - 0.5) * 9,
+            (Math.random() - 0.5) * 9,
+            (Math.random() - 0.5) * 9
+          ),
+          age: 0
+        });
+      }
+    }
+  }
+
+  // ユーザー操作の統合評価＆ディスパッチ（完了条件1・2）
+  function dispatchEvaluatedInput(inputPayload, visualMesh = null) {
+    const snapshot = getSnapshotFromGame();
+    const evaluation = evaluateInputOutcome(snapshot, inputPayload);
+    gameState.currentOutcomeStateId = evaluation.outcomeStateId;
+
+    // 1) 背景ドラッグによる透視カメラ制御
+    if (evaluation.outcomeStateId === OUTCOME_STATES.CAMERA_ORBIT_SHIFT) {
+      return evaluation;
+    }
+
+    // トレイロック中または未解放スロット拒否
+    if (snapshot.trayLocked || (inputPayload.itemType === 'plush' && !snapshot.plushUnlocked)) {
+      if (visualMesh && visualMesh.parent) visualMesh.parent.remove(visualMesh);
+      if (traySlots[inputPayload.itemType]) {
+        traySlots[inputPayload.itemType].bounce = 0.25;
+      }
+      return evaluation;
+    }
+
+    const mesh = visualMesh || createFluffyItemMesh(inputPayload.itemType, gameState.variantCounter++);
+
+    // 2) 目標不成立状態①：ベッド外へのドロップ（自動補正なし！床へそのまま自由落下して残る）
+    if (evaluation.outcomeStateId === OUTCOME_STATES.DROP_OUTSIDE_FALL) {
+      if (mesh.parent !== worldRoot) {
+        const wp = new THREE.Vector3();
+        if (mesh.parent) {
+          mesh.getWorldPosition(wp);
+          mesh.parent.remove(mesh);
+        } else {
+          wp.set(inputPayload.dropX, 1.4, inputPayload.dropZ);
+        }
+        mesh.position.copy(wp);
+        worldRoot.add(mesh);
+      }
+      mesh.scale.setScalar(1.0);
+      mesh.userData.fallenRecord = true;
+
+      // 床の迷子アイテム上限管理
+      if (gameState.fallenFloorItems.length >= CONFIG.MAX_FALLEN_FLOOR_ITEMS) {
+        const old = gameState.fallenFloorItems.shift();
+        if (old && old.mesh.parent) old.mesh.parent.remove(old.mesh);
+      }
+
+      gameState.fallenFloorItems.push({
+        mesh,
+        itemType: inputPayload.itemType,
+        status: 'FALLEN_ON_FLOOR',
+        vel: new THREE.Vector3(
+          (inputPayload.velX || 0) * 0.5,
+          -1.2,
+          (inputPayload.velZ || 0) * 0.5
+        ),
+        rotVel: new THREE.Vector3(
+          (Math.random() - 0.5) * 4,
+          (Math.random() - 0.5) * 3,
+          (Math.random() - 0.5) * 4
+        ),
+        bounced: false
+      });
+      sound.playMissDrop();
+      return evaluation;
+    }
+
+    // 3) ベッド有効範囲内への投入：該当する山へ吸い寄せられる放物線飛行を開始
+    const startWorld = new THREE.Vector3();
+    if (mesh.parent) {
+      mesh.getWorldPosition(startWorld);
+      mesh.parent.remove(mesh);
+    } else {
+      startWorld.set(inputPayload.dropX, 1.5, inputPayload.dropZ);
+    }
+    mesh.position.copy(startWorld);
+    mesh.scale.setScalar(0.95);
+    scene.add(mesh);
+
+    gameState.flyingToStackItems.push({
+      mesh,
+      itemType: inputPayload.itemType,
+      startPos: startWorld.clone(),
+      progress: 0,
+      duration: 0.30,
+      evaluation
+    });
+    return evaluation;
+  }
+
+  /* --------------------------------------------------------------------------
+   * 12. 2段階以上の状態伝播エンジン (Multi-Stage State Propagation Engine - 完了条件3)
+   * 各要素の状態変数の参照と判定のみで駆動する2系統の伝播チェーン
+   * -------------------------------------------------------------------------- */
+  function updateStatePropagationChains(dt) {
+    // ========================================================================
+    // 【伝播系統1】
+    // 要素A (Stack.pendingEmit / totalCount)
+    //   → 要素B (NoseBubble 膨張発火 & AmbientBubbles 蓄積)
+    //   → 要素C (BedStage 宮殿進化 + SupplyTray ぬいぐるみ解放 / 空中浮遊遷移)
+    // ========================================================================
+    let emittedFromStacks = 0;
+    for (const type of ['pillow', 'cushion', 'plush']) {
+      const st = gameState.stacks[type];
+      if (st.pendingEmit > 0) {
+        emittedFromStacks += st.pendingEmit;
+        st.pendingEmit = 0;
+      }
+    }
+
+    // Step 1→2: 要素Aの状態変化を参照し、要素B（王様のいびき泡）が膨張＆周囲泡放出を発火
+    if (emittedFromStacks > 0) {
+      const totalItems =
+        gameState.stacks.pillow.items.length +
+        gameState.stacks.cushion.items.length +
+        gameState.stacks.plush.items.length;
+      gameState.noseBubbleTargetR = Math.min(
+        CONFIG.NOSE_BUBBLE_MAX_R,
+        CONFIG.NOSE_BUBBLE_MIN_R + totalItems * CONFIG.NOSE_BUBBLE_STEP_R
+      );
+      gameState.noseBubblePulse = 0.42;
+      gameState.pendingBubbleEmits += emittedFromStacks;
+    }
+
+    if (gameState.pendingBubbleEmits > 0 && gameState.noseBubblePulse < 0.30) {
+      emitAmbientSnoreBubble();
+      gameState.settledBubbleCount += 1;
+      gameState.pendingBubbleEmits -= 1;
+    }
+
+    // Step 2→3: 要素B（蓄積いびき泡数 settledBubbleCount）を参照し、要素C（舞台ベッド＆トレイ）が状態遷移
+    if (
+      gameState.stackStability === 'STABLE' &&
+      gameState.bedMode === 'SMALL_BED' &&
+      gameState.settledBubbleCount >= CONFIG.PALACE_UNLOCK_BUBBLES
+    ) {
+      // 小さなベッド → 大きな宮殿のベッドへ遷移 ＋ 3種目（ぬいぐるみ）解放
+      gameState.bedMode = 'PALACE_BED';
+      gameState.bedAcceptRadius = CONFIG.PALACE_BED_ACCEPT_RADIUS;
+      gameState.plushUnlocked = true;
+      gameState.currentOutcomeStateId = OUTCOME_STATES.PALACE_UNLOCKED;
+      palaceCanopyGroup.visible = true;
+      traySlots.plush.bounce = 0.45;
+
+      // カメラも宮殿スケールに合わせて少し引きの立体アングルへシフト
+      gameState.camTargetRadius = Math.max(gameState.camTargetRadius, 8.6);
+      sound.playPalaceUpgrade();
+      spawnBurstParticles(new THREE.Vector3(0, 1.4, 0), 18, 0xffd559, false);
+    }
+
+    if (
+      gameState.stackStability === 'STABLE' &&
+      gameState.bedMode === 'PALACE_BED' &&
+      gameState.settledBubbleCount >= CONFIG.FLOAT_ASCEND_BUBBLES
+    ) {
+      // 目標成立状態：集まったいびき泡がベッド下へ集合し、ベッドごと空中浮遊へ遷移！
+      gameState.bedMode = 'FLOATING_BED';
+      gameState.bedTargetY = CONFIG.FLOAT_TARGET_HEIGHT;
+      gameState.currentOutcomeStateId = OUTCOME_STATES.FLOATING_ASCENDED;
+      floatingStarOrbitGroup.visible = true;
+
+      for (const ab of gameState.ambientBubbles) {
+        ab.state = 'LIFTING';
+      }
+      // 浮遊感を堪能できるようカメラ距離と仰角を立体的に調整
+      gameState.camTargetRadius = Math.min(CONFIG.CAM_MAX_RADIUS, Math.max(gameState.camTargetRadius, 9.6));
+      gameState.camTargetPhi = Math.min(1.06, gameState.camTargetPhi + 0.12);
+      sound.playFloatAscend();
+      spawnBurstParticles(new THREE.Vector3(0, 1.2, 0), 22, 0x99f3ff, false);
+    }
+
+    // ========================================================================
+    // 【伝播系統2】
+    // 要素A (stackStability === 'CRITICAL_COLLAPSING')
+    //   → 要素B (KingCharacter が 'ROLLING_OVER' 豪快寝返りを発火)
+    //   → 要素C (kingRollAngle >= π*0.85 を参照して AmbientBubbles 一斉破裂 & BedStage 初期復帰)
+    // ========================================================================
+    if (gameState.stackStability === 'CRITICAL_COLLAPSING' && gameState.kingState === 'SLEEPING') {
+      gameState.kingState = 'ROLLING_OVER';
+      gameState.kingRollAngle = 0;
+      gameState.popTriggeredInRoll = false;
+    }
+
+    if (gameState.kingState === 'ROLLING_OVER') {
+      gameState.kingRollAngle += dt * 5.2;
+      kingPivot.rotation.z = Math.sin(gameState.kingRollAngle * 0.5) * 0.25 + gameState.kingRollAngle * gameState.kingSleepFlip;
+      kingPivot.position.y = 0.92 + Math.sin(Math.min(Math.PI, gameState.kingRollAngle * 0.5)) * 0.72;
+
+      // Step 2→3: 王様の寝返り回転角が半分(π*0.85)を超えたことを参照し、周囲の泡群が一斉破裂＆ベッド降下へ遷移
+      if (!gameState.popTriggeredInRoll && gameState.kingRollAngle >= Math.PI * 0.85) {
+        gameState.popTriggeredInRoll = true;
+        for (const ab of gameState.ambientBubbles) {
+          ab.state = 'POPPING';
+          const wp = new THREE.Vector3();
+          ab.mesh.getWorldPosition(wp);
+          spawnBurstParticles(wp, 3, 0xbef5ff, true);
+        }
+        gameState.settledBubbleCount = 0;
+        gameState.pendingBubbleEmits = 0;
+        gameState.noseBubbleTargetR = CONFIG.NOSE_BUBBLE_MIN_R;
+        gameState.bedTargetY = 0;
+        floatingStarOrbitGroup.visible = false;
+      }
+
+      // 王様がゴロンと1回転（2π）完了し、かつベッドが地面近くへ着地したことを参照して次ループへ再構成
+      if (gameState.kingRollAngle >= Math.PI * 2.0) {
+        kingPivot.rotation.z = 0;
+        kingPivot.position.y = 0.92;
+        gameState.kingSleepFlip *= -1;
+        // 寝返り後のちょっとした可愛い寝相変化（頭と体の微妙な傾き反転）
+        kingHeadGroup.rotation.z = 0.10 * gameState.kingSleepFlip;
+
+        if (Math.abs(gameState.bedCurrentY) < 0.12) {
+          gameState.kingState = 'SLEEPING';
+          gameState.stackStability = 'STABLE';
+          gameState.bedMode = 'SMALL_BED';
+          gameState.bedAcceptRadius = CONFIG.SMALL_BED_ACCEPT_RADIUS;
+          gameState.plushUnlocked = false;
+          gameState.trayLocked = false;
+          gameState.loopCycleCount += 1;
+          gameState.camTargetRadius = CONFIG.CAM_INITIAL_RADIUS;
+
+          // 寝返りの名残として、ベッド脇の床に回収可能な「ふかふか羽根枕」が1個コロンとこぼれ落ちる構造変化！
+          if (gameState.fallenFloorItems.length < CONFIG.MAX_FALLEN_FLOOR_ITEMS) {
+            const souvenir = createFluffyItemMesh('pillow', gameState.variantCounter++);
+            souvenir.position.set(1.85 * gameState.kingSleepFlip, 1.1, 0.9);
+            worldRoot.add(souvenir);
+            gameState.fallenFloorItems.push({
+              mesh: souvenir,
+              itemType: 'pillow',
+              status: 'FALLEN_ON_FLOOR',
+              vel: new THREE.Vector3(0.4 * gameState.kingSleepFlip, 1.5, 0.3),
+              rotVel: new THREE.Vector3(1.5, 2.0, -1.2),
+              bounced: false
+            });
+          }
+        }
+      }
+    }
+  }
+
+  /* --------------------------------------------------------------------------
+   * 13. ポインター入力（タップ＆ドラッグのみ）と3Dレイキャスト処理
+   * -------------------------------------------------------------------------- */
+  const raycaster = new THREE.Raycaster();
+  const pointerNDC = new THREE.Vector2();
+  const dragHorizontalPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1.2);
+  const planeIntersectPoint = new THREE.Vector3();
+
+  const pointerSession = {
+    active: false,
+    pointerId: null,
+    mode: 'NONE', // 'TRAY_ITEM' | 'FALLEN_ITEM' | 'ORBIT_CAMERA'
+    itemType: null,
+    dragMesh: null,
+    fallenEntryRef: null,
+    startX: 0,
+    startY: 0,
+    lastX: 0,
+    lastY: 0,
+    maxDragDistPx: 0,
+    worldDropPos: new THREE.Vector3(),
+    lastWorldPos: new THREE.Vector3(),
+    velX: 0,
+    velZ: 0
+  };
+
+  function updateNDC(clientX, clientY) {
+    const rect = renderer.domElement.getBoundingClientRect();
+    pointerNDC.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    pointerNDC.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+  }
+
+  function projectToDropPlane(targetHeightY) {
+    dragHorizontalPlane.constant = -targetHeightY;
+    raycaster.setFromCamera(pointerNDC, camera);
+    const hit = raycaster.ray.intersectPlane(dragHorizontalPlane, planeIntersectPoint);
+    if (hit) {
+      // 極端に遠方へ飛ばないようフロア半径内にクランプ
+      const r = Math.hypot(planeIntersectPoint.x, planeIntersectPoint.z);
+      if (r > 7.5) {
+        planeIntersectPoint.x *= 7.5 / r;
+        planeIntersectPoint.z *= 7.5 / r;
+      }
+      return planeIntersectPoint.clone();
+    }
+    return new THREE.Vector3(0, targetHeightY, 0);
+  }
+
+  renderer.domElement.addEventListener('pointerdown', (e) => {
+    if (pointerSession.active) return;
+    sound.unlock();
+    updateNDC(e.clientX, e.clientY);
+    raycaster.setFromCamera(pointerNDC, camera);
+
+    pointerSession.active = true;
+    pointerSession.pointerId = e.pointerId;
+    pointerSession.startX = e.clientX;
+    pointerSession.startY = e.clientY;
+    pointerSession.lastX = e.clientX;
+    pointerSession.lastY = e.clientY;
+    pointerSession.maxDragDistPx = 0;
+    pointerSession.velX = 0;
+    pointerSession.velZ = 0;
+
+    try { renderer.domElement.setPointerCapture(e.pointerId); } catch (_) {}
+
+    // 1. 供給トレイの3Dスロットヒット判定
+    if (!gameState.trayLocked) {
+      const trayHits = raycaster.intersectObjects(
+        [traySlots.pillow.hitSphere, traySlots.cushion.hitSphere, traySlots.plush.hitSphere],
+        false
+      );
+      if (trayHits.length > 0) {
+        const slotType = trayHits[0].object.userData.traySlotType;
+        if (slotType === 'plush' && !gameState.plushUnlocked) {
+          // 未解放の雲スロットはぷるんと揺れるフィードバック
+          traySlots.plush.bounce = 0.32;
+          pointerSession.active = false;
+          return;
+        }
+        pointerSession.mode = 'TRAY_ITEM';
+        pointerSession.itemType = slotType;
+        traySlots[slotType].bounce = 0.35;
+        sound.playPickup();
+
+        const dragMesh = createFluffyItemMesh(slotType, gameState.variantCounter++);
+        const startW = new THREE.Vector3();
+        traySlots[slotType].previewItem.getWorldPosition(startW);
+        dragMesh.position.copy(startW);
+        scene.add(dragMesh);
+        pointerSession.dragMesh = dragMesh;
+        pointerSession.worldDropPos.copy(startW);
+        pointerSession.lastWorldPos.copy(startW);
+        renderer.domElement.classList.add('dragging-item');
+        return;
+      }
+    }
+
+    // 2. 床に落ちている迷子アイテム（STATE_DROP_OUTSIDE_FALL で残置された要素）の回収ヒット判定
+    if (!gameState.trayLocked && gameState.fallenFloorItems.length > 0) {
+      const fallenMeshes = gameState.fallenFloorItems.map(f => f.mesh);
+      const fallenHits = raycaster.intersectObjects(fallenMeshes, true);
+      if (fallenHits.length > 0) {
+        let hitRoot = fallenHits[0].object;
+        while (hitRoot.parent && !gameState.fallenFloorItems.some(f => f.mesh === hitRoot)) {
+          hitRoot = hitRoot.parent;
+        }
+        const idx = gameState.fallenFloorItems.findIndex(f => f.mesh === hitRoot);
+        if (idx !== -1) {
+          const entry = gameState.fallenFloorItems.splice(idx, 1)[0];
+          pointerSession.mode = 'FALLEN_ITEM';
+          pointerSession.itemType = entry.itemType;
+          pointerSession.dragMesh = entry.mesh;
+          pointerSession.worldDropPos.copy(entry.mesh.position);
+          pointerSession.lastWorldPos.copy(entry.mesh.position);
+          sound.playPickup();
+          renderer.domElement.classList.add('dragging-item');
+          return;
+        }
+      }
+    }
+
+    // 3. 背景・フロア・空のドラッグ → 真の3D透視カメラ回転＆遠近ズーム操作
+    pointerSession.mode = 'ORBIT_CAMERA';
+    pointerSession.itemType = null;
+    pointerSession.dragMesh = null;
+  });
+
+  renderer.domElement.addEventListener('pointermove', (e) => {
+    if (!pointerSession.active || e.pointerId !== pointerSession.pointerId) return;
+
+    const dx = e.clientX - pointerSession.lastX;
+    const dy = e.clientY - pointerSession.lastY;
+    pointerSession.lastX = e.clientX;
+    pointerSession.lastY = e.clientY;
+
+    const totalDist = Math.hypot(e.clientX - pointerSession.startX, e.clientY - pointerSession.startY);
+    if (totalDist > pointerSession.maxDragDistPx) {
+      pointerSession.maxDragDistPx = totalDist;
+    }
+
+    if (pointerSession.mode === 'ORBIT_CAMERA') {
+      // 横ドラッグで360度水平回転、縦ドラッグで仰角とカメラ距離（遠近パース！）が連動変化
+      gameState.camTargetTheta -= dx * 0.0075;
+      gameState.camTargetPhi = THREE.MathUtils.clamp(
+        gameState.camTargetPhi - dy * 0.0052,
+        CONFIG.CAM_MIN_PHI,
+        CONFIG.CAM_MAX_PHI
+      );
+      gameState.camTargetRadius = THREE.MathUtils.clamp(
+        gameState.camTargetRadius - dy * 0.018,
+        CONFIG.CAM_MIN_RADIUS,
+        CONFIG.CAM_MAX_RADIUS
+      );
+      if (pointerSession.maxDragDistPx >= 4) {
+        dispatchEvaluatedInput({
+          actionType: 'ORBIT_CAMERA',
+          itemType: null,
+          dropX: 0,
+          dropZ: 0,
+          dragDistancePx: pointerSession.maxDragDistPx
+        });
+      }
+      return;
+    }
+
+    if (pointerSession.mode === 'TRAY_ITEM' || pointerSession.mode === 'FALLEN_ITEM') {
+      updateNDC(e.clientX, e.clientY);
+      const planeH = gameState.bedCurrentY + 1.55;
+      const wp = projectToDropPlane(planeH);
+
+      pointerSession.velX = (wp.x - pointerSession.lastWorldPos.x) * 14;
+      pointerSession.velZ = (wp.z - pointerSession.lastWorldPos.z) * 14;
+      pointerSession.lastWorldPos.copy(wp);
+      pointerSession.worldDropPos.copy(wp);
+
+      if (pointerSession.dragMesh) {
+        pointerSession.dragMesh.position.lerp(wp, 0.65);
+        pointerSession.dragMesh.rotation.z = THREE.MathUtils.clamp(-pointerSession.velX * 0.06, -0.45, 0.45);
+        pointerSession.dragMesh.rotation.x = THREE.MathUtils.clamp(pointerSession.velZ * 0.06, -0.45, 0.45);
+      }
+    }
+  });
+
+  function finishPointerSession(e) {
+    if (!pointerSession.active || (e && e.pointerId !== pointerSession.pointerId)) return;
+    renderer.domElement.classList.remove('dragging-item');
+
+    if (pointerSession.mode === 'TRAY_ITEM' || pointerSession.mode === 'FALLEN_ITEM') {
+      const isTap = pointerSession.maxDragDistPx < CONFIG.TAP_THRESHOLD_PX;
+      const spec = CONFIG.ITEM_SPECS[pointerSession.itemType];
+      const dropX = isTap ? spec.anchorX : pointerSession.worldDropPos.x;
+      const dropZ = isTap ? spec.anchorZ : pointerSession.worldDropPos.z;
+      const actionType = isTap
+        ? (pointerSession.mode === 'FALLEN_ITEM' ? 'TAP_FALLEN' : 'TAP_TRAY')
+        : 'DRAG_DROP_ITEM';
+
+      dispatchEvaluatedInput(
+        {
+          actionType,
+          itemType: pointerSession.itemType,
+          dropX,
+          dropZ,
+          dragDistancePx: pointerSession.maxDragDistPx,
+          velX: pointerSession.velX,
+          velZ: pointerSession.velZ
+        },
+        pointerSession.dragMesh
+      );
+    }
+
+    pointerSession.active = false;
+    pointerSession.mode = 'NONE';
+    pointerSession.dragMesh = null;
+    pointerSession.itemType = null;
+  }
+
+  renderer.domElement.addEventListener('pointerup', finishPointerSession);
+  renderer.domElement.addEventListener('pointercancel', finishPointerSession);
+
+  /* --------------------------------------------------------------------------
+   * 14. メインアニメーション＆3D物理・遠近更新ループ
+   * -------------------------------------------------------------------------- */
+  const clock = new THREE.Clock();
+
+  function animate() {
+    requestAnimationFrame(animate);
+    const dt = Math.min(clock.getDelta(), 0.05);
+    gameState.time += dt;
+    const t = gameState.time;
+
+    // 1. 状態伝播チェーンの更新
+    updateStatePropagationChains(dt);
+
+    // 2. 舞台ベッドの進化モーフィング＆空中浮遊アニメーション
+    const targetPalaceMorph = (gameState.bedMode === 'SMALL_BED') ? 0.0 : 1.0;
+    gameState.palaceMorph = THREE.MathUtils.lerp(gameState.palaceMorph, targetPalaceMorph, dt * 4.5);
+
+    const baseScaleXZ = THREE.MathUtils.lerp(1.0, 1.56, gameState.palaceMorph);
+    bedBaseGroup.scale.set(baseScaleXZ, THREE.MathUtils.lerp(1.0, 1.18, gameState.palaceMorph), THREE.MathUtils.lerp(1.0, 1.32, gameState.palaceMorph));
+    rugGroup.scale.setScalar(THREE.MathUtils.lerp(1.0, 1.58, gameState.palaceMorph));
+    palaceArchGroup.position.y = THREE.MathUtils.lerp(-5.2, 0.0, gameState.palaceMorph);
+
+    if (palaceCanopyGroup.visible) {
+      const cs = Math.max(0.001, gameState.palaceMorph);
+      palaceCanopyGroup.scale.setScalar(cs);
+      if (cs < 0.01 && targetPalaceMorph === 0) palaceCanopyGroup.visible = false;
+    }
+
+    // ベッド高度と空中浮遊揺動
+    gameState.bedCurrentY = THREE.MathUtils.lerp(gameState.bedCurrentY, gameState.bedTargetY, dt * 2.4);
+    const floatBob = (gameState.bedMode === 'FLOATING_BED')
+      ? Math.sin(t * 1.9) * 0.22
+      : 0;
+    bedAssembly.position.y = gameState.bedCurrentY + floatBob;
+    if (gameState.bedMode === 'FLOATING_BED') {
+      bedAssembly.rotation.z = Math.sin(t * 1.2) * 0.035;
+      bedAssembly.rotation.x = Math.cos(t * 1.0) * 0.025;
+      floatingStarOrbitGroup.rotation.y += dt * 0.85;
+    } else {
+      bedAssembly.rotation.z = THREE.MathUtils.lerp(bedAssembly.rotation.z, 0, dt * 5);
+      bedAssembly.rotation.x = THREE.MathUtils.lerp(bedAssembly.rotation.x, 0, dt * 5);
+    }
+
+    // 3. 王様の熟睡呼吸とお腹バウンス＆鼻先いびき泡の膨張脈動
+    const breath = Math.sin(t * 2.25);
+    gameState.kingBellyBounce = THREE.MathUtils.lerp(gameState.kingBellyBounce, 0, dt * 7.5);
+    const bellyPulse = Math.sin(t * 22) * gameState.kingBellyBounce;
+    kingBelly.scale.set(
+      1.08 + breath * 0.03 - bellyPulse * 0.14,
+      0.76 + breath * 0.055 + bellyPulse * 0.22,
+      1.24 + breath * 0.025 - bellyPulse * 0.10
+    );
+    stacksAnchorRoot.position.y = 0.56 + breath * 0.042 + bellyPulse * 0.14;
+
+    gameState.noseBubbleBaseR = THREE.MathUtils.lerp(
+      gameState.noseBubbleBaseR,
+      gameState.noseBubbleTargetR,
+      dt * 5.0
+    );
+    gameState.noseBubblePulse = Math.max(0, gameState.noseBubblePulse - dt * 1.4);
+    const liveBubbleR =
+      gameState.noseBubbleBaseR * (1.0 + breath * 0.14 + Math.sin(gameState.noseBubblePulse * Math.PI * 2.2) * 0.26);
+    noseBubbleMesh.scale.setScalar(Math.max(0.08, liveBubbleR));
+    noseBubbleMesh.position.y = 0.39 + liveBubbleR * 0.85;
+
+    // 4. 3種類の山のぽよん弾性＆高さに応じたコミカルな揺れ（限界7個で汗粒警告！）
+    for (const type of ['pillow', 'cushion', 'plush']) {
+      const st = gameState.stacks[type];
+      const count = st.items.length;
+      if (st.bounceVel > 0.002) {
+        st.bounceVel = Math.max(0, st.bounceVel - dt * 0.85);
+      }
+      const squash = Math.sin(t * 20) * st.bounceVel;
+      stackContainers[type].scale.set(1.0 - squash * 0.22, 1.0 + squash * 0.32, 1.0 - squash * 0.22);
+
+      // 山が高いほどゆらゆら揺れる（6個以上で大きく揺れ、7個目で危険しずくエフェクト）
+      const dangerRatio = Math.max(0, (count - 3) / (CONFIG.MAX_SINGLE_STACK - 3));
+      const swayAmp = count >= CONFIG.WARNING_STACK_COUNT ? 0.08 + (count - 5) * 0.055 : count * 0.008;
+      const swayFreq = count >= CONFIG.WARNING_STACK_COUNT ? 5.6 : 2.1;
+      stackContainers[type].rotation.z = Math.sin(t * swayFreq + (type === 'pillow' ? 0 : 1.7)) * swayAmp;
+      stackContainers[type].rotation.x = Math.cos(t * swayFreq * 0.8) * swayAmp * 0.6;
+
+      if (count === CONFIG.MAX_SINGLE_STACK - 1 && Math.random() < dt * 3.5 && gameState.stackStability === 'STABLE') {
+        const topItem = st.items[count - 1];
+        const wp = new THREE.Vector3();
+        topItem.getWorldPosition(wp);
+        wp.y += 0.25;
+        spawnBurstParticles(wp, 1, 0x7ce8ff, true);
+      }
+    }
+
+    // 5. ベッド周囲に積もるいびき泡群（FLYING -> SETTLED -> LIFTING -> POPPING）
+    for (let i = gameState.ambientBubbles.length - 1; i >= 0; i--) {
+      const ab = gameState.ambientBubbles[i];
+      if (ab.state === 'FLYING') {
+        ab.flightT = Math.min(1.0, ab.flightT + dt * 1.9);
+        const u = ab.flightT;
+        ab.mesh.position.lerpVectors(ab.startPos, ab.targetPos, u);
+        ab.mesh.position.y += Math.sin(u * Math.PI) * 1.15;
+        const popIn = Math.sin(u * Math.PI * 0.5);
+        ab.mesh.scale.setScalar(ab.radius * (0.45 + 0.55 * popIn));
+        if (u >= 1.0) {
+          ab.state = 'SETTLED';
+          spawnFloorRipple(ab.targetPos.x, 0.02, ab.targetPos.z, 0xc9f4ff);
+        }
+      } else if (ab.state === 'SETTLED') {
+        const wob = 1.0 + Math.sin(t * 3.4 + ab.wobblePhase) * 0.06;
+        ab.mesh.scale.set(ab.radius * wob, ab.radius / wob, ab.radius * wob);
+      } else if (ab.state === 'LIFTING') {
+        // ベッド底面に密着して浮遊雲を形成
+        const ringR = 1.25 + (i % 3) * 0.45;
+        const ang = ab.liftSlotAngle + t * 0.35;
+        const liftTarget = new THREE.Vector3(
+          Math.cos(ang) * ringR,
+          bedAssembly.position.y - 0.12 - (i % 2) * 0.22,
+          Math.sin(ang) * ringR * 1.1
+        );
+        ab.mesh.position.lerp(liftTarget, dt * 4.2);
+        const bigR = ab.radius * 1.42 * (1.0 + Math.sin(t * 3.0 + ab.wobblePhase) * 0.07);
+        ab.mesh.scale.setScalar(bigR);
+      } else if (ab.state === 'POPPING') {
+        ab.mesh.scale.multiplyScalar(1.0 + dt * 8.0);
+        if (ab.mesh.scale.x > ab.radius * 2.1) {
+          if (ab.mesh.parent) ab.mesh.parent.remove(ab.mesh);
+          gameState.ambientBubbles.splice(i, 1);
+        }
+      }
+    }
+
+    // 6. 山へ向かって放物線飛行中のアイテム更新
+    for (let i = gameState.flyingToStackItems.length - 1; i >= 0; i--) {
+      const fl = gameState.flyingToStackItems[i];
+      fl.progress = Math.min(1.0, fl.progress + dt / fl.duration);
+      const st = gameState.stacks[fl.itemType];
+      const spec = CONFIG.ITEM_SPECS[fl.itemType];
+
+      const destLocal = new THREE.Vector3(0, st.items.length * spec.stepH + spec.stepH * 0.5, 0);
+      const destWorld = stackContainers[fl.itemType].localToWorld(destLocal.clone());
+
+      fl.mesh.position.lerpVectors(fl.startPos, destWorld, fl.progress);
+      fl.mesh.position.y += Math.sin(fl.progress * Math.PI) * 1.35;
+      fl.mesh.rotation.y += dt * 5.0;
+
+      if (fl.progress >= 1.0) {
+        gameState.flyingToStackItems.splice(i, 1);
+        commitStackItemArrival(fl.mesh, fl.itemType, fl.evaluation);
+      }
+    }
+
+    // 7. ベッド外へ落下した迷子アイテムの重力・床反発物理（STATE_DROP_OUTSIDE_FALL：自動補正なし）
+    for (const fi of gameState.fallenFloorItems) {
+      fi.vel.y -= 15.0 * dt;
+      fi.mesh.position.addScaledVector(fi.vel, dt);
+      fi.mesh.rotation.x += fi.rotVel.x * dt;
+      fi.mesh.rotation.y += fi.rotVel.y * dt;
+      fi.mesh.rotation.z += fi.rotVel.z * dt;
+
+      const floorY = 0.22;
+      if (fi.mesh.position.y <= floorY) {
+        fi.mesh.position.y = floorY;
+        if (Math.abs(fi.vel.y) > 1.1) {
+          fi.vel.y = -fi.vel.y * 0.42;
+          if (!fi.bounced) {
+            fi.bounced = true;
+            spawnFloorRipple(fi.mesh.position.x, 0.02, fi.mesh.position.z, 0xff9ec4);
+          }
+        } else {
+          fi.vel.y = 0;
+        }
+        fi.vel.x *= 0.88;
+        fi.vel.z *= 0.88;
+        fi.rotVel.multiplyScalar(0.86);
+      }
+    }
+
+    // 8. 過負荷崩壊（STATE_OVERLOAD_COLLAPSE）で飛散したアイテム群の物理演算
+    for (let i = gameState.scatteringDebris.length - 1; i >= 0; i--) {
+      const db = gameState.scatteringDebris[i];
+      db.age += dt;
+      db.vel.y -= 13.5 * dt;
+      db.mesh.position.addScaledVector(db.vel, dt);
+      db.mesh.rotation.x += db.rotVel.x * dt;
+      db.mesh.rotation.y += db.rotVel.y * dt;
+      db.mesh.rotation.z += db.rotVel.z * dt;
+
+      if (db.mesh.position.y < 0.24 && db.vel.y < 0) {
+        db.mesh.position.y = 0.24;
+        db.vel.y = -db.vel.y * 0.48;
+        db.vel.x *= 0.85;
+        db.vel.z *= 0.85;
+      }
+      if (db.age > 1.55) {
+        db.mesh.scale.multiplyScalar(Math.max(0.01, 1.0 - dt * 6.0));
+        if (db.mesh.scale.x < 0.05) {
+          if (db.mesh.parent) db.mesh.parent.remove(db.mesh);
+          gameState.scatteringDebris.splice(i, 1);
+        }
+      }
+    }
+
+    // 9. パーティクル・波紋エフェクト更新
+    for (let i = gameState.vfxParticles.length - 1; i >= 0; i--) {
+      const p = gameState.vfxParticles[i];
+      p.life += dt;
+      const ratio = p.life / p.maxLife;
+      if (p.isRipple) {
+        p.mesh.scale.setScalar(1.0 + ratio * 2.8);
+        p.mat.opacity = 0.85 * (1.0 - ratio);
+      } else {
+        p.vel.y -= 7.5 * dt;
+        p.mesh.position.addScaledVector(p.vel, dt);
+        p.mesh.rotation.x += dt * 6;
+        p.mesh.rotation.y += dt * 5;
+        p.mesh.scale.setScalar(Math.max(0.01, 1.0 - ratio));
+      }
+      if (ratio >= 1.0) {
+        if (p.mesh.parent) p.mesh.parent.remove(p.mesh);
+        p.mat.dispose();
+        gameState.vfxParticles.splice(i, 1);
+      }
+    }
+
+    // 10. ドラッグ中の受け止め範囲リング＆着地予測スポット表示（ノンバーバル視覚フィードバック）
+    const isDraggingItem =
+      pointerSession.active &&
+      (pointerSession.mode === 'TRAY_ITEM' || pointerSession.mode === 'FALLEN_ITEM') &&
+      pointerSession.maxDragDistPx >= CONFIG.TAP_THRESHOLD_PX;
+
+    if (isDraggingItem) {
+      const rDist = Math.hypot(pointerSession.worldDropPos.x, pointerSession.worldDropPos.z);
+      const inside = rDist <= gameState.bedAcceptRadius;
+
+      dropZoneRing.scale.setScalar(gameState.bedAcceptRadius);
+      dropZoneRing.position.y = bedAssembly.position.y + 0.06;
+      dropZoneRingMat.color.setHex(inside ? 0x7effb2 : 0xff85a2);
+      dropZoneRingMat.opacity = THREE.MathUtils.lerp(dropZoneRingMat.opacity, 0.55, dt * 12);
+
+      dropCursorSpot.position.set(
+        pointerSession.worldDropPos.x,
+        inside ? bedAssembly.position.y + 0.85 : 0.07,
+        pointerSession.worldDropPos.z
+      );
+      dropCursorSpotMat.color.setHex(inside ? 0xffe97d : 0x7ad7ff);
+      dropCursorSpotMat.opacity = 0.78;
+    } else {
+      dropZoneRingMat.opacity = THREE.MathUtils.lerp(dropZoneRingMat.opacity, 0.0, dt * 10);
+      dropCursorSpotMat.opacity = THREE.MathUtils.lerp(dropCursorSpotMat.opacity, 0.0, dt * 10);
+    }
+
+    // 11. 透視投影カメラの遠近・軌道・注視点のリアルタイム更新
+    const tallestStackCount = Math.max(
+      gameState.stacks.pillow.items.length,
+      gameState.stacks.cushion.items.length,
+      gameState.stacks.plush.items.length
+    );
+    const targetLookY = bedAssembly.position.y + 0.95 + tallestStackCount * 0.12;
+    gameState.camLookAtY = THREE.MathUtils.lerp(gameState.camLookAtY, targetLookY, dt * 3.8);
+
+    // ドラッグ中の繊細な視差シフト（操作によって実際にパースが変化）
+    const dragParallaxTheta = isDraggingItem ? -pointerNDC.x * 0.08 : 0;
+    const dragParallaxRadius = isDraggingItem ? -0.35 : 0;
+
+    gameState.camTheta = THREE.MathUtils.lerp(gameState.camTheta, gameState.camTargetTheta, dt * 7.0);
+    gameState.camPhi = THREE.MathUtils.lerp(gameState.camPhi, gameState.camTargetPhi, dt * 7.0);
+    gameState.camRadius = THREE.MathUtils.lerp(gameState.camRadius, gameState.camTargetRadius, dt * 6.0);
+
+    const effTheta = gameState.camTheta + dragParallaxTheta;
+    const effPhi = gameState.camPhi;
+    const effRadius = Math.max(CONFIG.CAM_MIN_RADIUS, gameState.camRadius + dragParallaxRadius);
+
+    camera.position.set(
+      Math.sin(effPhi) * Math.sin(effTheta) * effRadius,
+      gameState.camLookAtY + Math.cos(effPhi) * effRadius,
+      Math.sin(effPhi) * Math.cos(effTheta) * effRadius
+    );
+    camera.lookAt(0, gameState.camLookAtY, 0);
+
+    // 12. カメラ手前下部の3D空間に浮かぶ供給トレイ台座の追従・ロック格納更新
+    const camForward = new THREE.Vector3();
+    camera.getWorldDirection(camForward);
+    const camRight = new THREE.Vector3().crossVectors(camForward, camera.up).normalize();
+    const camUp = new THREE.Vector3().crossVectors(camRight, camForward).normalize();
+
+    const targetHide = gameState.trayLocked ? 1.0 : 0.0;
+    gameState.trayHideProgress = THREE.MathUtils.lerp(gameState.trayHideProgress, targetHide, dt * 7.0);
+
+    const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    const trayScale = Math.min(0.76, Math.max(0.38, aspect * 0.92));
+    const trayDist = 4.3;
+    const trayDown = -1.28 - gameState.trayHideProgress * 1.4;
+
+    supplyTrayRoot.position
+      .copy(camera.position)
+      .addScaledVector(camForward, trayDist)
+      .addScaledVector(camUp, trayDown);
+    supplyTrayRoot.quaternion.copy(camera.quaternion);
+    supplyTrayRoot.rotateX(0.32);
+    supplyTrayRoot.scale.setScalar(trayScale);
+
+    // トレイ上のプレビューアイテム回転＆ロック雲制御
+    for (const type of ['pillow', 'cushion', 'plush']) {
+      const sl = traySlots[type];
+      sl.bounce = Math.max(0, sl.bounce - dt * 1.4);
+      const bScale = 1.0 + Math.sin(t * 24) * sl.bounce * 0.35;
+      sl.group.scale.setScalar(bScale);
+      sl.previewItem.rotation.y = t * 0.9 + (type === 'pillow' ? 0 : 1.2);
+      sl.previewItem.position.y = 0.28 + Math.sin(t * 2.8 + (type === 'cushion' ? 1.5 : 0)) * 0.04;
+
+      if (type === 'plush') {
+        sl.lockCloud.visible = !gameState.plushUnlocked;
+        sl.previewItem.visible = gameState.plushUnlocked;
+        sl.goldRing.visible = gameState.plushUnlocked;
+      } else {
+        sl.lockCloud.visible = false;
+      }
+    }
+
+    // 13. 初回ノンバーバル光アーチガイド（最初の1個を載せるまで優しく誘導し、載せたらフェード消去）
+    const showGuide = !gameState.hasEverStacked && !pointerSession.active;
+    const slotStartW = new THREE.Vector3();
+    traySlots.cushion.previewItem.getWorldPosition(slotStartW);
+    const kingTargetW = new THREE.Vector3();
+    stackContainers.cushion.getWorldPosition(kingTargetW);
+    kingTargetW.y += 0.3;
+
+    for (let i = 0; i < guideArcDots.length; i++) {
+      const dot = guideArcDots[i];
+      if (!showGuide) {
+        dot.material.opacity = THREE.MathUtils.lerp(dot.material.opacity, 0, dt * 6);
+        dot.visible = dot.material.opacity > 0.02;
+        continue;
+      }
+      dot.visible = true;
+      const u = ((i / guideArcDots.length) + t * 0.55) % 1.0;
+      dot.position.lerpVectors(slotStartW, kingTargetW, u);
+      dot.position.y += Math.sin(u * Math.PI) * 0.95;
+      dot.scale.setScalar(0.6 + Math.sin(u * Math.PI) * 0.7);
+      dot.material.opacity = Math.sin(u * Math.PI) * 0.82;
+    }
+
+    // 空の星のきらめき回転
+    for (let i = 0; i < skyStars.length; i++) {
+      skyStars[i].rotation.y = t * 0.8 + i;
+    }
+
+    renderer.render(scene, camera);
+  }
+
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  // 初期フレーム描画後に泡ローダーをフェードアウト
+  renderer.render(scene, camera);
+  loaderEl.classList.add('hidden');
+  setTimeout(() => loaderEl.remove(), 500);
+  animate();
+})();
+
+/* ============================================================================
+ * 【完了条件4：有効入力範囲内の3つの具体的入力値による検証対応関係（明記）】
+ *
+ * 1) ケース1（有効範囲外フロア座標へのドラッグ＆ドロップ → 自動補正なしの落下不成立状態）
+ *  - 具体的入力値:
+ *      { actionType: 'DRAG_DROP_ITEM', itemType: 'pillow', dropX: 3.20, dropZ: 1.80, dragDistancePx: 185 }
+ *      (snapshot.bedAcceptRadius = 1.48m に対し radialDist = Math.hypot(3.20, 1.80) ≈ 3.672m)
+ *  - 発火条件式:
+ *      input.itemType !== null && input.dragDistancePx >= 12 && Math.hypot(input.dropX, input.dropZ) > snapshot.bedAcceptRadius
+ *  - 到達状態ID:
+ *      'STATE_DROP_OUTSIDE_FALL'
+ *  - 発生する構造変化:
+ *      [表示要素構成] 山メッシュといびき泡は増加せず、ベッド外の床座標(3.20, y, 1.80)に落下アイテムメッシュ(fallenFloorItems)と波紋リングが独立追加されて床上に残る。
+ *      [物理・論理ステータス] 当該アイテムが status: 'FALLEN_ON_FLOOR'（重力落下＆床バウンド物理）となる（山への自動補正合流なし）。
+ *      [次に実行可能な操作] 床に転がった当該アイテム自体を直接タップまたはドラッグして拾い上げる回収操作(PICKUP_FALLEN_ITEM)が新たに実行可能になる。
+ *
+ * 2) ケース2（有効範囲中央への分散積載入力［泡蓄積16個到達］ → 目標成立状態：空中浮遊ベッド）
+ *  - 具体的入力値:
+ *      事前状態 { stackCounts: { pillow: 5, cushion: 5, plush: 5 }, settledBubbles: 15, bedMode: 'PALACE_BED', bedAcceptRadius: 2.25 }
+ *      に対し { actionType: 'DRAG_DROP_ITEM', itemType: 'plush', dropX: 0.15, dropZ: 0.45, dragDistancePx: 140 }
+ *      (radialDist ≈ 0.474m <= 2.25m, nextSingleStackCount = 6 < 8, nextTotalCount = 16 < 22, nextBubbleCount = 16 >= 16)
+ *  - 発火条件式:
+ *      Math.hypot(input.dropX, input.dropZ) <= snapshot.bedAcceptRadius && nextSingleStackCount < 8 && nextTotalCount < 22 && nextBubbleCount >= 16
+ *  - 到達状態ID:
+ *      'STATE_FLOATING_ASCENDED'
+ *  - 発生する構造変化:
+ *      [表示要素構成] plushの山に6段目の3Dメッシュが追加され、周囲のいびき泡群がベッド底面へ集合して浮遊雲を形成し、宮殿ベッド全体が高度 +3.05m へ浮上、周囲に星屑オービットリングが出現する。
+ *      [物理・論理ステータス] 舞台が bedMode: 'FLOATING_BED'（空中浮遊揺動ステータス）に遷移し、全周囲泡が state: 'LIFTING' に変化する。
+ *      [次に実行可能な操作] 空中に浮遊したベッド上での全3種（枕・クッション・ぬいぐるみ）のさらなる積載操作およびローアングル見上げ3Dカメラ回転が可能になる。
+ *
+ * 3) ケース3（単一山への偏り最大積載入力［単一山8個到達］ → 過負荷破綻状態：山崩れ＆寝返り）
+ *  - 具体的入力値:
+ *      事前状態 { stackCounts: { pillow: 7, cushion: 1, plush: 0 }, settledBubbles: 8, bedMode: 'PALACE_BED', bedAcceptRadius: 2.25 }
+ *      に対し { actionType: 'TAP_TRAY', itemType: 'pillow', dropX: -0.62, dropZ: -0.22, dragDistancePx: 3 }
+ *      (nextSingleStackCount = 8 >= CONFIG.MAX_SINGLE_STACK(8))
+ *  - 発火条件式:
+ *      (input.dragDistancePx < 12 || Math.hypot(input.dropX, input.dropZ) <= snapshot.bedAcceptRadius) && (nextSingleStackCount >= 8 || nextTotalCount >= 22)
+ *  - 到達状態ID:
+ *      'STATE_OVERLOAD_COLLAPSE'
+ *  - 発生する構造変化:
+ *      [表示要素構成] 積まれていた全スタックメッシュが山から分離して3D空間へ放物線飛散(scatteringDebris)し、供給トレイ台座が床下へ格納され、王様が豪快に寝返りを打ち周囲の泡が一斉破裂する。
+ *      [物理・論理ステータス] stackStability: 'CRITICAL_COLLAPSING', kingState: 'ROLLING_OVER', trayLocked: true へ遷移する。
+ *      [次に実行可能な操作] 崩落と王様の寝返りが完了するまで供給トレイからの新規アイテム選択・投入操作がすべてロック（実行不可）され、カメラ回転操作のみに制限される（完了後は王様の寝向き反転＋床にこぼれた回収可能羽根枕が残る）。
+ * ============================================================================ */
+</script>
+</body>
+</html>
