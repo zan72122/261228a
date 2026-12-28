@@ -1,0 +1,2450 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>🏰☕</title>
+<style>
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #87c4eb;
+    touch-action: none;
+  }
+  #game-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+    cursor: grab;
+  }
+  #game-canvas:active {
+    cursor: grabbing;
+  }
+  /* 非言語HUD（純粋図形アイコンのみ・文字や数字は一切なし） */
+  #hud-icons {
+    position: fixed;
+    top: 16px;
+    left: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    pointer-events: none;
+    z-index: 10;
+  }
+  .hud-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: rgba(255, 252, 245, 0.78);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    padding: 7px 11px;
+    border-radius: 999px;
+    box-shadow: 0 4px 14px rgba(35, 45, 65, 0.16);
+    border: 2px solid rgba(255, 255, 255, 0.85);
+    min-height: 36px;
+  }
+  .hud-pip-wrap {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .paper-pip {
+    width: 11px;
+    height: 15px;
+    background: linear-gradient(180deg, #ffffff, #e6ecf5);
+    border: 1.5px solid #6b7b94;
+    border-radius: 2px;
+    box-shadow: 0 2px 3px rgba(0,0,0,0.12);
+    transform: translateY(0);
+    transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+  .paper-pip.warn {
+    border-color: #d9534f;
+    background: linear-gradient(180deg, #fff5f5, #ffd9d9);
+  }
+  .seal-pip {
+    width: 13px;
+    height: 13px;
+    background: radial-gradient(circle at 35% 35%, #ff6b6b, #b81d24);
+    border: 1.5px solid #7a0c12;
+    border-radius: 50%;
+    box-shadow: 0 2px 4px rgba(184, 29, 36, 0.35);
+  }
+  .stage-dots {
+    display: flex;
+    gap: 5px;
+  }
+  .stage-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: rgba(110, 125, 145, 0.28);
+    border: 1.5px solid rgba(90, 105, 125, 0.45);
+    transition: all 0.25s ease;
+  }
+  .stage-dot.active-0 { background: #5bc0be; border-color: #2b8a88; transform: scale(1.15); }
+  .stage-dot.active-1 { background: #f4b942; border-color: #b88214; transform: scale(1.15); }
+  .stage-dot.active-2 { background: #f27d42; border-color: #b54b16; transform: scale(1.2); }
+  .stage-dot.active-3 { background: #e63946; border-color: #9e1923; transform: scale(1.28); }
+
+  /* 再プレイ用アイコンボタン（回転矢印SVGのみ・文字一切なし） */
+  #replay-btn {
+    position: fixed;
+    bottom: 28px;
+    right: 28px;
+    width: 72px;
+    height: 72px;
+    border-radius: 50%;
+    border: 3px solid #ffffff;
+    background: radial-gradient(circle at 30% 30%, #ffd166, #f4971b);
+    box-shadow: 0 10px 25px rgba(30, 35, 50, 0.32), inset 0 2px 5px rgba(255, 255, 255, 0.7);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    z-index: 20;
+    opacity: 0;
+    transform: scale(0.4) rotate(-90deg);
+    pointer-events: none;
+    transition: opacity 0.35s ease, transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+  #replay-btn.visible {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+    pointer-events: auto;
+  }
+  #replay-btn:active {
+    transform: scale(0.92) rotate(-25deg);
+  }
+  #replay-btn svg {
+    width: 38px;
+    height: 38px;
+    fill: none;
+    stroke: #fffdf7;
+    stroke-width: 3.2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    filter: drop-shadow(0 2px 3px rgba(120, 60, 0, 0.35));
+  }
+</style>
+</head>
+<body>
+<canvas id="game-canvas"></canvas>
+
+<!-- 非言語ステータスインジケーター（文字・数字ゼロ、アイコンと図形ドットのみ） -->
+<div id="hud-icons" aria-hidden="true">
+  <!-- 段階ドット（4段階：Stage 0, 1, 2, 3） -->
+  <div class="hud-row">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#465368" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 20h16M6 20V10l6-5 6 5v10M10 20v-5h4v5"/>
+    </svg>
+    <div class="stage-dots" id="hud-stage-dots">
+      <div class="stage-dot active-0"></div>
+      <div class="stage-dot"></div>
+      <div class="stage-dot"></div>
+      <div class="stage-dot"></div>
+    </div>
+  </div>
+  <!-- 蓄積物1：書類シート（1回の窓口行き来ごとに+1枚） -->
+  <div class="hud-row">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#3b6ea8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+      <polyline points="14 2 14 8 20 8"/>
+      <line x1="8" y1="13" x2="16" y2="13"/>
+      <line x1="8" y1="17" x2="14" y2="17"/>
+    </svg>
+    <div class="hud-pip-wrap" id="hud-paper-pips"></div>
+  </div>
+  <!-- 蓄積物2：たらい回し封蝋スタンプ（窓口間の連鎖成立ごとに+1個） -->
+  <div class="hud-row">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#b81d24" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="11" r="6"/>
+      <path d="M9 16.2L7.5 22l4.5-2.2L16.5 22 15 16.2"/>
+    </svg>
+    <div class="hud-pip-wrap" id="hud-seal-pips"></div>
+  </div>
+</div>
+
+<!-- 再プレイボタン（回転矢印アイコンのみ） -->
+<button id="replay-btn" type="button">
+  <svg viewBox="0 0 24 24">
+    <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+    <polyline points="3 3 3 8 8 8"/>
+  </svg>
+</button>
+
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+/* ============================================================================
+ * 1. 定数・物量数値定義（核の指示文の数値を忠実に使用）
+ * ============================================================================ */
+const CONFIG = Object.freeze({
+  BOOTH_COUNT: 2,              // 窓口A（印鑑）・窓口B（書類）の2つ
+  INPUT_TYPES_COUNT: 2,        // タップとドラッグの2種類のみ
+  PAPER_ADD_PER_TRIP: 1,       // 核の指示文：「窓口を指でタップして行き来するたび書類が1枚ずつ増えて山になり」
+  SEAL_ADD_PER_CHAIN: 1,       // 窓口A↔Bのたらい回し連鎖ごとに赤い封蝋スタンプが1個ずつ蓄積
+  INITIAL_PAPER_COUNT: 0,      // 核の指示文：「1枚も溜めずに登った場合は山のないすっきりした背後のまま」
+  STAGE_THRESHOLDS: [0, 1, 3, 6], // 4段階（Stage 0: 0枚, Stage 1: 1-2枚, Stage 2: 3-5枚, Stage 3: 6-8枚）
+  OVERLOAD_PAPER_LIMIT: 9,     // 9枚到達で過負荷による書類雪崩破綻（STATE_BUREAUCRACY_COLLAPSE）
+  WALL_HEIGHT: 3.1,            // 登れる城塀の実3D高さ（メートル）
+  CLIMB_MIN_GESTURE: 0.12,     // 微小タップとドラッグを区別する最小正規化クライミング閾値
+  CLIMB_CLEAR_THRESHOLD: 0.50, // 塀を越えて中庭ガーデン席に入る正規化クライミング閾値
+  CLIMB_ROYAL_THRESHOLD: 0.85  // 大ジャンプで噴水ガゼボ特等席へ到達する正規化クライミング閾値
+});
+
+/* ============================================================================
+ * 2. 純粋状態モデル・連鎖伝播ルール・状態遷移評価器（完了条件1〜4準拠）
+ * ============================================================================ */
+function createInitialGameState() {
+  return {
+    phase: 'PLAYING',                 // 'PLAYING' | 'TERMINAL'
+    terminalId: null,                 // null | 'STATE_WALL_SLIP' | 'STATE_COURTYARD_TEA' | 'STATE_ROYAL_GAZEBO_TEA' | 'STATE_BUREAUCRACY_COLLAPSE'
+    goalAchieved: false,
+    stage: 0,                         // 0, 1, 2, 3 (4段階)
+    paperCount: CONFIG.INITIAL_PAPER_COUNT, // 蓄積物1：書類シート枚数
+    sealCount: 0,                     // 蓄積物2：たらい回し封蝋スタンプ個数
+    lastVisitedBooth: null,           // null | 'boothA' | 'boothB'
+    requiredNextBooth: null,          // null | 'boothA' | 'boothB'
+    boothAState: 'OPEN_IDLE',         // 'OPEN_IDLE' | 'REDIRECT_TO_B' | 'SUMMONING' | 'DUMBFOUNDED' | 'CLOSED'
+    boothBState: 'OPEN_IDLE',         // 'OPEN_IDLE' | 'REDIRECT_TO_A' | 'SUMMONING' | 'DUMBFOUNDED' | 'CLOSED'
+    gateLockLevel: 1,                 // 1..4 (書類が増えるほど城門のロックバー・鎖が増える皮肉な連鎖)
+    climbRatio: 0,                    // リアルタイム塀クライミング比率 [-0.5, 1.15]
+    seatZone: null,                   // null | 'GARDEN_TABLE' | 'ROYAL_GAZEBO'
+    playerPosture: 'STANDING',        // 'STANDING' | 'CLIMBING' | 'SLIPPED_SITTING' | 'BURIED_DIZZY' | 'TEA_SITTING'
+    teaSipCount: 0,
+    // 構造変化フラグ（表示要素の構成・論理ステータス・次に実行可能な操作）
+    structure: {
+      scatteredPapersVisible: false,
+      avalancheMoundVisible: false,
+      dizzyStarsVisible: false,
+      boothsClosed: false,
+      courtyardGardenActive: false,
+      royalGazeboActive: false,
+      royalGoldSetVisible: false,
+      fountainJetBoost: false,
+      courtyardPaperStackCount: 0,
+      courtyardSealStackCount: 0
+    },
+    availableActions: ['TAP_BOOTH_A', 'TAP_BOOTH_B', 'TAP_GATE', 'DRAG_WALL']
+  };
+}
+
+/**
+ * 2段階以上の状態伝播ルール（完了条件3）
+ * 系統1: 入力による窓口A/Bの状態変化(要素A) → 反対窓口の召喚＆検問柱の封蝋刻印発火(要素B) → 正面城門ロック強化＆主人公積載段階/過負荷破綻への遷移(要素C)
+ * 系統2: ドラッグによる主人公クライミング高度変化(要素A) → 窓口担当者2名の呆然見上げ発火(要素B) → 着地リング発光・中庭解放準備への遷移(要素C)
+ */
+function propagateWorldStates(state) {
+  if (state.phase === 'TERMINAL') return state;
+
+  // 【伝播系統1】窓口の状態変化 → 反対側窓口の召喚発火 → 城門ロック段階＆主人公積載Stage遷移
+  if (state.boothAState === 'REDIRECT_TO_B' && state.boothBState !== 'DUMBFOUNDED') {
+    state.boothBState = 'SUMMONING';
+  } else if (state.boothBState === 'REDIRECT_TO_A' && state.boothAState !== 'DUMBFOUNDED') {
+    state.boothAState = 'SUMMONING';
+  }
+
+  // 蓄積書類数と封蝋数から積載段階（Stage 0〜3）と城門ロックレベル（1〜4）を判定伝播
+  if (state.paperCount >= CONFIG.STAGE_THRESHOLDS[3]) {
+    state.stage = 3;
+    state.gateLockLevel = 4;
+  } else if (state.paperCount >= CONFIG.STAGE_THRESHOLDS[2]) {
+    state.stage = 2;
+    state.gateLockLevel = 3;
+  } else if (state.paperCount >= CONFIG.STAGE_THRESHOLDS[1]) {
+    state.stage = 1;
+    state.gateLockLevel = 2;
+  } else {
+    state.stage = 0;
+    state.gateLockLevel = 1;
+  }
+
+  // 過負荷限界（9枚以上）に達した場合、正面広場での書類雪崩破綻状態へ自動遷移（自動補正でクリアにしない）
+  if (state.paperCount >= CONFIG.OVERLOAD_PAPER_LIMIT) {
+    state.phase = 'TERMINAL';
+    state.terminalId = 'STATE_BUREAUCRACY_COLLAPSE';
+    state.goalAchieved = false;
+    state.playerPosture = 'BURIED_DIZZY';
+    state.boothAState = 'CLOSED';
+    state.boothBState = 'CLOSED';
+    state.structure.avalancheMoundVisible = true;
+    state.structure.dizzyStarsVisible = true;
+    state.structure.boothsClosed = true;
+    state.availableActions = ['TAP_REPLAY'];
+    return state;
+  }
+
+  // 【伝播系統2】クライミング高度(要素A) → 窓口担当者たちの呆然見上げ発火(要素B) → 姿勢更新(要素C)
+  if (state.climbRatio >= 0.30) {
+    state.playerPosture = 'CLIMBING';
+    state.boothAState = 'DUMBFOUNDED';
+    state.boothBState = 'DUMBFOUNDED';
+  } else if (state.climbRatio > 0.02) {
+    state.playerPosture = 'CLIMBING';
+  } else {
+    state.playerPosture = 'STANDING';
+    if (state.boothAState === 'DUMBFOUNDED' || state.boothBState === 'DUMBFOUNDED') {
+      if (state.requiredNextBooth === 'boothB') {
+        state.boothAState = 'REDIRECT_TO_B';
+        state.boothBState = 'SUMMONING';
+      } else if (state.requiredNextBooth === 'boothA') {
+        state.boothBState = 'REDIRECT_TO_A';
+        state.boothAState = 'SUMMONING';
+      } else {
+        state.boothAState = 'OPEN_IDLE';
+        state.boothBState = 'OPEN_IDLE';
+      }
+    }
+  }
+
+  return state;
+}
+
+/**
+ * ユーザー操作の入力変数を直接条件分岐式で評価する状態遷移関数（完了条件1・2・4）
+ * @param {object} state 現在のゲーム状態
+ * @param {object} input { gesture: 'tap'|'drag', targetId: string, climbRatio: number, dragForwardX: number }
+ */
+function evaluateInteraction(state, input) {
+  // リプレイ操作
+  if (input.gesture === 'tap' && input.targetId === 'replayBtn') {
+    return { nextState: createInitialGameState(), event: 'RESET_WORLD' };
+  }
+
+  // 終了到達状態における専用インタラクション（排他的操作セット）
+  if (state.phase === 'TERMINAL') {
+    if (
+      state.terminalId === 'STATE_COURTYARD_TEA' &&
+      input.gesture === 'tap' &&
+      input.targetId === 'gardenTeaSet'
+    ) {
+      state.teaSipCount += 1;
+      return { nextState: state, event: 'SIP_GARDEN_TEA' };
+    }
+    if (
+      state.terminalId === 'STATE_ROYAL_GAZEBO_TEA' &&
+      input.gesture === 'tap' &&
+      input.targetId === 'royalTeaSet'
+    ) {
+      state.teaSipCount += 1;
+      return { nextState: state, event: 'SIP_ROYAL_TEA' };
+    }
+    return { nextState: state, event: 'TERMINAL_LOCKED' };
+  }
+
+  // PLAYINGフェーズ：塀ドラッグ操作の入力値 climbRatio による直接分岐評価
+  if (input.gesture === 'drag' && (input.targetId === 'wall' || input.targetId === 'player')) {
+    const ratio = Number(input.climbRatio) || 0;
+    state.climbRatio = ratio;
+
+    // 微小移動はヒント揺れのみ（誤タップ保護）
+    if (ratio > -CONFIG.CLIMB_MIN_GESTURE && ratio < CONFIG.CLIMB_MIN_GESTURE) {
+      state.climbRatio = 0;
+      propagateWorldStates(state);
+      return { nextState: state, event: 'WALL_HINT_NUDGE' };
+    }
+
+    // 分岐1：有効ドラッグ範囲の下位値または逆方向引っ張り → 自動補正なしの途中落下・空振り（目標不成立状態）
+    if (ratio < CONFIG.CLIMB_CLEAR_THRESHOLD) {
+      state.phase = 'TERMINAL';
+      state.terminalId = 'STATE_WALL_SLIP';
+      state.goalAchieved = false;
+      state.playerPosture = 'SLIPPED_SITTING';
+      state.boothAState = 'CLOSED';
+      state.boothBState = 'CLOSED';
+      state.structure.scatteredPapersVisible = true;
+      state.structure.boothsClosed = true;
+      state.availableActions = ['TAP_REPLAY'];
+      return { nextState: state, event: 'ENTER_WALL_SLIP' };
+    }
+
+    // 分岐2：有効ドラッグ範囲の中央値 [0.50, 0.85) → 塀を乗り越えて中庭ガーデン席でお茶（目標成立状態①）
+    if (ratio >= CONFIG.CLIMB_CLEAR_THRESHOLD && ratio < CONFIG.CLIMB_ROYAL_THRESHOLD) {
+      state.phase = 'TERMINAL';
+      state.terminalId = 'STATE_COURTYARD_TEA';
+      state.goalAchieved = true;
+      state.seatZone = 'GARDEN_TABLE';
+      state.playerPosture = 'TEA_SITTING';
+      state.structure.courtyardGardenActive = true;
+      state.structure.royalGazeboActive = false;
+      state.structure.royalGoldSetVisible = false;
+      state.structure.fountainJetBoost = false;
+      state.structure.courtyardPaperStackCount = state.paperCount;
+      state.structure.courtyardSealStackCount = state.sealCount;
+      state.availableActions = ['TAP_TEACUP', 'DRAG_ORBIT_CAMERA', 'TAP_REPLAY'];
+      return { nextState: state, event: 'ENTER_COURTYARD_TEA' };
+    }
+
+    // 分岐3：有効ドラッグ範囲の最大値域 [0.85, ∞) → 大ジャンプで噴水ガゼボ特等席ロイヤルティータイム（目標成立状態②）
+    state.phase = 'TERMINAL';
+    state.terminalId = 'STATE_ROYAL_GAZEBO_TEA';
+    state.goalAchieved = true;
+    state.seatZone = 'ROYAL_GAZEBO';
+    state.playerPosture = 'TEA_SITTING';
+    state.structure.courtyardGardenActive = false;
+    state.structure.royalGazeboActive = true;
+    state.structure.royalGoldSetVisible = true;
+    state.structure.fountainJetBoost = true;
+    state.structure.courtyardPaperStackCount = state.paperCount;
+    state.structure.courtyardSealStackCount = state.sealCount;
+    state.availableActions = ['TAP_ROYAL_TEA_OR_CAKE', 'DRAG_ORBIT_CAMERA', 'TAP_REPLAY'];
+    return { nextState: state, event: 'ENTER_ROYAL_GAZEBO_TEA' };
+  }
+
+  // PLAYINGフェーズ：窓口タップ操作（まじめに並ぶほど書類が1枚ずつ増え、たらい回し連鎖で封蝋も蓄積）
+  if (input.gesture === 'tap' && (input.targetId === 'boothA' || input.targetId === 'boothB')) {
+    const booth = input.targetId;
+    const isChainTrip = (state.lastVisitedBooth !== null && state.lastVisitedBooth !== booth);
+
+    // 核の指示文通り、窓口を行き来するたび書類が1枚ずつ増加
+    state.paperCount += CONFIG.PAPER_ADD_PER_TRIP;
+
+    // 窓口A↔窓口Bのたらい回し往復連鎖が成立するたび封蝋スタンプが1個ずつ蓄積
+    if (isChainTrip) {
+      state.sealCount += CONFIG.SEAL_ADD_PER_CHAIN;
+    }
+
+    state.lastVisitedBooth = booth;
+    if (booth === 'boothA') {
+      // 窓口Aは書類Bを要求して窓口Bを指差す
+      state.boothAState = 'REDIRECT_TO_B';
+      state.requiredNextBooth = 'boothB';
+    } else {
+      // 窓口Bは窓口Aの印を要求して窓口Aを指差す
+      state.boothBState = 'REDIRECT_TO_A';
+      state.requiredNextBooth = 'boothA';
+    }
+
+    propagateWorldStates(state);
+    if (state.terminalId === 'STATE_BUREAUCRACY_COLLAPSE') {
+      return { nextState: state, event: 'ENTER_BUREAUCRACY_COLLAPSE' };
+    }
+    return {
+      nextState: state,
+      event: booth === 'boothA' ? 'VISITED_BOOTH_A' : 'VISITED_BOOTH_B',
+      chained: isChainTrip
+    };
+  }
+
+  // 正面城門タップ（許可証がないため遮断バーがガチャンと拒絶する非言語フィードバック）
+  if (input.gesture === 'tap' && input.targetId === 'gate') {
+    return { nextState: state, event: 'GATE_BLOCKED' };
+  }
+
+  // 塀の軽いタップ（上へドラッグできることを示す矢印ヒント強調）
+  if (input.gesture === 'tap' && input.targetId === 'wall') {
+    return { nextState: state, event: 'WALL_HINT_NUDGE' };
+  }
+
+  return { nextState: state, event: 'NONE' };
+}
+
+/* ============================================================================
+ * 3. 完了条件4の自動検証アサーション関数（起動時に3件+過負荷1件の遷移を検証）
+ * ============================================================================ */
+function verifyInteractiveCompletion() {
+  const results = [];
+
+  // ケース1：有効ドラッグ入力範囲の下位値 climbRatio = 0.25 → STATE_WALL_SLIP（目標不成立・自動補正なし）
+  const s1 = createInitialGameState();
+  evaluateInteraction(s1, { gesture: 'tap', targetId: 'boothA', climbRatio: 0 });
+  evaluateInteraction(s1, { gesture: 'drag', targetId: 'wall', climbRatio: 0.25 });
+  console.assert(
+    s1.terminalId === 'STATE_WALL_SLIP' &&
+      s1.goalAchieved === false &&
+      s1.structure.scatteredPapersVisible === true &&
+      s1.availableActions.length === 1 &&
+      s1.availableActions[0] === 'TAP_REPLAY',
+    'Verification Case 1 Failed'
+  );
+  results.push({
+    inputValue: { gesture: 'drag', targetId: 'wall', climbRatio: 0.25 },
+    condition: '0.12 <= climbRatio && climbRatio < 0.50',
+    reachedStateId: s1.terminalId,
+    structuralChange: 'scatteredPapersVisible=true, boothsClosed=true, goalAchieved=false, actions=[TAP_REPLAY]'
+  });
+
+  // ケース2：有効ドラッグ入力範囲の中央値 climbRatio = 0.68（窓口3回往復後） → STATE_COURTYARD_TEA（目標成立①）
+  const s2 = createInitialGameState();
+  evaluateInteraction(s2, { gesture: 'tap', targetId: 'boothA', climbRatio: 0 });
+  evaluateInteraction(s2, { gesture: 'tap', targetId: 'boothB', climbRatio: 0 });
+  evaluateInteraction(s2, { gesture: 'tap', targetId: 'boothA', climbRatio: 0 });
+  evaluateInteraction(s2, { gesture: 'drag', targetId: 'wall', climbRatio: 0.68 });
+  console.assert(
+    s2.terminalId === 'STATE_COURTYARD_TEA' &&
+      s2.goalAchieved === true &&
+      s2.seatZone === 'GARDEN_TABLE' &&
+      s2.structure.courtyardPaperStackCount === 3 &&
+      s2.structure.courtyardSealStackCount === 2 &&
+      s2.availableActions.includes('TAP_TEACUP'),
+    'Verification Case 2 Failed'
+  );
+  results.push({
+    inputValue: { gesture: 'drag', targetId: 'wall', climbRatio: 0.68, priorPapers: 3 },
+    condition: '0.50 <= climbRatio && climbRatio < 0.85',
+    reachedStateId: s2.terminalId,
+    structuralChange: 'seatZone=GARDEN_TABLE, courtyardPaperStackCount=3, courtyardSealStackCount=2, actions=[TAP_TEACUP, DRAG_ORBIT_CAMERA, TAP_REPLAY]'
+  });
+
+  // ケース3：有効ドラッグ入力範囲の最大値域 climbRatio = 0.95 → STATE_ROYAL_GAZEBO_TEA（目標成立②）
+  const s3 = createInitialGameState();
+  evaluateInteraction(s3, { gesture: 'tap', targetId: 'boothA', climbRatio: 0 });
+  evaluateInteraction(s3, { gesture: 'tap', targetId: 'boothB', climbRatio: 0 });
+  evaluateInteraction(s3, { gesture: 'drag', targetId: 'wall', climbRatio: 0.95 });
+  console.assert(
+    s3.terminalId === 'STATE_ROYAL_GAZEBO_TEA' &&
+      s3.goalAchieved === true &&
+      s3.seatZone === 'ROYAL_GAZEBO' &&
+      s3.structure.royalGoldSetVisible === true &&
+      s3.structure.fountainJetBoost === true &&
+      s3.availableActions.includes('TAP_ROYAL_TEA_OR_CAKE'),
+    'Verification Case 3 Failed'
+  );
+  results.push({
+    inputValue: { gesture: 'drag', targetId: 'wall', climbRatio: 0.95, priorPapers: 2 },
+    condition: 'climbRatio >= 0.85',
+    reachedStateId: s3.terminalId,
+    structuralChange: 'seatZone=ROYAL_GAZEBO, royalGoldSetVisible=true, fountainJetBoost=true, actions=[TAP_ROYAL_TEA_OR_CAKE, DRAG_ORBIT_CAMERA, TAP_REPLAY]'
+  });
+
+  // ケース4：塀を登らず窓口タップを9回繰り返す正攻法固執 → STATE_BUREAUCRACY_COLLAPSE（過負荷破綻・目標不成立②）
+  const s4 = createInitialGameState();
+  for (let i = 0; i < CONFIG.OVERLOAD_PAPER_LIMIT; i++) {
+    evaluateInteraction(s4, { gesture: 'tap', targetId: i % 2 === 0 ? 'boothA' : 'boothB', climbRatio: 0 });
+  }
+  console.assert(
+    s4.terminalId === 'STATE_BUREAUCRACY_COLLAPSE' &&
+      s4.goalAchieved === false &&
+      s4.structure.avalancheMoundVisible === true &&
+      s4.structure.dizzyStarsVisible === true,
+    'Verification Case 4 Failed'
+  );
+  results.push({
+    inputValue: { gesture: 'tap', targetId: 'boothA/boothB x9', paperCount: 9 },
+    condition: 'paperCount >= 9',
+    reachedStateId: s4.terminalId,
+    structuralChange: 'avalancheMoundVisible=true, dizzyStarsVisible=true, boothsClosed=true, actions=[TAP_REPLAY]'
+  });
+
+  window.__VERIFICATION_REPORT__ = results;
+  return results;
+}
+verifyInteractiveCompletion();
+
+/* ============================================================================
+ * 4. Web Audio API 非言語コミカル効果音シンセサイザー
+ * ============================================================================ */
+class SoundFX {
+  constructor() {
+    this.ctx = null;
+    this.lastClimbStep = -1;
+  }
+  unlock() {
+    if (!this.ctx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) this.ctx = new AudioCtx();
+    }
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume();
+    }
+  }
+  tone(freq, endFreq, duration, type = 'sine', gainVal = 0.14, delay = 0) {
+    if (!this.ctx) return;
+    const t0 = this.ctx.currentTime + delay;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t0);
+    if (endFreq !== freq) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), t0 + duration);
+    }
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.linearRampToValueAtTime(gainVal, t0 + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+    osc.connect(gain).connect(this.ctx.destination);
+    osc.start(t0);
+    osc.stop(t0 + duration + 0.02);
+  }
+  playBoothProcess(isChain) {
+    this.unlock();
+    // 書類がパサッと増える音＋たらい回し指差し音
+    this.tone(320, 480, 0.09, 'triangle', 0.16, 0);
+    this.tone(540, 390, 0.14, 'sine', 0.13, 0.09);
+    if (isChain) {
+      // 封蝋スタンプのポンッ！という音
+      this.tone(170, 95, 0.12, 'square', 0.11, 0.18);
+      this.tone(680, 860, 0.10, 'triangle', 0.10, 0.23);
+    }
+  }
+  playGateBlocked() {
+    this.unlock();
+    this.tone(150, 120, 0.11, 'sawtooth', 0.12, 0);
+    this.tone(115, 88, 0.18, 'sawtooth', 0.12, 0.12);
+  }
+  playClimbProgress(ratio) {
+    this.unlock();
+    const step = Math.floor(ratio * 10);
+    if (step !== this.lastClimbStep && step >= 0) {
+      this.lastClimbStep = step;
+      const pitch = 330 + step * 52;
+      this.tone(pitch, pitch * 1.08, 0.07, 'triangle', 0.10, 0);
+    }
+  }
+  playSlip() {
+    this.unlock();
+    this.tone(520, 130, 0.34, 'sine', 0.16, 0);
+    this.tone(130, 75, 0.16, 'triangle', 0.18, 0.30);
+  }
+  playCollapse() {
+    this.unlock();
+    this.tone(240, 70, 0.42, 'sawtooth', 0.12, 0);
+    [523, 659, 587, 784].forEach((f, idx) => {
+      this.tone(f, f * 0.96, 0.14, 'sine', 0.09, 0.32 + idx * 0.11);
+    });
+  }
+  playClear(isRoyal) {
+    this.unlock();
+    const notes = isRoyal ? [523.25, 659.25, 783.99, 1046.5, 1318.5] : [440, 554.37, 659.25, 880];
+    notes.forEach((f, idx) => {
+      this.tone(f, f * 1.01, 0.28, 'triangle', 0.14, idx * 0.08);
+    });
+  }
+  playSip(isRoyal) {
+    this.unlock();
+    this.tone(580, 760, 0.11, 'sine', 0.12, 0);
+    this.tone(isRoyal ? 1174 : 880, isRoyal ? 1396 : 1046, 0.22, 'triangle', 0.12, 0.12);
+  }
+}
+const sfx = new SoundFX();
+
+/* ============================================================================
+ * 5. プロシージャルPBRテクスチャ＆純粋図形ピクトグラム生成（文字描画ゼロ！）
+ * ============================================================================ */
+if (!CanvasRenderingContext2D.prototype.roundRect) {
+  CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) {
+    const rad = Math.min(r, w * 0.5, h * 0.5);
+    this.moveTo(x + rad, y);
+    this.arcTo(x + w, y, x + w, y + h, rad);
+    this.arcTo(x + w, y + h, x, y + h, rad);
+    this.arcTo(x, y + h, x, y, rad);
+    this.arcTo(x, y, x + w, y, rad);
+    this.closePath();
+    return this;
+  };
+}
+function makeCanvasTexture(w, h, drawFn, repeatX = 1, repeatY = 1) {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+  drawFn(ctx, w, h);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  if (repeatX > 1 || repeatY > 1) {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeatX, repeatY);
+  }
+  return tex;
+}
+
+function createEquirectEnvCanvas() {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0.0, '#4a90e2');
+  grad.addColorStop(0.46, '#b8e3ff');
+  grad.addColorStop(0.52, '#fff5dc');
+  grad.addColorStop(0.58, '#8bc379');
+  grad.addColorStop(1.0, '#6e655f');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 256);
+
+  // 太陽ハイライト（PBRスペキュラ反射用）
+  const sun = ctx.createRadialGradient(370, 72, 4, 370, 72, 54);
+  sun.addColorStop(0, 'rgba(255, 255, 240, 1)');
+  sun.addColorStop(0.35, 'rgba(255, 244, 200, 0.7)');
+  sun.addColorStop(1, 'rgba(255, 244, 200, 0)');
+  ctx.fillStyle = sun;
+  ctx.fillRect(300, 10, 140, 130);
+  return new THREE.CanvasTexture(c);
+}
+
+// 吹き出し背景（丸角カード）
+function drawBubbleBase(ctx, w, h, borderColor) {
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = '#fffdf8';
+  ctx.strokeStyle = borderColor;
+  ctx.lineWidth = 12;
+  ctx.beginPath();
+  ctx.roundRect(16, 16, w - 32, h - 52, 36);
+  ctx.fill();
+  ctx.stroke();
+
+  // 下向きしっぽ
+  ctx.beginPath();
+  ctx.moveTo(w * 0.5 - 22, h - 38);
+  ctx.lineTo(w * 0.5, h - 8);
+  ctx.lineTo(w * 0.5 + 22, h - 38);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+}
+
+// 純粋図形：書類アイコン描画
+function drawPaperIcon(ctx, cx, cy, scale, color = '#3b7ddd') {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+  ctx.fillStyle = '#eef5ff';
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(-34, -44);
+  ctx.lineTo(14, -44);
+  ctx.lineTo(34, -24);
+  ctx.lineTo(34, 44);
+  ctx.lineTo(-34, 44);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // 折れ角
+  ctx.beginPath();
+  ctx.moveTo(14, -44);
+  ctx.lineTo(14, -24);
+  ctx.lineTo(34, -24);
+  ctx.stroke();
+
+  // 書類の横線図形（文字ではなく純粋な直線バー）
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-18, -6); ctx.lineTo(18, -6);
+  ctx.moveTo(-18, 10); ctx.lineTo(18, 10);
+  ctx.moveTo(-18, 26); ctx.lineTo(6, 26);
+  ctx.stroke();
+  ctx.restore();
+}
+
+// 純粋図形：印鑑（ハンコ）アイコン描画
+function drawStampIcon(ctx, cx, cy, scale, color = '#d63447') {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+  ctx.fillStyle = color;
+  ctx.strokeStyle = '#7d111d';
+  ctx.lineWidth = 5;
+
+  // 持ち手球と軸
+  ctx.beginPath();
+  ctx.arc(0, -28, 16, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.roundRect(-11, -18, 22, 26, 6);
+  ctx.fill();
+  ctx.stroke();
+
+  // 印面台座
+  ctx.beginPath();
+  ctx.roundRect(-28, 4, 56, 16, 5);
+  ctx.fill();
+  ctx.stroke();
+
+  // 下の朱肉印影リング
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.ellipse(0, 34, 24, 9, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+// 純粋図形：太矢印描画
+function drawArrowIcon(ctx, cx, cy, dirX, color) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(dirX, 1);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(-34, -12);
+  ctx.lineTo(4, -12);
+  ctx.lineTo(4, -28);
+  ctx.lineTo(36, 0);
+  ctx.lineTo(4, 28);
+  ctx.lineTo(4, 12);
+  ctx.lineTo(-34, 12);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+// ピクトグラムテクスチャ群の構築
+const PICTOGRAMS = {
+  // 窓口Aの吹き出し：「書類Bを持ってきて（書類図形 ＋ 右矢印）」
+  needPaperRight: makeCanvasTexture(256, 220, (ctx, w, h) => {
+    drawBubbleBase(ctx, w, h, '#d63447');
+    drawPaperIcon(ctx, 88, 96, 0.92, '#2d72d2');
+    drawArrowIcon(ctx, 178, 98, 1, '#d63447');
+  }),
+  // 窓口Bの吹き出し：「窓口Aの印をもらってきて（左矢印 ＋ 印鑑図形）」
+  needStampLeft: makeCanvasTexture(256, 220, (ctx, w, h) => {
+    drawBubbleBase(ctx, w, h, '#2d72d2');
+    drawArrowIcon(ctx, 78, 98, -1, '#2d72d2');
+    drawStampIcon(ctx, 168, 94, 0.92, '#d63447');
+  }),
+  // 呼び出し中吹き出し（光るベル／手招き円リング）
+  summonBell: makeCanvasTexture(200, 190, (ctx, w, h) => {
+    drawBubbleBase(ctx, w, h, '#2ea44f');
+    ctx.fillStyle = '#f5b700';
+    ctx.strokeStyle = '#9e6b00';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(100, 78, 28, Math.PI, 0);
+    ctx.lineTo(134, 108);
+    ctx.lineTo(66, 108);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(100, 115, 9, 0, Math.PI * 2);
+    ctx.fill();
+  }),
+  // 城門エンブレム：「書類＋赤丸印 ＝ 門通過」図解看板
+  gateEmblem: makeCanvasTexture(256, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#f7efe1';
+    ctx.strokeStyle = '#8c6239';
+    ctx.lineWidth = 16;
+    ctx.beginPath();
+    ctx.arc(128, 128, 114, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    drawPaperIcon(ctx, 112, 124, 1.25, '#465368');
+    // 書類上の赤い承認丸印
+    ctx.fillStyle = 'rgba(214, 52, 71, 0.88)';
+    ctx.beginPath();
+    ctx.arc(146, 146, 28, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(146, 146, 19, 0, Math.PI * 2);
+    ctx.stroke();
+  }),
+  // 拒絶・受付終了バツ印ピクトグラム
+  deniedCross: makeCanvasTexture(200, 190, (ctx, w, h) => {
+    drawBubbleBase(ctx, w, h, '#c92a2a');
+    ctx.strokeStyle = '#e03131';
+    ctx.lineWidth = 16;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(70, 56); ctx.lineTo(130, 116);
+    ctx.moveTo(130, 56); ctx.lineTo(70, 116);
+    ctx.stroke();
+  }),
+  // 窓口担当者が塀登りを見てポカンとする波線リング図形
+  dumbfoundedDots: makeCanvasTexture(200, 190, (ctx, w, h) => {
+    drawBubbleBase(ctx, w, h, '#f08c00');
+    ctx.fillStyle = '#f08c00';
+    [66, 100, 134].forEach((x) => {
+      ctx.beginPath();
+      ctx.arc(x, 86, 11, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }),
+  // 塀クライミング指標：通常クリア（ティーカップ図形）
+  teaGoalBadge: makeCanvasTexture(160, 160, (ctx) => {
+    ctx.fillStyle = '#2b9348';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.arc(80, 80, 68, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // 白いカップ図形
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(76, 86, 26, 0, Math.PI);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.arc(103, 82, 10, -Math.PI * 0.5, Math.PI * 0.5);
+    ctx.stroke();
+    // 湯気曲線
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    [-12, 4].forEach((dx) => {
+      ctx.beginPath();
+      ctx.moveTo(76 + dx, 54);
+      ctx.quadraticCurveTo(70 + dx, 42, 78 + dx, 32);
+      ctx.stroke();
+    });
+  }),
+  // 塀クライミング指標：特等席大ジャンプ（金色王冠ティーバッジ）
+  royalGoalBadge: makeCanvasTexture(160, 160, (ctx) => {
+    ctx.fillStyle = '#f59f00';
+    ctx.strokeStyle = '#fff9db';
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.arc(80, 80, 68, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // 王冠図形
+    ctx.fillStyle = '#fff9db';
+    ctx.beginPath();
+    ctx.moveTo(46, 104);
+    ctx.lineTo(42, 60);
+    ctx.lineTo(64, 78);
+    ctx.lineTo(80, 48);
+    ctx.lineTo(96, 78);
+    ctx.lineTo(118, 60);
+    ctx.lineTo(114, 104);
+    ctx.closePath();
+    ctx.fill();
+  })
+};
+
+const cobbleTex = makeCanvasTexture(256, 256, (ctx, w, h) => {
+  ctx.fillStyle = '#c8bfb3';
+  ctx.fillRect(0, 0, w, h);
+  const colors = ['#d9d1c5', '#cfc6b8', '#dfd8cd', '#c2b8aa'];
+  for (let row = 0; row < 4; row++) {
+    for (let col = 0; col < 4; col++) {
+      const offset = (row % 2) * 32;
+      const x = ((col * 64 + offset) % 256);
+      const y = row * 64;
+      ctx.fillStyle = colors[(row + col) % colors.length];
+      ctx.strokeStyle = '#9e9487';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.roundRect(x + 4, y + 4, 56, 56, 12);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+}, 5, 4);
+
+const grassTex = makeCanvasTexture(256, 256, (ctx, w, h) => {
+  ctx.fillStyle = '#7ac769';
+  ctx.fillRect(0, 0, w, h);
+  for (let i = 0; i < 180; i++) {
+    ctx.fillStyle = i % 2 === 0 ? '#87d476' : '#6cb85b';
+    ctx.beginPath();
+    ctx.arc((i * 73) % w, (i * 137) % h, 8 + (i % 7), 0, Math.PI * 2);
+    ctx.fill();
+  }
+}, 6, 6);
+
+/* ============================================================================
+ * 6. Three.js 本物の3Dレンダラー・透視投影カメラ・PBR照明・ACESトーンマッピング
+ * ============================================================================ */
+const canvas = document.getElementById('game-canvas');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#9ad3f5');
+scene.fog = new THREE.FogExp2('#a8dbf7', 0.014);
+
+// PMREMによるPBR環境光マップ（IBL）
+const pmrem = new THREE.PMREMGenerator(renderer);
+pmrem.compileEquirectangularShader();
+const envCanvasTex = createEquirectEnvCanvas();
+envCanvasTex.mapping = THREE.EquirectangularReflectionMapping;
+envCanvasTex.colorSpace = THREE.SRGBColorSpace;
+scene.environment = pmrem.fromEquirectangular(envCanvasTex).texture;
+
+// 透視投影カメラ（固定カメラ禁止：操作と状態に応じて位置・注視点・遠近が実際に変化）
+const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.1, 140);
+camera.position.set(0.5, 5.4, 12.2);
+
+// 光源（環境光＋メイン太陽光シャドウ＋中庭ポイントライト）
+const hemiLight = new THREE.HemisphereLight('#dff4ff', '#8b7d6b', 0.85);
+scene.add(hemiLight);
+
+const sunLight = new THREE.DirectionalLight('#fff6e3', 2.2);
+sunLight.position.set(9, 16, 11);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.set(2048, 2048);
+sunLight.shadow.camera.near = 1;
+sunLight.shadow.camera.far = 45;
+sunLight.shadow.camera.left = -14;
+sunLight.shadow.camera.right = 14;
+sunLight.shadow.camera.top = 14;
+sunLight.shadow.camera.bottom = -14;
+sunLight.shadow.bias = -0.0005;
+scene.add(sunLight);
+
+const courtyardWarmLight = new THREE.PointLight('#ffe5a3', 1.2, 18);
+courtyardWarmLight.position.set(3.2, 4.0, -4.5);
+scene.add(courtyardWarmLight);
+
+/* ============================================================================
+ * 7. PBRマテリアルパレット＆3Dメッシュ構築
+ * ============================================================================ */
+const MATS = {
+  cobble: new THREE.MeshStandardMaterial({ map: cobbleTex, roughness: 0.82, metalness: 0.05 }),
+  grass: new THREE.MeshStandardMaterial({ map: grassTex, roughness: 0.88, metalness: 0.02 }),
+  stoneWall: new THREE.MeshStandardMaterial({ color: '#dcd5ca', roughness: 0.75, metalness: 0.06 }),
+  stoneTrim: new THREE.MeshStandardMaterial({ color: '#b9b0a2', roughness: 0.7, metalness: 0.08 }),
+  woodDoor: new THREE.MeshStandardMaterial({ color: '#7c5333', roughness: 0.68, metalness: 0.08 }),
+  woodLight: new THREE.MeshStandardMaterial({ color: '#b68456', roughness: 0.62, metalness: 0.06 }),
+  roofRed: new THREE.MeshStandardMaterial({ color: '#d94854', roughness: 0.52, metalness: 0.1 }),
+  roofBlue: new THREE.MeshStandardMaterial({ color: '#3b7ddd', roughness: 0.52, metalness: 0.1 }),
+  towerRoof: new THREE.MeshStandardMaterial({ color: '#4668b0', roughness: 0.48, metalness: 0.15 }),
+  brass: new THREE.MeshStandardMaterial({ color: '#e8b948', roughness: 0.22, metalness: 0.86 }),
+  iron: new THREE.MeshStandardMaterial({ color: '#3d4552', roughness: 0.42, metalness: 0.78 }),
+  paper: new THREE.MeshStandardMaterial({ color: '#fcfdff', roughness: 0.65, metalness: 0.02 }),
+  waxRed: new THREE.MeshPhysicalMaterial({ color: '#cc2233', roughness: 0.22, metalness: 0.08, clearcoat: 0.75, clearcoatRoughness: 0.15 }),
+  porcelain: new THREE.MeshPhysicalMaterial({ color: '#ffffff', roughness: 0.12, metalness: 0.02, clearcoat: 0.95, clearcoatRoughness: 0.08 }),
+  goldRoyal: new THREE.MeshPhysicalMaterial({ color: '#ffd447', roughness: 0.16, metalness: 0.92, clearcoat: 0.6 }),
+  teaLiquid: new THREE.MeshPhysicalMaterial({ color: '#b85d19', roughness: 0.1, transmission: 0.35, transparent: true, opacity: 0.9 }),
+  fountainWater: new THREE.MeshPhysicalMaterial({ color: '#5fd3f3', roughness: 0.08, transmission: 0.6, ior: 1.33, transparent: true, opacity: 0.82 }),
+  skin: new THREE.MeshStandardMaterial({ color: '#ffdfc4', roughness: 0.58, metalness: 0.02 }),
+  tunicGreen: new THREE.MeshStandardMaterial({ color: '#38a37f', roughness: 0.62, metalness: 0.04 }),
+  foliage: new THREE.MeshStandardMaterial({ color: '#4ea84a', roughness: 0.76, metalness: 0.03 }),
+  barRed: new THREE.MeshStandardMaterial({ color: '#e03e49', roughness: 0.45, metalness: 0.15 }),
+  barWhite: new THREE.MeshStandardMaterial({ color: '#f8f9fa', roughness: 0.45, metalness: 0.1 })
+};
+
+function enableShadow(obj, cast = true, receive = true) {
+  obj.traverse((c) => {
+    if (c.isMesh) {
+      c.castShadow = cast;
+      c.receiveShadow = receive;
+    }
+  });
+  return obj;
+}
+
+const world = new THREE.Group();
+scene.add(world);
+const interactables = []; // Raycaster対象
+
+// --- 7.1 地面（手前の石畳受付広場 ＋ 奥の中庭芝生 ＋ 周囲の丘） ---
+const outerGround = new THREE.Mesh(new THREE.CylinderGeometry(38, 38, 0.8, 48), MATS.grass);
+outerGround.position.set(0, -0.45, -2);
+outerGround.receiveShadow = true;
+world.add(outerGround);
+
+const plazaBase = new THREE.Mesh(new THREE.BoxGeometry(16.5, 0.24, 11.0), MATS.cobble);
+plazaBase.position.set(0.3, -0.06, 5.2);
+plazaBase.receiveShadow = true;
+world.add(plazaBase);
+
+const courtyardGrass = new THREE.Mesh(new THREE.BoxGeometry(16.5, 0.22, 13.5), MATS.grass);
+courtyardGrass.position.set(0.8, -0.07, -6.8);
+courtyardGrass.receiveShadow = true;
+world.add(courtyardGrass);
+
+// 中庭の飛び石アプローチ
+for (let i = 0; i < 6; i++) {
+  const stone = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.5, 0.08, 12), MATS.stoneTrim);
+  stone.position.set(4.3 - i * 0.55, 0.05, -1.6 - i * 0.85);
+  stone.receiveShadow = true;
+  world.add(stone);
+}
+
+// --- 7.2 城壁・正面城門（正攻法では開かない門） ---
+const castleGroup = new THREE.Group();
+world.add(castleGroup);
+
+// 左城壁＆左円筒塔
+const leftWall = new THREE.Mesh(new THREE.BoxGeometry(5.2, 4.6, 0.9), MATS.stoneWall);
+leftWall.position.set(-4.8, 2.3, 0);
+castleGroup.add(leftWall);
+
+const leftTower = new THREE.Group();
+leftTower.position.set(-7.3, 0, 0.2);
+const towerBodyL = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.45, 5.8, 20), MATS.stoneWall);
+towerBodyL.position.y = 2.9;
+const towerRoofL = new THREE.Mesh(new THREE.ConeGeometry(1.75, 2.2, 20), MATS.towerRoof);
+towerRoofL.position.y = 6.8;
+leftTower.add(towerBodyL, towerRoofL);
+castleGroup.add(leftTower);
+
+// 中央門柱とアーチ上壁
+const gatePillarL = new THREE.Mesh(new THREE.BoxGeometry(1.1, 5.2, 1.25), MATS.stoneTrim);
+gatePillarL.position.set(-1.85, 2.6, 0);
+const gatePillarR = gatePillarL.clone();
+gatePillarR.position.set(1.85, 2.6, 0);
+const gateLintel = new THREE.Mesh(new THREE.BoxGeometry(4.8, 1.7, 1.2), MATS.stoneWall);
+gateLintel.position.set(0, 4.55, 0);
+castleGroup.add(gatePillarL, gatePillarR, gateLintel);
+
+// 城壁の胸壁（凹凸メリハリ）
+for (let i = -6; i <= 2; i++) {
+  if (i === -1 || i === 0 || i === 1) continue;
+  const merlon = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.55, 0.95), MATS.stoneTrim);
+  merlon.position.set(i * 1.1, 4.85, 0);
+  castleGroup.add(merlon);
+}
+
+// 閉ざされた木製大扉
+const doorLeafL = new THREE.Mesh(new THREE.BoxGeometry(1.3, 3.6, 0.28), MATS.woodDoor);
+doorLeafL.position.set(-0.66, 1.8, 0);
+const doorLeafR = doorLeafL.clone();
+doorLeafR.position.set(0.66, 1.8, 0);
+castleGroup.add(doorLeafL, doorLeafR);
+
+// 城門エンブレム看板（文字ゼロ：「許可証＋赤印」図形）
+const emblemDisc = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.75, 0.75, 0.12, 28),
+  new THREE.MeshStandardMaterial({ map: PICTOGRAMS.gateEmblem, roughness: 0.45 })
+);
+emblemDisc.rotation.x = Math.PI * 0.5;
+emblemDisc.position.set(0, 4.45, 0.65);
+castleGroup.add(emblemDisc);
+
+// 段階に応じて増える城門の遮断バー＆鉄鎖（Stage 0..3 で1本→4本に増える連鎖演出）
+const gateLockBars = [];
+for (let i = 0; i < 4; i++) {
+  const barGroup = new THREE.Group();
+  const barMat = i < 2 ? (i % 2 === 0 ? MATS.barRed : MATS.barWhite) : MATS.iron;
+  const barMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 3.5, 12), barMat);
+  barMesh.rotation.z = Math.PI * 0.5 + (i >= 2 ? (i === 2 ? 0.18 : -0.18) : 0);
+  barGroup.add(barMesh);
+  if (i >= 2) {
+    const padlock = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.38, 0.18), MATS.brass);
+    padlock.position.set((i === 2 ? -0.45 : 0.45), -0.12, 0.1);
+    barGroup.add(padlock);
+  }
+  barGroup.position.set(0, 1.05 + i * 0.58, 0.48);
+  barGroup.visible = i === 0;
+  castleGroup.add(barGroup);
+  gateLockBars.push(barGroup);
+}
+
+// 城門の拒絶吹き出しスプライト
+const gateDeniedSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: PICTOGRAMS.deniedCross, transparent: true }));
+gateDeniedSprite.scale.set(1.5, 1.4, 1);
+gateDeniedSprite.position.set(0, 2.9, 0.9);
+gateDeniedSprite.visible = false;
+castleGroup.add(gateDeniedSprite);
+
+const gateHitBox = new THREE.Mesh(
+  new THREE.BoxGeometry(3.6, 4.2, 1.6),
+  new THREE.MeshBasicMaterial({ visible: false })
+);
+gateHitBox.position.set(0, 2.1, 0.3);
+gateHitBox.userData.targetId = 'gate';
+world.add(gateHitBox);
+interactables.push(gateHitBox);
+
+enableShadow(castleGroup);
+
+// --- 7.3 登れる城の塀（右側：低めの石塀＋足場石＋ツタ＋上向き誘導シェブロン） ---
+const climbWallGroup = new THREE.Group();
+climbWallGroup.position.set(4.5, 0, 0);
+world.add(climbWallGroup);
+
+const lowWallMesh = new THREE.Mesh(new THREE.BoxGeometry(4.2, CONFIG.WALL_HEIGHT, 0.88), MATS.stoneWall);
+lowWallMesh.position.set(0, CONFIG.WALL_HEIGHT * 0.5, 0);
+const lowWallCap = new THREE.Mesh(new THREE.BoxGeometry(4.35, 0.22, 1.04), MATS.stoneTrim);
+lowWallCap.position.set(0, CONFIG.WALL_HEIGHT + 0.05, 0);
+climbWallGroup.add(lowWallMesh, lowWallCap);
+
+// 右端の小さな角柱
+const rightEndPost = new THREE.Mesh(new THREE.BoxGeometry(1.1, 3.8, 1.1), MATS.stoneTrim);
+rightEndPost.position.set(2.4, 1.9, 0);
+climbWallGroup.add(rightEndPost);
+
+// 登りやすそうな出っ張り足場石（5段）と緑のツタ
+for (let i = 0; i < 5; i++) {
+  const stepStone = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.22, 0.36), MATS.stoneTrim);
+  stepStone.position.set(-0.35 + (i % 2) * 0.65, 0.52 + i * 0.55, 0.52);
+  climbWallGroup.add(stepStone);
+}
+for (let i = 0; i < 7; i++) {
+  const leaf = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24 + (i % 3) * 0.06), MATS.foliage);
+  leaf.position.set(-1.2 + i * 0.35, 2.75 - Math.abs(i - 3) * 0.28, 0.48);
+  climbWallGroup.add(leaf);
+}
+
+// 塀の足元の草マット（ずり落ちたときも痛くないコミカルマット）
+const wallFootMat = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.25, 0.12, 20), MATS.foliage);
+wallFootMat.position.set(0, 0.06, 1.25);
+climbWallGroup.add(wallFootMat);
+
+// 非言語の上向きドラッグ誘導シェブロン矢印（3連）
+const wallChevrons = [];
+for (let i = 0; i < 3; i++) {
+  const chevGroup = new THREE.Group();
+  const chevMat = new THREE.MeshStandardMaterial({
+    color: '#ffe066',
+    emissive: '#f59f00',
+    emissiveIntensity: 0.55,
+    roughness: 0.3
+  });
+  const barL = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.11, 0.08), chevMat);
+  barL.position.set(-0.15, 0, 0);
+  barL.rotation.z = 0.52;
+  const barR = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.11, 0.08), chevMat);
+  barR.position.set(0.15, 0, 0);
+  barR.rotation.z = -0.52;
+  chevGroup.add(barL, barR);
+  chevGroup.position.set(0, 0.9 + i * 0.75, 0.76);
+  climbWallGroup.add(chevGroup);
+  wallChevrons.push(chevGroup);
+}
+
+// ドラッグ中に浮かび上がる3D到達ゾーンリング（0.50: 緑ティーカップリング、0.85: 金ロイヤルリング）
+const climbGuideGroup = new THREE.Group();
+climbGuideGroup.visible = false;
+climbWallGroup.add(climbGuideGroup);
+
+const greenGoalRing = new THREE.Mesh(
+  new THREE.TorusGeometry(0.55, 0.06, 12, 32),
+  new THREE.MeshStandardMaterial({ color: '#40c057', emissive: '#2b8a3e', emissiveIntensity: 0.6 })
+);
+greenGoalRing.rotation.x = Math.PI * 0.5;
+greenGoalRing.position.set(0, CONFIG.WALL_HEIGHT + 0.18, 0.1);
+const greenGoalSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: PICTOGRAMS.teaGoalBadge, transparent: true }));
+greenGoalSprite.scale.set(0.85, 0.85, 1);
+greenGoalSprite.position.set(1.05, CONFIG.WALL_HEIGHT + 0.32, 0.3);
+climbGuideGroup.add(greenGoalRing, greenGoalSprite);
+
+const goldGoalRing = new THREE.Mesh(
+  new THREE.TorusGeometry(0.68, 0.07, 12, 32),
+  new THREE.MeshStandardMaterial({ color: '#ffd43b', emissive: '#f08c00', emissiveIntensity: 0.75 })
+);
+goldGoalRing.rotation.x = Math.PI * 0.5;
+goldGoalRing.position.set(0, CONFIG.WALL_HEIGHT + 1.45, -0.2);
+const goldGoalSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: PICTOGRAMS.royalGoalBadge, transparent: true }));
+goldGoalSprite.scale.set(0.95, 0.95, 1);
+goldGoalSprite.position.set(1.18, CONFIG.WALL_HEIGHT + 1.55, -0.1);
+climbGuideGroup.add(goldGoalRing, goldGoalSprite);
+
+const wallHitBox = new THREE.Mesh(
+  new THREE.BoxGeometry(4.9, 5.5, 3.2),
+  new THREE.MeshBasicMaterial({ visible: false })
+);
+wallHitBox.position.set(4.5, 2.3, 0.6);
+wallHitBox.userData.targetId = 'wall';
+world.add(wallHitBox);
+interactables.push(wallHitBox);
+
+enableShadow(climbWallGroup);
+
+// --- 7.4 中央検問スタンプ柱（蓄積物1・2と段階を立体リングで表示する非言語タワー） ---
+const pillarGaugeGroup = new THREE.Group();
+pillarGaugeGroup.position.set(-2.05, 0, 1.35);
+world.add(pillarGaugeGroup);
+
+const gaugePedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.55, 0.35, 16), MATS.stoneTrim);
+gaugePedestal.position.y = 0.175;
+const gaugeRod = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 2.8, 12), MATS.brass);
+gaugeRod.position.y = 1.65;
+const gaugeTopBall = new THREE.Mesh(new THREE.SphereGeometry(0.18, 16, 16), MATS.brass);
+gaugeTopBall.position.y = 3.1;
+pillarGaugeGroup.add(gaugePedestal, gaugeRod, gaugeTopBall);
+
+const gaugeRingStack = new THREE.Group();
+pillarGaugeGroup.add(gaugeRingStack);
+enableShadow(pillarGaugeGroup);
+
+// --- 7.5 窓口A（印鑑モチーフ）＆窓口B（書類モチーフ）＋担当者キャラ＋順番待ち列 ---
+function createClerkBooth(type, posX, posZ) {
+  const isA = type === 'boothA';
+  const group = new THREE.Group();
+  group.position.set(posX, 0, posZ);
+
+  // 受付小屋本体
+  const base = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.15, 1.6), MATS.woodLight);
+  base.position.y = 0.575;
+  const counterTop = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.14, 1.85), MATS.stoneTrim);
+  counterTop.position.y = 1.18;
+  group.add(base, counterTop);
+
+  // 4本の柱と屋根
+  [[-0.9, -0.65], [0.9, -0.65], [-0.9, 0.65], [0.9, 0.65]].forEach(([px, pz]) => {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.35, 10), MATS.woodDoor);
+    post.position.set(px, 1.85, pz);
+    group.add(post);
+  });
+
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(1.78, 1.15, 4), isA ? MATS.roofRed : MATS.roofBlue);
+  roof.rotation.y = Math.PI * 0.25;
+  roof.position.y = 3.05;
+  group.add(roof);
+
+  // 屋根上の巨大立体モチーフ（窓口A＝赤い印鑑3Dメッシュ、窓口B＝白い書類3Dメッシュ）
+  const topper = new THREE.Group();
+  topper.position.y = 4.05;
+  if (isA) {
+    const stampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.38, 0.18, 20), MATS.roofRed);
+    const stampNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.2, 0.38, 16), MATS.roofRed);
+    stampNeck.position.y = 0.24;
+    const stampKnob = new THREE.Mesh(new THREE.SphereGeometry(0.24, 18, 18), MATS.roofRed);
+    stampKnob.position.y = 0.52;
+    const inkRing = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.045, 10, 24), MATS.waxRed);
+    inkRing.rotation.x = Math.PI * 0.5;
+    inkRing.position.y = -0.16;
+    topper.add(stampBase, stampNeck, stampKnob, inkRing);
+  } else {
+    const sheetMain = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.86, 0.08), MATS.paper);
+    topper.add(sheetMain);
+    for (let l = 0; l < 3; l++) {
+      const lineBar = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.06, 0.1), MATS.roofBlue);
+      lineBar.position.set(0, 0.18 - l * 0.18, 0);
+      topper.add(lineBar);
+    }
+  }
+  group.add(topper);
+
+  // 受付担当者3Dキャラ（相手窓口をビシッと指差す腕ピボット付き）
+  const clerk = new THREE.Group();
+  clerk.position.set(0, 1.25, -0.1);
+  const clerkBody = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.26, 0.32, 0.65, 16),
+    isA ? MATS.roofRed : MATS.roofBlue
+  );
+  clerkBody.position.y = 0.32;
+  const clerkHead = new THREE.Mesh(new THREE.SphereGeometry(0.25, 18, 18), MATS.skin);
+  clerkHead.position.y = 0.82;
+  const clerkHat = new THREE.Mesh(
+    new THREE.ConeGeometry(0.28, 0.32, 16),
+    isA ? MATS.roofRed : MATS.roofBlue
+  );
+  clerkHat.position.y = 1.1;
+  // メガネリング（まじめな役人感）
+  const glassL = new THREE.Mesh(new THREE.TorusGeometry(0.065, 0.015, 8, 16), MATS.iron);
+  glassL.position.set(-0.09, 0.83, 0.23);
+  const glassR = glassL.clone();
+  glassR.position.x = 0.09;
+  clerk.add(clerkBody, clerkHead, clerkHat, glassL, glassR);
+
+  const pointArmPivot = new THREE.Group();
+  pointArmPivot.position.set(isA ? 0.28 : -0.28, 0.52, 0.05);
+  const armMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.52, 10), MATS.skin);
+  armMesh.position.y = 0.24;
+  pointArmPivot.add(armMesh);
+  clerk.add(pointArmPivot);
+  group.add(clerk);
+
+  // 受付終了シャッター板（終了失敗時に下りる）
+  const shutter = new THREE.Mesh(new THREE.BoxGeometry(1.88, 1.22, 0.08), MATS.woodDoor);
+  shutter.position.set(0, 1.86, 0.62);
+  shutter.visible = false;
+  group.add(shutter);
+
+  // 吹き出しビルボード（文字ゼロのピクトグラム）
+  const bubbleMat = new THREE.SpriteMaterial({
+    map: isA ? PICTOGRAMS.needPaperRight : PICTOGRAMS.needStampLeft,
+    transparent: true
+  });
+  const bubble = new THREE.Sprite(bubbleMat);
+  bubble.scale.set(1.75, 1.5, 1);
+  bubble.position.set(isA ? 1.15 : -1.15, 2.75, 0.7);
+  bubble.visible = false;
+  group.add(bubble);
+
+  // 手前の順番待ちロープ＆真鍮ポール列 + タップ誘導リング
+  const ropeMat = isA ? MATS.roofRed : MATS.roofBlue;
+  [[-0.85, 1.35], [0.85, 1.35], [-0.85, 2.55], [0.85, 2.55]].forEach(([qx, qz]) => {
+    const stanchionBase = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 0.06, 14), MATS.brass);
+    stanchionBase.position.set(qx, 0.03, qz);
+    const stanchionPole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.82, 12), MATS.brass);
+    stanchionPole.position.set(qx, 0.44, qz);
+    const stanchionBall = new THREE.Mesh(new THREE.SphereGeometry(0.08, 12, 12), MATS.brass);
+    stanchionBall.position.set(qx, 0.88, qz);
+    group.add(stanchionBase, stanchionPole, stanchionBall);
+  });
+  [-0.85, 0.85].forEach((qx) => {
+    const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.2, 10), ropeMat);
+    rope.rotation.x = Math.PI * 0.5;
+    rope.position.set(qx, 0.68, 1.95);
+    group.add(rope);
+  });
+
+  const tapRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.45, 0.62, 28),
+    new THREE.MeshBasicMaterial({
+      color: isA ? '#ff6b6b' : '#4dabf7',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.7
+    })
+  );
+  tapRing.rotation.x = -Math.PI * 0.5;
+  tapRing.position.set(0, 0.04, 1.95);
+  group.add(tapRing);
+
+  // タップ当たり判定ボックス
+  const hitBox = new THREE.Mesh(
+    new THREE.BoxGeometry(2.7, 4.2, 3.4),
+    new THREE.MeshBasicMaterial({ visible: false })
+  );
+  hitBox.position.set(0, 2.0, 0.9);
+  hitBox.userData.targetId = type;
+  group.add(hitBox);
+  interactables.push(hitBox);
+
+  enableShadow(group);
+  world.add(group);
+  return { group, topper, clerk, pointArmPivot, shutter, bubble, bubbleMat, tapRing };
+}
+
+const boothA = createClerkBooth('boothA', -3.3, 3.15);
+const boothB = createClerkBooth('boothB', 0.65, 3.15);
+
+// --- 7.6 城の中庭（塀の向こう側の実在3D空間：手前ガーデン席 ＆ 奥ロイヤル噴水ガゼボ席） ---
+const courtyardGroup = new THREE.Group();
+world.add(courtyardGroup);
+
+// 花壇と丸い庭木
+[[-3.2, -3.5], [-5.2, -6.5], [6.8, -3.8], [6.6, -8.2], [-2.5, -9.2]].forEach(([tx, tz], idx) => {
+  const tree = new THREE.Group();
+  tree.position.set(tx, 0, tz);
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.25, 1.2, 10), MATS.woodDoor);
+  trunk.position.y = 0.6;
+  const crown = new THREE.Mesh(new THREE.SphereGeometry(0.85 + (idx % 2) * 0.2, 18, 18), MATS.foliage);
+  crown.position.y = 1.65;
+  tree.add(trunk, crown);
+  courtyardGroup.add(tree);
+});
+
+// 【到達状態1用：手前ガーデンティーテーブル席（STATE_COURTYARD_TEA）】
+const gardenTeaGroup = new THREE.Group();
+gardenTeaGroup.position.set(4.35, 0, -3.3);
+courtyardGroup.add(gardenTeaGroup);
+
+const gTableTop = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 0.09, 24), MATS.porcelain);
+gTableTop.position.y = 0.88;
+const gTableLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 0.88, 12), MATS.porcelain);
+gTableLeg.position.y = 0.44;
+const gTableFoot = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 0.06, 18), MATS.porcelain);
+gTableFoot.position.y = 0.03;
+gardenTeaGroup.add(gTableTop, gTableLeg, gTableFoot);
+
+// パラソル
+const parasolPole = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 2.7, 10), MATS.woodLight);
+parasolPole.position.set(-0.25, 1.35, -0.2);
+const parasolCanopy = new THREE.Mesh(new THREE.ConeGeometry(1.75, 0.65, 12), MATS.barWhite);
+parasolCanopy.position.set(-0.25, 2.75, -0.2);
+gardenTeaGroup.add(parasolPole, parasolCanopy);
+
+// ガーデンチェア
+const gardenChair = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.52, 16), MATS.woodLight);
+gardenChair.position.set(0, 0.26, 0.92);
+gardenTeaGroup.add(gardenChair);
+
+// 白磁のティーポット＆ティーカップ
+const gardenPot = new THREE.Mesh(new THREE.SphereGeometry(0.22, 18, 18), MATS.porcelain);
+gardenPot.position.set(-0.28, 1.1, -0.1);
+const gardenCup = new THREE.Group();
+gardenCup.position.set(0.18, 0.94, 0.28);
+const cupSaucer = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.16, 0.03, 18), MATS.porcelain);
+const cupBody = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.09, 0.16, 18), MATS.porcelain);
+cupBody.position.y = 0.09;
+const cupTea = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.02, 16), MATS.teaLiquid);
+cupTea.position.y = 0.165;
+gardenCup.add(cupSaucer, cupBody, cupTea);
+gardenTeaGroup.add(gardenPot, gardenCup);
+
+const gardenTeaHitBox = new THREE.Mesh(
+  new THREE.BoxGeometry(2.1, 1.8, 2.1),
+  new THREE.MeshBasicMaterial({ visible: false })
+);
+gardenTeaHitBox.position.set(0, 0.9, 0.1);
+gardenTeaHitBox.userData.targetId = 'gardenTeaSet';
+gardenTeaGroup.add(gardenTeaHitBox);
+interactables.push(gardenTeaHitBox);
+
+// ガーデン席背後の書類山台座（主人公のすぐ後ろ＝城壁との間に積まれる）
+const gardenBackStackGroup = new THREE.Group();
+gardenBackStackGroup.position.set(4.35, 0.05, -1.65);
+courtyardGroup.add(gardenBackStackGroup);
+
+// 【到達状態2用：奥の噴水＆ロイヤルガゼボ特等席（STATE_ROYAL_GAZEBO_TEA）】
+const fountainGroup = new THREE.Group();
+fountainGroup.position.set(0.2, 0, -6.4);
+courtyardGroup.add(fountainGroup);
+
+const fBasinOuter = new THREE.Mesh(new THREE.CylinderGeometry(1.85, 1.95, 0.48, 24), MATS.stoneTrim);
+fBasinOuter.position.y = 0.24;
+const fWaterPool = new THREE.Mesh(new THREE.CylinderGeometry(1.68, 1.68, 0.36, 24), MATS.fountainWater);
+fWaterPool.position.y = 0.29;
+const fCenterPillar = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.36, 1.15, 16), MATS.stoneWall);
+fCenterPillar.position.y = 0.65;
+const fUpperBowl = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.35, 0.28, 20), MATS.stoneTrim);
+fUpperBowl.position.y = 1.25;
+fountainGroup.add(fBasinOuter, fWaterPool, fCenterPillar, fUpperBowl);
+
+const fountainDrops = [];
+for (let i = 0; i < 18; i++) {
+  const drop = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 10), MATS.fountainWater);
+  drop.userData = { angle: (i / 18) * Math.PI * 2, phase: (i / 18) };
+  fountainGroup.add(drop);
+  fountainDrops.push(drop);
+}
+
+// 白柱のガゼボ東屋（特等席）
+const royalGazeboGroup = new THREE.Group();
+royalGazeboGroup.position.set(0.2, 0, -9.8);
+courtyardGroup.add(royalGazeboGroup);
+
+const gazeboFloor = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.45, 0.24, 24), MATS.stoneWall);
+gazeboFloor.position.y = 0.12;
+royalGazeboGroup.add(gazeboFloor);
+
+for (let i = 0; i < 6; i++) {
+  const ang = (i / 6) * Math.PI * 2;
+  const col = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 2.6, 14), MATS.porcelain);
+  col.position.set(Math.cos(ang) * 1.95, 1.54, Math.sin(ang) * 1.95);
+  royalGazeboGroup.add(col);
+}
+const gazeboDome = new THREE.Mesh(new THREE.SphereGeometry(2.15, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.5), MATS.porcelain);
+gazeboDome.position.y = 2.82;
+const gazeboFinial = new THREE.Mesh(new THREE.OctahedronGeometry(0.25), MATS.goldRoyal);
+gazeboFinial.position.y = 5.1;
+royalGazeboGroup.add(gazeboDome, gazeboFinial);
+
+// ガゼボ内のテーブルとロイヤルチェア（手前の噴水・城壁側を向いて座る特等席レイアウト）
+const rTable = new THREE.Mesh(new THREE.CylinderGeometry(0.92, 0.92, 0.1, 24), MATS.porcelain);
+rTable.position.set(0, 1.08, 0.22);
+const rTablePed = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.24, 0.86, 16), MATS.goldRoyal);
+rTablePed.position.set(0, 0.62, 0.22);
+const rChair = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.44, 0.56, 18), MATS.roofRed);
+rChair.position.set(0, 0.52, -0.75);
+royalGazeboGroup.add(rTable, rTablePed, rChair);
+
+// STATE_ROYAL_GAZEBO_TEA 専用：金色のロイヤルティーセット＆3段ケーキスタンド（構造変化オブジェクト）
+const royalGoldSetGroup = new THREE.Group();
+royalGoldSetGroup.position.set(0, 1.14, 0.22);
+royalGoldSetGroup.visible = false;
+const goldPot = new THREE.Mesh(new THREE.SphereGeometry(0.24, 20, 20), MATS.goldRoyal);
+goldPot.position.set(-0.36, 0.2, -0.05);
+const goldCup = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.09, 0.18, 18), MATS.goldRoyal);
+goldCup.position.set(0.05, 0.1, 0.34);
+// 3段ケーキスタンド
+const standRod = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.62, 10), MATS.goldRoyal);
+standRod.position.set(0.36, 0.31, -0.12);
+royalGoldSetGroup.add(goldPot, goldCup, standRod);
+[0.12, 0.32, 0.52].forEach((py, idx) => {
+  const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.25 - idx * 0.04, 0.22 - idx * 0.04, 0.025, 18), MATS.porcelain);
+  plate.position.set(0.36, py, -0.12);
+  const pastry = new THREE.Mesh(
+    new THREE.SphereGeometry(0.075, 12, 12),
+    idx % 2 === 0 ? MATS.roofRed : MATS.goldRoyal
+  );
+  pastry.position.set(0.36, py + 0.06, -0.12);
+  royalGoldSetGroup.add(plate, pastry);
+});
+royalGazeboGroup.add(royalGoldSetGroup);
+
+const royalTeaHitBox = new THREE.Mesh(
+  new THREE.BoxGeometry(2.4, 2.0, 2.4),
+  new THREE.MeshBasicMaterial({ visible: false })
+);
+royalTeaHitBox.position.set(0, 1.2, 0.1);
+royalTeaHitBox.userData.targetId = 'royalTeaSet';
+royalGazeboGroup.add(royalTeaHitBox);
+interactables.push(royalTeaHitBox);
+
+// ガゼボ背後の書類山屏風台座
+const royalBackStackGroup = new THREE.Group();
+royalBackStackGroup.position.set(0.2, 0.24, -11.25);
+courtyardGroup.add(royalBackStackGroup);
+
+enableShadow(courtyardGroup);
+
+// 湯気＆ハート/スター祝福パーティクルプール（お茶を飲む場面用）
+const steamParticles = [];
+const steamGroup = new THREE.Group();
+world.add(steamGroup);
+for (let i = 0; i < 10; i++) {
+  const puff = new THREE.Mesh(
+    new THREE.SphereGeometry(0.07, 10, 10),
+    new THREE.MeshStandardMaterial({ color: '#ffffff', transparent: true, opacity: 0.65, roughness: 0.9 })
+  );
+  puff.visible = false;
+  puff.userData = { offset: i * 0.1, boost: 0 };
+  steamGroup.add(puff);
+  steamParticles.push(puff);
+}
+
+// --- 7.7 失敗到達状態用の専用3D構造物（散乱書類群 ＆ 過負荷書類雪崩マウンテン） ---
+// STATE_WALL_SLIP 用：塀の足元に散らばる書類メッシュ群
+const scatteredPapersGroup = new THREE.Group();
+scatteredPapersGroup.position.set(4.5, 0.06, 1.45);
+scatteredPapersGroup.visible = false;
+for (let i = 0; i < 14; i++) {
+  const ang = (i / 14) * Math.PI * 2;
+  const dist = 0.45 + (i % 4) * 0.32;
+  const sheet = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.025, 0.56), MATS.paper);
+  sheet.position.set(Math.cos(ang) * dist, 0.02 + (i % 3) * 0.02, Math.sin(ang) * dist);
+  sheet.rotation.set((i % 3) * 0.08, ang * 1.7, ((i + 1) % 3) * 0.07);
+  scatteredPapersGroup.add(sheet);
+}
+enableShadow(scatteredPapersGroup);
+world.add(scatteredPapersGroup);
+
+// STATE_BUREAUCRACY_COLLAPSE 用：広場中央を埋め尽くすコミカルな巨大書類雪崩マウンテン
+const avalancheGroup = new THREE.Group();
+avalancheGroup.position.set(-1.3, 0, 3.6);
+avalancheGroup.visible = false;
+for (let i = 0; i < 46; i++) {
+  const layer = Math.floor(i / 10);
+  const ang = (i * 2.39996);
+  const rad = (1.65 - layer * 0.28) * (0.4 + (i % 5) * 0.15);
+  const sheet = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.055, 0.82), MATS.paper);
+  sheet.position.set(Math.cos(ang) * rad, 0.08 + layer * 0.26 + (i % 3) * 0.06, Math.sin(ang) * rad);
+  sheet.rotation.set((Math.sin(i) * 0.32), ang, Math.cos(i) * 0.28);
+  avalancheGroup.add(sheet);
+  if (i % 4 === 0) {
+    const wax = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 0.05, 12), MATS.waxRed);
+    wax.position.copy(sheet.position).add(new THREE.Vector3(0.15, 0.05, 0.1));
+    wax.rotation.copy(sheet.rotation);
+    avalancheGroup.add(wax);
+  }
+}
+enableShadow(avalancheGroup);
+world.add(avalancheGroup);
+
+// --- 7.8 主人公3Dリグ＋手持ち書類山＆封蝋スタンプ山＋頭上ピヨピヨ星リング ---
+const player = new THREE.Group();
+player.position.set(-1.3, 0, 5.8);
+world.add(player);
+
+const playerBodyGroup = new THREE.Group();
+player.add(playerBodyGroup);
+
+const legL = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.28, 6, 12), MATS.woodDoor);
+legL.position.set(-0.16, 0.26, 0);
+const legR = legL.clone();
+legR.position.x = 0.16;
+playerBodyGroup.add(legL, legR);
+
+const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.35, 0.72, 18), MATS.tunicGreen);
+torso.position.y = 0.76;
+const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 20, 20), MATS.skin);
+head.position.y = 1.34;
+const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.04, 10, 10), MATS.iron);
+eyeL.position.set(-0.1, 1.37, 0.25);
+const eyeR = eyeL.clone();
+eyeR.position.x = 0.1;
+const beret = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.24, 0.14, 18), MATS.brass);
+beret.position.set(0.03, 1.58, -0.02);
+beret.rotation.z = -0.15;
+playerBodyGroup.add(torso, head, eyeL, eyeR, beret);
+
+const armL = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.36, 6, 12), MATS.tunicGreen);
+armL.position.set(-0.36, 0.88, 0.18);
+const armR = armL.clone();
+armR.position.x = 0.36;
+playerBodyGroup.add(armL, armR);
+
+// 主人公が両手で抱える書類トレイ＋蓄積する書類メッシュ山＆赤い封蝋スタンプ山
+const carryTrayGroup = new THREE.Group();
+carryTrayGroup.position.set(0, 0.86, 0.48);
+carryTrayGroup.visible = false;
+playerBodyGroup.add(carryTrayGroup);
+
+const trayBoard = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.05, 0.56), MATS.woodLight);
+carryTrayGroup.add(trayBoard);
+const carriedPapersGroup = new THREE.Group();
+carryTrayGroup.add(carriedPapersGroup);
+
+// 過積載Stage 3の汗粒3Dメッシュ
+const sweatDropsGroup = new THREE.Group();
+sweatDropsGroup.position.set(0, 1.48, 0);
+sweatDropsGroup.visible = false;
+[-0.36, 0.36].forEach((sx) => {
+  const drop = new THREE.Mesh(
+    new THREE.ConeGeometry(0.06, 0.16, 10),
+    new THREE.MeshStandardMaterial({ color: '#74c0fc', emissive: '#339af0', emissiveIntensity: 0.4 })
+  );
+  drop.position.set(sx, 0, 0.15);
+  sweatDropsGroup.add(drop);
+});
+playerBodyGroup.add(sweatDropsGroup);
+
+// 失敗破綻・尻もち時の頭上くるくる星リング（グロ・恐怖ゼロのコミカル表現）
+const dizzyStarsGroup = new THREE.Group();
+dizzyStarsGroup.position.set(0, 1.88, 0);
+dizzyStarsGroup.visible = false;
+for (let i = 0; i < 4; i++) {
+  const ang = (i / 4) * Math.PI * 2;
+  const star = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.11),
+    new THREE.MeshStandardMaterial({ color: '#ffd43b', emissive: '#fab005', emissiveIntensity: 0.6 })
+  );
+  star.position.set(Math.cos(ang) * 0.42, 0, Math.sin(ang) * 0.42);
+  dizzyStarsGroup.add(star);
+}
+player.add(dizzyStarsGroup);
+
+const playerHitBox = new THREE.Mesh(
+  new THREE.BoxGeometry(1.4, 2.5, 1.4),
+  new THREE.MeshBasicMaterial({ visible: false })
+);
+playerHitBox.position.y = 1.15;
+playerHitBox.userData.targetId = 'player';
+player.add(playerHitBox);
+interactables.push(playerHitBox);
+
+enableShadow(player);
+
+/* ============================================================================
+ * 8. 蓄積メッシュ再構築（書類枚数 paperCount と封蝋数 sealCount を実3Dメッシュで描画）
+ * ============================================================================ */
+function clearGroup(grp) {
+  while (grp.children.length > 0) {
+    grp.remove(grp.children[0]);
+  }
+}
+
+function buildPaperAndSealStack(targetGroup, paperCount, sealCount, scaleFactor = 1.0) {
+  clearGroup(targetGroup);
+  if (paperCount <= 0) return;
+
+  const sheetThickness = 0.095 * scaleFactor;
+  for (let i = 0; i < paperCount; i++) {
+    const sheetGroup = new THREE.Group();
+    // 1枚ごとの厚みある書類束ブロック（視覚的に1枚ずつの段差がくっきり見える3D造形）
+    const paperMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.62 * scaleFactor, sheetThickness * 0.86, 0.46 * scaleFactor),
+      MATS.paper
+    );
+    // 上面の青い罫線ストライプ（図形ライン）
+    const stripe = new THREE.Mesh(
+      new THREE.BoxGeometry(0.42 * scaleFactor, 0.008, 0.06 * scaleFactor),
+      MATS.roofBlue
+    );
+    stripe.position.set(0, sheetThickness * 0.44, 0.08 * scaleFactor);
+    sheetGroup.add(paperMesh, stripe);
+
+    sheetGroup.position.y = 0.05 + i * sheetThickness;
+    sheetGroup.rotation.y = Math.sin(i * 1.7) * 0.14;
+    sheetGroup.position.x = Math.cos(i * 2.1) * 0.025 * scaleFactor;
+    targetGroup.add(sheetGroup);
+  }
+
+  // 蓄積物2：赤い封蝋スタンプ＆垂れ下がる赤リボン（たらい回し連鎖数 sealCount 個）
+  for (let s = 0; s < sealCount; s++) {
+    const sealUnit = new THREE.Group();
+    const waxDisc = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.105 * scaleFactor, 0.115 * scaleFactor, 0.05 * scaleFactor, 14),
+      MATS.waxRed
+    );
+    waxDisc.rotation.x = Math.PI * 0.5;
+    const ribbon = new THREE.Mesh(
+      new THREE.BoxGeometry(0.06 * scaleFactor, 0.24 * scaleFactor, 0.02 * scaleFactor),
+      MATS.roofRed
+    );
+    ribbon.position.y = -0.13 * scaleFactor;
+    ribbon.rotation.z = (s % 2 === 0 ? 0.18 : -0.18);
+    sealUnit.add(waxDisc, ribbon);
+
+    const side = s % 2 === 0 ? 1 : -1;
+    const attachIdx = Math.min(paperCount - 1, s);
+    sealUnit.position.set(
+      side * 0.26 * scaleFactor,
+      0.07 + attachIdx * sheetThickness,
+      0.24 * scaleFactor
+    );
+    targetGroup.add(sealUnit);
+  }
+}
+
+function rebuildGaugeRings(paperCount, sealCount) {
+  clearGroup(gaugeRingStack);
+  let yCursor = 0.42;
+  const maxItems = Math.min(16, paperCount + sealCount);
+  for (let i = 0; i < paperCount && i < maxItems; i++) {
+    const whitePlate = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.08, 0.42), MATS.paper);
+    whitePlate.position.y = yCursor;
+    whitePlate.rotation.y = i * 0.3;
+    gaugeRingStack.add(whitePlate);
+    yCursor += 0.11;
+  }
+  for (let s = 0; s < sealCount && (paperCount + s) < maxItems; s++) {
+    const redRing = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.09, 12), MATS.waxRed);
+    redRing.position.y = yCursor;
+    gaugeRingStack.add(redRing);
+    yCursor += 0.12;
+  }
+  enableShadow(gaugeRingStack);
+}
+
+/* ============================================================================
+ * 9. 非言語HUD同期 ＆ 3Dワールドへの状態反映
+ * ============================================================================ */
+const hudStageDots = Array.from(document.querySelectorAll('#hud-stage-dots .stage-dot'));
+const hudPaperPips = document.getElementById('hud-paper-pips');
+const hudSealPips = document.getElementById('hud-seal-pips');
+const replayBtn = document.getElementById('replay-btn');
+
+let gameState = createInitialGameState();
+let playerTargetPos = new THREE.Vector3(-1.3, 0, 5.8);
+let playerTargetRotY = Math.PI;
+let gateRejectTimer = 0;
+let wallHintTimer = 0;
+let teaSipBoostTimer = 0;
+let orbitYaw = 0.42;
+let orbitPitch = 0.32;
+
+function syncHudAndWorld() {
+  // 1. HUD段階ドット（4段階）
+  hudStageDots.forEach((dot, idx) => {
+    dot.className = 'stage-dot' + (idx <= gameState.stage ? ` active-${gameState.stage}` : '');
+  });
+
+  // 2. HUD書類ピップ（文字・数字ゼロ）
+  hudPaperPips.innerHTML = '';
+  for (let i = 0; i < gameState.paperCount; i++) {
+    const pip = document.createElement('div');
+    pip.className = 'paper-pip' + (gameState.stage >= 3 ? ' warn' : '');
+    hudPaperPips.appendChild(pip);
+  }
+
+  // 3. HUD封蝋ピップ（文字・数字ゼロ）
+  hudSealPips.innerHTML = '';
+  for (let s = 0; s < gameState.sealCount; s++) {
+    const pip = document.createElement('div');
+    pip.className = 'seal-pip';
+    hudSealPips.appendChild(pip);
+  }
+
+  // 4. 城門ロックバーの数（gateLockLevel 1..4）
+  gateLockBars.forEach((bar, idx) => {
+    bar.visible = idx < gameState.gateLockLevel;
+  });
+
+  // 5. 検問スタンプ柱と主人公の手持ち書類山を更新
+  rebuildGaugeRings(gameState.paperCount, gameState.sealCount);
+
+  if (gameState.phase === 'PLAYING') {
+    carryTrayGroup.visible = gameState.paperCount > 0;
+    buildPaperAndSealStack(carriedPapersGroup, gameState.paperCount, gameState.sealCount, 1.0);
+    enableShadow(carriedPapersGroup);
+    sweatDropsGroup.visible = gameState.stage >= 3;
+  } else {
+    carryTrayGroup.visible = false;
+    sweatDropsGroup.visible = false;
+  }
+
+  // 6. 窓口A・Bの吹き出しとシャッター状態同期
+  const updateBoothVisual = (boothObj, bState, isA) => {
+    boothObj.shutter.visible = bState === 'CLOSED';
+    boothObj.tapRing.visible = gameState.phase === 'PLAYING';
+    if (bState === 'CLOSED') {
+      boothObj.bubble.visible = true;
+      boothObj.bubbleMat.map = PICTOGRAMS.deniedCross;
+    } else if (bState === 'DUMBFOUNDED') {
+      boothObj.bubble.visible = true;
+      boothObj.bubbleMat.map = PICTOGRAMS.dumbfoundedDots;
+    } else if ((isA && bState === 'REDIRECT_TO_B') || (!isA && bState === 'REDIRECT_TO_A')) {
+      boothObj.bubble.visible = true;
+      boothObj.bubbleMat.map = isA ? PICTOGRAMS.needPaperRight : PICTOGRAMS.needStampLeft;
+    } else if (bState === 'SUMMONING') {
+      boothObj.bubble.visible = true;
+      boothObj.bubbleMat.map = PICTOGRAMS.summonBell;
+    } else {
+      boothObj.bubble.visible = false;
+    }
+    boothObj.bubbleMat.needsUpdate = true;
+  };
+  updateBoothVisual(boothA, gameState.boothAState, true);
+  updateBoothVisual(boothB, gameState.boothBState, false);
+
+  // 7. 到達状態別の構造変化オブジェクト反映
+  scatteredPapersGroup.visible = gameState.structure.scatteredPapersVisible;
+  avalancheGroup.visible = gameState.structure.avalancheMoundVisible;
+  dizzyStarsGroup.visible =
+    gameState.structure.dizzyStarsVisible || gameState.terminalId === 'STATE_WALL_SLIP';
+  royalGoldSetGroup.visible = gameState.structure.royalGoldSetVisible;
+
+  clearGroup(gardenBackStackGroup);
+  clearGroup(royalBackStackGroup);
+
+  if (gameState.terminalId === 'STATE_COURTYARD_TEA') {
+    // 背後に蓄積した書類の山＆封蝋スタンプ山をそのまま配置（0枚ならすっきりした花壇のまま）
+    buildPaperAndSealStack(
+      gardenBackStackGroup,
+      gameState.structure.courtyardPaperStackCount,
+      gameState.structure.courtyardSealStackCount,
+      1.35
+    );
+    enableShadow(gardenBackStackGroup);
+  } else if (gameState.terminalId === 'STATE_ROYAL_GAZEBO_TEA') {
+    buildPaperAndSealStack(
+      royalBackStackGroup,
+      gameState.structure.courtyardPaperStackCount,
+      gameState.structure.courtyardSealStackCount,
+      1.45
+    );
+    enableShadow(royalBackStackGroup);
+  }
+
+  // 8. 再プレイボタンの表示切替
+  if (gameState.phase === 'TERMINAL') {
+    replayBtn.classList.add('visible');
+  } else {
+    replayBtn.classList.remove('visible');
+  }
+}
+
+syncHudAndWorld();
+
+/* ============================================================================
+ * 10. タップ＆ドラッグ入力ハンドラ（精密操作不要・入力変数を直接評価）
+ * ============================================================================ */
+const raycaster = new THREE.Raycaster();
+const pointerNDC = new THREE.Vector2();
+const pointerParallax = new THREE.Vector2(0, 0);
+
+const dragSession = {
+  active: false,
+  mode: null, // 'CLIMB_CANDIDATE' | 'CLIMBING' | 'ORBIT_COURTYARD'
+  downTargetId: null,
+  startX: 0,
+  startY: 0,
+  currentX: 0,
+  currentY: 0,
+  maxDistPx: 0,
+  climbRatio: 0,
+  dragForwardX: 0
+};
+
+function getHitTarget(clientX, clientY) {
+  pointerNDC.x = (clientX / window.innerWidth) * 2 - 1;
+  pointerNDC.y = -(clientY / window.innerHeight) * 2 + 1;
+  raycaster.setFromCamera(pointerNDC, camera);
+  const hits = raycaster.intersectObjects(interactables, false);
+  if (hits.length > 0) {
+    return { targetId: hits[0].object.userData.targetId, point: hits[0].point };
+  }
+  return { targetId: 'ground', point: null };
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  sfx.unlock();
+  canvas.setPointerCapture(e.pointerId);
+  const hit = getHitTarget(e.clientX, e.clientY);
+
+  dragSession.active = true;
+  dragSession.downTargetId = hit.targetId;
+  dragSession.startX = e.clientX;
+  dragSession.startY = e.clientY;
+  dragSession.currentX = e.clientX;
+  dragSession.currentY = e.clientY;
+  dragSession.maxDistPx = 0;
+  dragSession.climbRatio = 0;
+  dragSession.dragForwardX = 0;
+
+  if (gameState.phase === 'TERMINAL' && gameState.goalAchieved) {
+    dragSession.mode = 'ORBIT_COURTYARD';
+  } else if (
+    gameState.phase === 'PLAYING' &&
+    (hit.targetId === 'wall' || hit.targetId === 'player')
+  ) {
+    dragSession.mode = 'CLIMB_CANDIDATE';
+  } else {
+    dragSession.mode = 'TAP_ONLY';
+  }
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  pointerParallax.x = (e.clientX / window.innerWidth - 0.5) * 2;
+  pointerParallax.y = (e.clientY / window.innerHeight - 0.5) * 2;
+
+  if (!dragSession.active) return;
+  dragSession.currentX = e.clientX;
+  dragSession.currentY = e.clientY;
+  const dx = e.clientX - dragSession.startX;
+  const dy = e.clientY - dragSession.startY;
+  const dist = Math.hypot(dx, dy);
+  dragSession.maxDistPx = Math.max(dragSession.maxDistPx, dist);
+
+  // クリア後の中庭360度カメラ見回しドラッグ（透視投影の遠近がリアルタイムに変化）
+  if (dragSession.mode === 'ORBIT_COURTYARD' && dist > 8) {
+    orbitYaw -= (e.movementX || 0) * 0.007;
+    orbitPitch = THREE.MathUtils.clamp(orbitPitch + (e.movementY || 0) * 0.005, 0.14, 0.72);
+    return;
+  }
+
+  // 塀または主人公のドラッグ → リアルタイム3Dよじ登り
+  if (
+    gameState.phase === 'PLAYING' &&
+    (dragSession.mode === 'CLIMB_CANDIDATE' || dragSession.mode === 'CLIMBING') &&
+    dist >= 12
+  ) {
+    dragSession.mode = 'CLIMBING';
+    const climbSpanPx = Math.max(170, window.innerHeight * 0.34);
+    const upwardPx = -dy;
+    dragSession.climbRatio = THREE.MathUtils.clamp(upwardPx / climbSpanPx, -0.45, 1.12);
+    dragSession.dragForwardX = THREE.MathUtils.clamp(dx / 180, -1, 1);
+
+    gameState.climbRatio = dragSession.climbRatio;
+    propagateWorldStates(gameState);
+    climbGuideGroup.visible = true;
+
+    // 主人公を塀の前へ即座に移動させ、ドラッグ高さに応じて実3DのY座標を連続変化させる
+    const climbY = Math.max(0, dragSession.climbRatio) * (CONFIG.WALL_HEIGHT + 0.5);
+    playerTargetPos.set(4.5, climbY, 0.95 - Math.max(0, dragSession.climbRatio) * 0.55);
+    playerTargetRotY = Math.PI;
+    sfx.playClimbProgress(Math.max(0, dragSession.climbRatio));
+    syncHudAndWorld();
+  }
+});
+
+function finishPointerGesture(e) {
+  if (!dragSession.active) return;
+  dragSession.active = false;
+  climbGuideGroup.visible = false;
+
+  // 1. 塀クライミングドラッグの確定評価
+  if (dragSession.mode === 'CLIMBING') {
+    const res = evaluateInteraction(gameState, {
+      gesture: 'drag',
+      targetId: 'wall',
+      climbRatio: dragSession.climbRatio,
+      dragForwardX: dragSession.dragForwardX
+    });
+    handleTransitionEvent(res);
+    return;
+  }
+
+  // 2. タップ操作の確定評価（移動距離14px未満）
+  if (dragSession.maxDistPx < 14) {
+    const hit = getHitTarget(e.clientX, e.clientY);
+    const targetId = hit.targetId !== 'ground' ? hit.targetId : dragSession.downTargetId;
+    const res = evaluateInteraction(gameState, {
+      gesture: 'tap',
+      targetId,
+      climbRatio: 0,
+      dragForwardX: 0
+    });
+    handleTransitionEvent(res);
+  }
+}
+
+canvas.addEventListener('pointerup', finishPointerGesture);
+canvas.addEventListener('pointercancel', finishPointerGesture);
+
+replayBtn.addEventListener('pointerdown', (e) => {
+  e.stopPropagation();
+  sfx.unlock();
+  const res = evaluateInteraction(gameState, {
+    gesture: 'tap',
+    targetId: 'replayBtn',
+    climbRatio: 0,
+    dragForwardX: 0
+  });
+  handleTransitionEvent(res);
+});
+
+function handleTransitionEvent(res) {
+  gameState = res.nextState;
+
+  switch (res.event) {
+    case 'VISITED_BOOTH_A':
+      playerTargetPos.set(-3.15, 0, 5.05);
+      playerTargetRotY = Math.PI * 0.72;
+      sfx.playBoothProcess(res.chained);
+      break;
+
+    case 'VISITED_BOOTH_B':
+      playerTargetPos.set(0.55, 0, 5.05);
+      playerTargetRotY = -Math.PI * 0.72;
+      sfx.playBoothProcess(res.chained);
+      break;
+
+    case 'GATE_BLOCKED':
+      playerTargetPos.set(0, 0, 2.3);
+      playerTargetRotY = Math.PI;
+      gateRejectTimer = 1.3;
+      gateDeniedSprite.visible = true;
+      sfx.playGateBlocked();
+      break;
+
+    case 'WALL_HINT_NUDGE':
+      wallHintTimer = 1.2;
+      playerTargetPos.set(3.5, 0, 2.4);
+      playerTargetRotY = -Math.PI * 0.65;
+      sfx.tone(480, 660, 0.12, 'triangle', 0.12, 0);
+      break;
+
+    case 'ENTER_WALL_SLIP':
+      // 自動補正なしの途中落下・空振り状態（塀の足元に尻もち）
+      player.position.set(4.5, Math.max(0.5, gameState.climbRatio * 2.5), 1.2);
+      playerTargetPos.set(4.5, 0.05, 1.45);
+      playerTargetRotY = 0;
+      sfx.playSlip();
+      break;
+
+    case 'ENTER_COURTYARD_TEA':
+      // 塀を越えて中庭手前のガーデン席に着席してお茶を飲む
+      orbitYaw = 0.48;
+      orbitPitch = 0.30;
+      player.position.set(4.35, 3.3, -0.4);
+      playerTargetPos.set(4.35, 0.18, -2.38);
+      playerTargetRotY = Math.PI;
+      teaSipBoostTimer = 1.2;
+      sfx.playClear(false);
+      break;
+
+    case 'ENTER_ROYAL_GAZEBO_TEA':
+      // 大ジャンプで噴水ガゼボ特等席に着席してロイヤルティータイム
+      orbitYaw = 0.36;
+      orbitPitch = 0.25;
+      player.position.set(2.4, 4.4, -4.5);
+      playerTargetPos.set(0.2, 0.42, -10.55);
+      playerTargetRotY = 0;
+      teaSipBoostTimer = 1.8;
+      sfx.playClear(true);
+      break;
+
+    case 'ENTER_BUREAUCRACY_COLLAPSE':
+      // 過負荷による書類雪崩破綻（書類マウンテンの頂上から頭だけ出して目を回す）
+      playerTargetPos.set(-1.3, 0.72, 3.6);
+      playerTargetRotY = 0;
+      sfx.playCollapse();
+      break;
+
+    case 'SIP_GARDEN_TEA':
+      teaSipBoostTimer = 1.4;
+      sfx.playSip(false);
+      break;
+
+    case 'SIP_ROYAL_TEA':
+      teaSipBoostTimer = 1.7;
+      sfx.playSip(true);
+      break;
+
+    case 'RESET_WORLD':
+      player.position.set(-1.3, 0, 5.8);
+      playerTargetPos.set(-1.3, 0, 5.8);
+      playerTargetRotY = Math.PI;
+      gateRejectTimer = 0;
+      gateDeniedSprite.visible = false;
+      sfx.tone(420, 640, 0.14, 'triangle', 0.12, 0);
+      break;
+  }
+
+  syncHudAndWorld();
+}
+
+/* ============================================================================
+ * 11. メイン3Dアニメーション＆ダイナミック透視投影カメラ追従ループ
+ * ============================================================================ */
+const camDesiredPos = new THREE.Vector3(0.5, 5.4, 12.2);
+const camDesiredLook = new THREE.Vector3(0.4, 1.5, 1.8);
+const camCurrentLook = new THREE.Vector3(0.4, 1.5, 1.8);
+const clock = new THREE.Clock();
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const elapsed = clock.elapsedTime;
+
+  // --- 1. 主人公の位置・姿勢・書類山の揺れアニメーション ---
+  const moveSpeed = dragSession.mode === 'CLIMBING' ? 16 : 7.5;
+  player.position.lerp(playerTargetPos, Math.min(1, dt * moveSpeed));
+
+  // 回転補間
+  let rotDiff = playerTargetRotY - player.rotation.y;
+  while (rotDiff > Math.PI) rotDiff -= Math.PI * 2;
+  while (rotDiff < -Math.PI) rotDiff += Math.PI * 2;
+  player.rotation.y += rotDiff * Math.min(1, dt * 10);
+
+  const horizDist = Math.hypot(playerTargetPos.x - player.position.x, playerTargetPos.z - player.position.z);
+  const isWalking = gameState.phase === 'PLAYING' && dragSession.mode !== 'CLIMBING' && horizDist > 0.08;
+
+  if (gameState.playerPosture === 'CLIMBING') {
+    // 塀を実際によじ登る手足アニメーション
+    const climbWave = Math.sin(gameState.climbRatio * 18);
+    legL.rotation.x = climbWave * 0.55;
+    legR.rotation.x = -climbWave * 0.55;
+    armL.rotation.x = -1.2 + climbWave * 0.45;
+    armR.rotation.x = -1.2 - climbWave * 0.45;
+    playerBodyGroup.rotation.x = -0.18;
+  } else if (gameState.playerPosture === 'TEA_SITTING') {
+    // 中庭でお茶を飲んでくつろぐ着席ポーズ
+    legL.rotation.x = -1.35;
+    legR.rotation.x = -1.35;
+    const sipLift = teaSipBoostTimer > 0 ? Math.sin(Math.min(1, teaSipBoostTimer) * Math.PI) * 0.65 : 0;
+    armR.rotation.x = -0.85 - sipLift;
+    armL.rotation.x = -0.45;
+    playerBodyGroup.rotation.x = 0.04;
+    playerBodyGroup.position.y = Math.sin(elapsed * 2.0) * 0.02;
+  } else if (gameState.playerPosture === 'SLIPPED_SITTING' || gameState.playerPosture === 'BURIED_DIZZY') {
+    // 落下尻もち または 書類雪崩埋没ポーズ
+    legL.rotation.x = -1.4;
+    legR.rotation.x = -1.2;
+    armL.rotation.z = 0.7;
+    armR.rotation.z = -0.7;
+    playerBodyGroup.rotation.z = Math.sin(elapsed * 4.5) * 0.08;
+    dizzyStarsGroup.rotation.y = elapsed * 3.4;
+  } else {
+    // 立ち・歩行＋積載段階に応じた書類タワーのコミカルなぐらつき
+    armL.rotation.z = 0;
+    armR.rotation.z = 0;
+    playerBodyGroup.rotation.z = 0;
+    playerBodyGroup.rotation.x = gameState.stage * 0.04;
+    if (isWalking) {
+      const walkCycle = elapsed * 13;
+      legL.rotation.x = Math.sin(walkCycle) * 0.55;
+      legR.rotation.x = -Math.sin(walkCycle) * 0.55;
+      playerBodyGroup.position.y = Math.abs(Math.sin(walkCycle)) * 0.08;
+    } else {
+      legL.rotation.x *= 0.85;
+      legR.rotation.x *= 0.85;
+      playerBodyGroup.position.y = Math.sin(elapsed * 2.5) * 0.02;
+    }
+
+    if (gameState.paperCount > 0) {
+      armL.rotation.x = -0.95;
+      armR.rotation.x = -0.95;
+      const swayAmp = 0.02 + gameState.stage * 0.045;
+      carriedPapersGroup.rotation.z = Math.sin(elapsed * (3.2 + gameState.stage * 1.4)) * swayAmp;
+      carriedPapersGroup.rotation.x = Math.cos(elapsed * 2.7) * (swayAmp * 0.6);
+    } else {
+      armL.rotation.x = isWalking ? -Math.sin(elapsed * 13) * 0.4 : 0;
+      armR.rotation.x = isWalking ? Math.sin(elapsed * 13) * 0.4 : 0;
+    }
+  }
+
+  // Stage 3 警告時の検問スタンプ柱ガタガタ振動
+  if (gameState.phase === 'PLAYING' && gameState.stage >= 3) {
+    pillarGaugeGroup.rotation.z = Math.sin(elapsed * 24) * 0.045;
+    sweatDropsGroup.position.y = 1.48 + Math.sin(elapsed * 9) * 0.06;
+  } else {
+    pillarGaugeGroup.rotation.z = 0;
+  }
+
+  // --- 2. 窓口オブジェクト・指差し腕・塀シェブロン・噴水・湯気のアニメーション ---
+  boothA.topper.rotation.y = elapsed * 1.1;
+  boothA.topper.position.y = 4.05 + Math.sin(elapsed * 2.4) * 0.08;
+  boothB.topper.rotation.y = -elapsed * 1.1;
+  boothB.topper.position.y = 4.05 + Math.cos(elapsed * 2.4) * 0.08;
+
+  // 窓口担当者のたらい回し指差しポーズ
+  const speedMul = 1 + gameState.stage * 0.45;
+  if (gameState.boothAState === 'REDIRECT_TO_B') {
+    boothA.pointArmPivot.rotation.z = -1.35 + Math.sin(elapsed * 8 * speedMul) * 0.18;
+  } else if (gameState.boothAState === 'DUMBFOUNDED') {
+    boothA.clerk.rotation.y = 0.55;
+    boothA.pointArmPivot.rotation.z = -0.3;
+  } else {
+    boothA.clerk.rotation.y = 0;
+    boothA.pointArmPivot.rotation.z = -0.15;
+  }
+
+  if (gameState.boothBState === 'REDIRECT_TO_A') {
+    boothB.pointArmPivot.rotation.z = 1.35 - Math.sin(elapsed * 8 * speedMul) * 0.18;
+  } else if (gameState.boothBState === 'DUMBFOUNDED') {
+    boothB.clerk.rotation.y = 0.45;
+    boothB.pointArmPivot.rotation.z = 0.3;
+  } else {
+    boothB.clerk.rotation.y = 0;
+    boothB.pointArmPivot.rotation.z = 0.15;
+  }
+
+  // 窓口タップリング脈動
+  const pulse = 1 + Math.sin(elapsed * 3.5) * 0.08;
+  boothA.tapRing.scale.set(pulse, pulse, 1);
+  boothB.tapRing.scale.set(pulse, pulse, 1);
+
+  // 塀の上向きシェブロン誘導アニメーション（たらい回しが進むほど明るく目立つ）
+  if (wallHintTimer > 0) wallHintTimer -= dt;
+  wallChevrons.forEach((ch, idx) => {
+    ch.visible = gameState.phase === 'PLAYING';
+    const flow = ((elapsed * 1.1 + idx * 0.33) % 1);
+    ch.position.y = 0.7 + flow * 2.1;
+    const s = (wallHintTimer > 0 ? 1.35 : 1.0) + gameState.stage * 0.08;
+    ch.scale.setScalar(s * (1 - Math.abs(flow - 0.5) * 0.5));
+  });
+
+  // ドラッグ中の塀クライミングリング発光強調
+  if (climbGuideGroup.visible) {
+    const r = dragSession.climbRatio;
+    greenGoalRing.scale.setScalar(r >= CONFIG.CLIMB_CLEAR_THRESHOLD && r < CONFIG.CLIMB_ROYAL_THRESHOLD ? 1.25 : 0.95);
+    goldGoalRing.scale.setScalar(r >= CONFIG.CLIMB_ROYAL_THRESHOLD ? 1.28 : 0.95);
+  }
+
+  // 城門拒絶タイマー
+  if (gateRejectTimer > 0) {
+    gateRejectTimer -= dt;
+    gateLockBars[0].rotation.z = Math.sin(elapsed * 35) * 0.06;
+    if (gateRejectTimer <= 0) {
+      gateDeniedSprite.visible = false;
+      gateLockBars[0].rotation.z = 0;
+    }
+  }
+
+  // 中庭の噴水パーティクル（STATE_ROYAL_GAZEBO_TEA では高く豪華に噴き上がる！）
+  const jetHeight = gameState.structure.fountainJetBoost ? 2.55 : 1.15;
+  const jetRadius = gameState.structure.fountainJetBoost ? 1.35 : 0.85;
+  fountainDrops.forEach((drop) => {
+    const t = (elapsed * 0.85 + drop.userData.phase) % 1;
+    const arcY = 1.3 + Math.sin(t * Math.PI) * jetHeight - t * t * 0.85;
+    const r = 0.12 + t * jetRadius;
+    drop.position.set(Math.cos(drop.userData.angle) * r, Math.max(0.35, arcY), Math.sin(drop.userData.angle) * r);
+  });
+
+  // ティーカップの湯気パーティクル
+  if (teaSipBoostTimer > 0) teaSipBoostTimer -= dt;
+  const activeTeaOrigin =
+    gameState.terminalId === 'STATE_ROYAL_GAZEBO_TEA'
+      ? new THREE.Vector3(0.25, 1.48, -9.24)
+      : new THREE.Vector3(4.53, 1.18, -3.02);
+
+  steamParticles.forEach((puff) => {
+    const showSteam = gameState.phase === 'TERMINAL' && gameState.goalAchieved || gameState.phase === 'PLAYING';
+    puff.visible = showSteam;
+    if (!showSteam) return;
+    const t = (elapsed * (teaSipBoostTimer > 0 ? 0.95 : 0.55) + puff.userData.offset) % 1;
+    puff.position.set(
+      activeTeaOrigin.x + Math.sin(t * 7 + puff.userData.offset * 12) * 0.11,
+      activeTeaOrigin.y + t * (teaSipBoostTimer > 0 ? 1.35 : 0.78),
+      activeTeaOrigin.z + Math.cos(t * 6) * 0.08
+    );
+    const sc = (1 - t * 0.45) * (teaSipBoostTimer > 0 ? 1.45 : 0.9);
+    puff.scale.setScalar(sc);
+    puff.material.opacity = (1 - t) * 0.62;
+  });
+
+  // --- 3. 透視投影カメラの動的移動（固定カメラ禁止：操作と状態によって遠近が実際に変化） ---
+  if (dragSession.mode === 'CLIMBING') {
+    // 塀ドラッグ中：指の上昇量 climbRatio に連動してカメラが上昇＆塀越しに中庭へ迫る
+    const cr = Math.max(0, dragSession.climbRatio);
+    camDesiredPos.set(
+      2.6 + cr * 2.2,
+      4.4 + cr * 2.8,
+      9.6 - cr * 4.4
+    );
+    camDesiredLook.set(
+      4.2 - cr * 0.6,
+      1.4 + cr * 1.6,
+      0.8 - cr * 4.2
+    );
+  } else if (gameState.terminalId === 'STATE_COURTYARD_TEA') {
+    // 中庭ガーデン席クリア：城壁の内側へカメラが回り込み、書類山を背にお茶を飲む主人公を映す（ドラッグで360度見回し可）
+    const radius = 5.4;
+    const center = new THREE.Vector3(4.35, 1.15, -2.55);
+    camDesiredPos.set(
+      center.x + Math.sin(orbitYaw) * Math.cos(orbitPitch) * radius,
+      center.y + Math.sin(orbitPitch) * radius + 0.6,
+      center.z - Math.cos(orbitYaw) * Math.cos(orbitPitch) * radius
+    );
+    camDesiredLook.copy(center);
+  } else if (gameState.terminalId === 'STATE_ROYAL_GAZEBO_TEA') {
+    // ロイヤル噴水ガゼボ特等席クリア：噴水越しにガゼボと背後の書類屏風をドラマチックに映す
+    const radius = 6.4;
+    const center = new THREE.Vector3(0.2, 1.35, -9.95);
+    camDesiredPos.set(
+      center.x + Math.sin(orbitYaw) * Math.cos(orbitPitch) * radius,
+      center.y + Math.sin(orbitPitch) * radius + 0.7,
+      center.z + Math.cos(orbitYaw) * Math.cos(orbitPitch) * radius
+    );
+    camDesiredLook.copy(center);
+  } else if (gameState.terminalId === 'STATE_WALL_SLIP') {
+    // 途中落下・空振り状態：塀の足元に散乱した書類と尻もち主人公へズーム
+    camDesiredPos.set(5.6, 3.6, 6.2);
+    camDesiredLook.set(4.5, 0.7, 1.3);
+  } else if (gameState.terminalId === 'STATE_BUREAUCRACY_COLLAPSE') {
+    // 過負荷書類雪崩状態：広場を覆う書類マウンテンを見上げるコミカルなアングル
+    camDesiredPos.set(-0.8, 3.4, 9.4);
+    camDesiredLook.set(-1.3, 1.1, 3.5);
+  } else {
+    // 通常プレイ中：訪問した窓口・主人公位置・積載段階(Stage 0..3)＋ポインター視差で遠近が動的に変化
+    const focusBiasX =
+      gameState.lastVisitedBooth === 'boothA'
+        ? -1.25
+        : gameState.lastVisitedBooth === 'boothB'
+        ? 0.55
+        : 0.45;
+    const stagePullBack = gameState.stage * 0.45;
+    const stageLowerY = gameState.stage * 0.22; // 書類が高くなるほど少しローアングル化して高さを強調
+    camDesiredPos.set(
+      0.55 + focusBiasX * 0.65 + pointerParallax.x * 0.55,
+      5.35 - stageLowerY - pointerParallax.y * 0.35,
+      11.8 + stagePullBack
+    );
+    camDesiredLook.set(
+      0.45 + focusBiasX * 0.45,
+      1.45 + gameState.stage * 0.2,
+      1.55
+    );
+  }
+
+  camera.position.lerp(camDesiredPos, Math.min(1, dt * 4.5));
+  camCurrentLook.lerp(camDesiredLook, Math.min(1, dt * 5.5));
+  camera.lookAt(camCurrentLook);
+
+  renderer.render(scene, camera);
+}
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+animate();
+
+/* ============================================================================
+ * 【完了条件4 明記：具体的入力値・発火条件式・到達状態ID・発生する構造変化の対応関係】
+ *
+ * 1. 具体的入力値①（有効ドラッグ範囲の下位値）:
+ *    input = { gesture: 'drag', targetId: 'wall', climbRatio: 0.25 }
+ *    - 発火条件式: 0.12 <= input.climbRatio && input.climbRatio < 0.50
+ *    - 到達状態ID: 'STATE_WALL_SLIP'（目標不成立状態：自動補正なしの途中落下・空振り）
+ *    - 発生する構造変化:
+ *      ・塀の足元に散乱書類メッシュ群(scatteredPapersGroup)と頭上回転星リング(dizzyStarsGroup)が出現
+ *      ・両窓口に閉鎖シャッター(shutter)と拒絶ピクトグラムが掲出され論理ステータスが goalAchieved=false に遷移
+ *      ・次に実行可能な操作が ['TAP_REPLAY'] のみにロックされる
+ *
+ * 2. 具体的入力値②（有効ドラッグ範囲の中央値、例：窓口往復3回で paperCount=3, sealCount=2 蓄積後）:
+ *    input = { gesture: 'drag', targetId: 'wall', climbRatio: 0.68 }
+ *    - 発火条件式: 0.50 <= input.climbRatio && input.climbRatio < 0.85
+ *    - 到達状態ID: 'STATE_COURTYARD_TEA'（目標成立状態①：中庭ガーデン席ティータイム）
+ *    - 発生する構造変化:
+ *      ・主人公が塀を乗り越えて中庭手前の白いガーデンテーブル席(seatZone='GARDEN_TABLE')に着席し湯気が立ち上る
+ *      ・背後の台座にそれまで蓄積した実枚数(paperCount枚)の3D書類山と封蝋スタンプ(sealCount個)が再構成される（0枚時は山なし）
+ *      ・カメラが城壁の内側へ回り込み、次に実行可能な操作が ['TAP_TEACUP', 'DRAG_ORBIT_CAMERA', 'TAP_REPLAY'] に遷移
+ *
+ * 3. 具体的入力値③（有効ドラッグ範囲の最大値域）:
+ *    input = { gesture: 'drag', targetId: 'wall', climbRatio: 0.95 }
+ *    - 発火条件式: input.climbRatio >= 0.85
+ *    - 到達状態ID: 'STATE_ROYAL_GAZEBO_TEA'（目標成立状態②：噴水ガゼボ特等席ロイヤルティータイム）
+ *    - 発生する構造変化:
+ *      ・主人公が大ジャンプで中庭奥の噴水ガゼボ東屋(seatZone='ROYAL_GAZEBO')へ着席
+ *      ・金色のロイヤルティーセット＆3段ケーキスタンド(royalGoldSetGroup)が出現し、噴水の水柱高度が倍増(fountainJetBoost=true)
+ *      ・ガゼボ背後に蓄積書類タワーが屏風状に配置され、実行可能操作が ['TAP_ROYAL_TEA_OR_CAKE', 'DRAG_ORBIT_CAMERA', 'TAP_REPLAY'] に遷移
+ *
+ * （補足4. 正攻法固執による過負荷破綻）:
+ *    input = { gesture: 'tap', targetId: 'boothA' | 'boothB' } を9回実行（paperCount === 9 到達）
+ *    - 発火条件式: state.paperCount >= 9
+ *    - 到達状態ID: 'STATE_BUREAUCRACY_COLLAPSE'（目標不成立状態②：過負荷による書類雪崩破綻）
+ *    - 発生する構造変化: 広場全体を覆う書類雪崩マウンテン(avalancheGroup)が出現し両窓口が閉鎖、操作が ['TAP_REPLAY'] のみに遷移
+ * ============================================================================ */
+</script>
+</body>
+</html>
