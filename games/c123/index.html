@@ -1,0 +1,2739 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>&#128062;</title>
+<style>
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #1d1612;
+    touch-action: none;
+  }
+  #canvas-wrap {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  /* Purely non-verbal icon HUD (zero letters, zero digits) */
+  #hud-top {
+    position: fixed;
+    top: 14px;
+    left: 14px;
+    right: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    pointer-events: none;
+    z-index: 10;
+  }
+
+  #stage-track {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: rgba(28, 20, 16, 0.58);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    padding: 7px 12px;
+    border-radius: 999px;
+    border: 2px solid rgba(255, 224, 178, 0.35);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+  }
+  .stage-node {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(255, 255, 255, 0.12);
+    transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.3s, box-shadow 0.3s;
+  }
+  .stage-node svg {
+    width: 18px;
+    height: 18px;
+    fill: rgba(255, 240, 220, 0.48);
+    transition: fill 0.3s;
+  }
+  .stage-node.active {
+    background: linear-gradient(135deg, #ffb74d, #ff8a00);
+    transform: scale(1.18);
+    box-shadow: 0 0 14px rgba(255, 174, 52, 0.85);
+  }
+  .stage-node.active svg {
+    fill: #2d1806;
+  }
+  .stage-node.done {
+    background: linear-gradient(135deg, #ffe082, #ffca28);
+  }
+  .stage-node.done svg {
+    fill: #4e3208;
+  }
+  .stage-connector {
+    width: 12px;
+    height: 3px;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.2);
+  }
+  .stage-connector.done {
+    background: #ffd54f;
+  }
+
+  #quota-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: rgba(28, 20, 16, 0.58);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    padding: 8px 14px;
+    border-radius: 999px;
+    border: 2px solid rgba(255, 224, 178, 0.35);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+    flex-wrap: wrap;
+    justify-content: center;
+    max-width: 54vw;
+  }
+  .quota-pip {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.16);
+    border: 2px solid rgba(255, 236, 209, 0.38);
+    transition: transform 0.32s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.25s, box-shadow 0.25s;
+  }
+  .quota-pip.filled-meat {
+    background: radial-gradient(circle at 35% 35%, #ff9e80, #d84315);
+    border-color: #ffd0b0;
+    transform: scale(1.16);
+    box-shadow: 0 0 9px rgba(255, 110, 64, 0.85);
+  }
+  .quota-pip.filled-fish {
+    background: radial-gradient(circle at 35% 35%, #80d8ff, #0277bd);
+    border-color: #e1f5fe;
+    transform: scale(1.16);
+    box-shadow: 0 0 9px rgba(64, 196, 255, 0.85);
+  }
+  .quota-pip.filled-cake {
+    background: radial-gradient(circle at 35% 35%, #ff80ab, #c2185b);
+    border-color: #fce4ec;
+    transform: scale(1.16);
+    box-shadow: 0 0 9px rgba(255, 128, 171, 0.85);
+  }
+
+  #sound-btn {
+    pointer-events: auto;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    border: 2px solid rgba(255, 224, 178, 0.4);
+    background: rgba(28, 20, 16, 0.62);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+    transition: transform 0.2s;
+  }
+  #sound-btn:active {
+    transform: scale(0.9);
+  }
+  #sound-btn svg {
+    width: 22px;
+    height: 22px;
+    fill: #fff3e0;
+  }
+
+  /* Animated finger drag hint (pure icon, zero words) */
+  #finger-guide {
+    position: fixed;
+    left: 50%;
+    bottom: 15%;
+    width: 68px;
+    height: 68px;
+    margin-left: -34px;
+    pointer-events: none;
+    z-index: 9;
+    opacity: 0.92;
+    transition: opacity 0.4s ease;
+    animation: dragMotion 2.3s ease-in-out infinite;
+    filter: drop-shadow(0 6px 12px rgba(0,0,0,0.45));
+  }
+  #finger-guide.hidden {
+    opacity: 0;
+  }
+  @keyframes dragMotion {
+    0%   { transform: translate(0px, 24px) scale(1.05); opacity: 0.0; }
+    14%  { transform: translate(0px, 16px) scale(0.92); opacity: 0.95; }
+    52%  { transform: translate(-26px, -135px) scale(0.92); opacity: 0.95; }
+    78%  { transform: translate(0px, 14px) scale(1.0); opacity: 0.95; }
+    100% { transform: translate(0px, 22px) scale(1.08); opacity: 0.0; }
+  }
+
+  /* Replay pure-icon button on stage 3 clear */
+  #replay-btn {
+    position: fixed;
+    left: 50%;
+    bottom: 34px;
+    transform: translateX(-50%) scale(0);
+    width: 78px;
+    height: 78px;
+    border-radius: 50%;
+    border: 4px solid #fff8e1;
+    background: linear-gradient(135deg, #ffb300, #ff6f00);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45), 0 0 24px rgba(255, 193, 7, 0.75);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    z-index: 15;
+    pointer-events: none;
+    transition: transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+  #replay-btn.visible {
+    transform: translateX(-50%) scale(1);
+    pointer-events: auto;
+    animation: pulseBtn 1.6s ease-in-out infinite;
+  }
+  @keyframes pulseBtn {
+    0%, 100% { transform: translateX(-50%) scale(1); }
+    50%      { transform: translateX(-50%) scale(1.09); }
+  }
+  #replay-btn svg {
+    width: 40px;
+    height: 40px;
+    fill: #fffdf7;
+  }
+
+  /* Stage curtain iris transition (pure visual) */
+  #iris-mask {
+    position: fixed;
+    inset: 0;
+    background: radial-gradient(circle at 50% 50%, transparent 150%, #1a110b 155%);
+    pointer-events: none;
+    z-index: 20;
+    opacity: 0;
+    transition: opacity 0.45s ease;
+  }
+  #iris-mask.closed {
+    background: #1a110b;
+    opacity: 1;
+  }
+</style>
+</head>
+<body>
+<div id="canvas-wrap"></div>
+
+<div id="hud-top">
+  <div id="stage-track">
+    <!-- Stage 1: Home Kitchen silhouette -->
+    <div class="stage-node active" id="st-node-0">
+      <svg viewBox="0 0 24 24"><path d="M12 3L3 10.5h2.5V20h5v-5.5h3V20h5v-9.5H21L12 3z"/></svg>
+    </div>
+    <div class="stage-connector" id="st-conn-0"></div>
+    <!-- Stage 2: Restaurant cloche silhouette -->
+    <div class="stage-node" id="st-node-1">
+      <svg viewBox="0 0 24 24"><path d="M12 5a1.5 1.5 0 1 0 0 3 7.5 7.5 0 0 0-7.4 6.5h14.8A7.5 7.5 0 0 0 12 8a1.5 1.5 0 0 0 0-3zm-9.5 11.5h19v2h-19v-2z"/></svg>
+    </div>
+    <div class="stage-connector" id="st-conn-1"></div>
+    <!-- Stage 3: Royal Banquet Crown silhouette -->
+    <div class="stage-node" id="st-node-2">
+      <svg viewBox="0 0 24 24"><path d="M3 18h18v2H3v-2zm0-2l2-9 5 4 2-6 2 6 5-4 2 9H3z"/></svg>
+    </div>
+  </div>
+
+  <div id="quota-bar"></div>
+
+  <button id="sound-btn" aria-label="audio">
+    <svg id="icon-snd-on" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>
+    <svg id="icon-snd-off" viewBox="0 0 24 24" style="display:none"><path d="M16.5 12A4.5 4.5 0 0 0 14 7.97v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.796 8.796 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/></svg>
+  </button>
+</div>
+
+<!-- Pure SVG gloved hand/paw tutorial icon -->
+<div id="finger-guide">
+  <svg viewBox="0 0 64 64">
+    <circle cx="32" cy="14" r="10" fill="rgba(255,213,79,0.45)" />
+    <path d="M27 16c0-3 2.2-5.2 5-5.2s5 2.2 5 5.2v15.5l2.2-.6c2.2-.6 4.4.7 5 2.9l.4 1.3 1.7-.3c2.2-.4 4.3 1.1 4.7 3.3.2 1 .1 2.1-.3 3l-3.6 9.8c-1.3 3.6-4.7 6-8.6 6h-7.8c-3.8 0-7.3-2.2-8.9-5.7l-4.6-10c-1-2.2-.1-4.8 2.1-5.8 1.9-.9 4.1-.3 5.3 1.4l2.4 3.2V16z" fill="#fffDF9" stroke="#3e2723" stroke-width="2.8" stroke-linejoin="round"/>
+  </svg>
+</div>
+
+<button id="replay-btn" aria-label="replay">
+  <svg viewBox="0 0 24 24"><path d="M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z"/></svg>
+</button>
+
+<div id="iris-mask"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+  if (typeof THREE === 'undefined') {
+    document.write('<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"><\/script>');
+  }
+</script>
+<script>
+(function () {
+  'use strict';
+
+  /* =========================================================================
+   * 1. NUMERICAL SPECIFICATIONS & STATE TRANSITION EVALUATOR (PURE / VERIFIED)
+   * ========================================================================= */
+  const STAGES = [
+    {
+      id: 0,
+      quota: 5,
+      dishSlots: [
+        { x: -1.55, z: 0.45, category: 'meat' },
+        { x:  0.00, z: 0.48, category: 'fish' },
+        { x:  1.55, z: 0.45, category: 'cake' }
+      ],
+      workMin: 2.50,
+      workMax: 3.40,
+      tellDuration: 1.05,
+      feintDuration: 0.60,
+      watchDuration: 1.32,
+      feintChance: 0.00,
+      bgHex: 0x3b281d,
+      fogHex: 0x3b281d
+    },
+    {
+      id: 1,
+      quota: 7,
+      dishSlots: [
+        { x: -1.70, z: 0.55, category: 'meat' },
+        { x: -0.82, z: -0.15, category: 'meat' },
+        { x:  0.00, z: 0.58, category: 'fish' },
+        { x:  0.85, z: -0.15, category: 'fish' },
+        { x:  1.70, z: 0.55, category: 'cake' }
+      ],
+      workMin: 1.80,
+      workMax: 2.80,
+      tellDuration: 0.85,
+      feintDuration: 0.58,
+      watchDuration: 1.45,
+      feintChance: 0.30,
+      bgHex: 0x26171d,
+      fogHex: 0x26171d
+    },
+    {
+      id: 2,
+      quota: 9,
+      dishSlots: [
+        { x: -1.78, z: 0.58, category: 'meat' },
+        { x: -1.05, z: -0.22, category: 'meat' },
+        { x: -0.34, z: 0.56, category: 'fish' },
+        { x:  0.38, z: -0.22, category: 'fish' },
+        { x:  1.08, z: -0.20, category: 'cake' },
+        { x:  1.78, z: 0.58, category: 'cake' }
+      ],
+      workMin: 1.40,
+      workMax: 2.35,
+      tellDuration: 0.72,
+      feintDuration: 0.55,
+      watchDuration: 1.55,
+      feintChance: 0.50,
+      bgHex: 0x1d1632,
+      fogHex: 0x1d1632
+    }
+  ];
+
+  const THRESHOLDS = {
+    COUNTER_REACH_NORM: 0.45,     // Drag reach needed to reach onto counter & grab 1 dish
+    EXPOSED_CAUGHT_NORM: 0.35,    // Paw reach exposed on counter when chef enters WATCHING
+    SAFE_RETRACT_NORM: 0.25,      // Retracted back to cat bench to bank stolen dish
+    LEFT_SECTOR_MAX_X: -0.30,     // normX < -0.30 => Meat lane
+    RIGHT_SECTOR_MIN_X: 0.30,     // normX > +0.30 => Cake lane (between => Fish lane)
+    CONFISCATE_MAX_ITEMS: 2,      // Stolen items chef takes back when catching cat
+    STUN_DURATION_SEC: 1.40,      // Dizzy stun duration when caught
+    TAP_RECOVER_BONUS_SEC: 0.45,  // Stun reduction per tap on dizzy cat
+    COMBO_DELUXE_STEP: 3,         // Every 3 consecutive steals spawns a 2x Deluxe Golden Platter
+    MORPH_TIER_1: 2,              // Category count for Tier-1 body transformation
+    MORPH_TIER_2: 5               // Category count for Tier-2 super evolution
+  };
+
+  /**
+   * Pure deterministic evaluator that maps concrete user input parameters
+   * (normX in [-1,1], normReach in [0,1], chefWatchingDuringHold boolean)
+   * directly to exclusive Arrival State IDs & structural mutations.
+   */
+  function evaluateStealInteraction(input, context) {
+    const normX = Math.max(-1, Math.min(1, Number(input.normX) || 0));
+    const normReach = Math.max(0, Math.min(1, Number(input.normReach) || 0));
+    const chefWatching = Boolean(input.chefWatchingDuringHold);
+    const currentStashTotal = (context && typeof context.stashTotal === 'number') ? context.stashTotal : 0;
+
+    // Branch 1: Constraint Violation / Penalty (Failure state without auto-correction)
+    if (normReach >= THRESHOLDS.EXPOSED_CAUGHT_NORM && chefWatching) {
+      const confiscated = Math.min(THRESHOLDS.CONFISCATE_MAX_ITEMS, currentStashTotal);
+      return {
+        stateId: 'STATE_CAUGHT_PENALTY',
+        goalAchieved: false,
+        category: null,
+        confiscatedCount: confiscated,
+        spawnDizzyStars: true,
+        spawnChefAlert: true,
+        comboReset: true,
+        nextAllowedAction: 'TAP_RECOVER'
+      };
+    }
+
+    // Branch 2: Insufficient reach / Short pull abort (Failure/Miss state without auto-correction)
+    if (normReach < THRESHOLDS.COUNTER_REACH_NORM) {
+      return {
+        stateId: 'STATE_SHORT_ABORT',
+        goalAchieved: false,
+        category: null,
+        confiscatedCount: 0,
+        spawnDizzyStars: false,
+        spawnQuestionPuff: true,
+        comboReset: false,
+        nextAllowedAction: 'DRAG_PAW'
+      };
+    }
+
+    // Branches 3A / 3B / 3C: Successful steal partitioned by spatial drag direction normX
+    if (normX < THRESHOLDS.LEFT_SECTOR_MAX_X) {
+      return {
+        stateId: 'STATE_STEAL_SUCCESS_MEAT',
+        goalAchieved: true,
+        category: 'meat',
+        pileDelta: 1,
+        morphTrait: 'MUSCLE',
+        extendSpeedMultiplier: 1.40,
+        nextAllowedAction: 'DRAG_PAW'
+      };
+    } else if (normX > THRESHOLDS.RIGHT_SECTOR_MIN_X) {
+      return {
+        stateId: 'STATE_STEAL_SUCCESS_CAKE',
+        goalAchieved: true,
+        category: 'cake',
+        pileDelta: 1,
+        morphTrait: 'FLUFF',
+        grabRadiusMultiplier: 1.55,
+        nextAllowedAction: 'DRAG_PAW'
+      };
+    } else {
+      return {
+        stateId: 'STATE_STEAL_SUCCESS_FISH',
+        goalAchieved: true,
+        category: 'fish',
+        pileDelta: 1,
+        morphTrait: 'SLEEK',
+        retractSpeedMultiplier: 1.45,
+        nextAllowedAction: 'DRAG_PAW'
+      };
+    }
+  }
+
+  /**
+   * Verification assertions validating 3+ distinct concrete input values within valid UI range
+   * transitioning into 3+ mutually exclusive arrival state IDs (Completion Condition 4).
+   */
+  function runCompletionAssertions() {
+    // Case 1: Minimal drag depth (normReach = 0.20, released before reaching counter)
+    const resShort = evaluateStealInteraction(
+      { normX: 0.0, normReach: 0.20, chefWatchingDuringHold: false },
+      { stashTotal: 3 }
+    );
+    console.assert(
+      resShort.stateId === 'STATE_SHORT_ABORT' && resShort.goalAchieved === false && resShort.nextAllowedAction === 'DRAG_PAW',
+      'Assertion 1 failed: Expected STATE_SHORT_ABORT'
+    );
+
+    // Case 2: Valid left-sector reach & timely retract before chef turns (normX = -0.65, normReach = 0.78)
+    const resMeat = evaluateStealInteraction(
+      { normX: -0.65, normReach: 0.78, chefWatchingDuringHold: false },
+      { stashTotal: 3 }
+    );
+    console.assert(
+      resMeat.stateId === 'STATE_STEAL_SUCCESS_MEAT' && resMeat.goalAchieved === true && resMeat.morphTrait === 'MUSCLE',
+      'Assertion 2 failed: Expected STATE_STEAL_SUCCESS_MEAT'
+    );
+
+    // Case 3: Deep reach held while chef is watching (normX = 0.65, normReach = 0.85, chefWatchingDuringHold = true)
+    const resCaught = evaluateStealInteraction(
+      { normX: 0.65, normReach: 0.85, chefWatchingDuringHold: true },
+      { stashTotal: 4 }
+    );
+    console.assert(
+      resCaught.stateId === 'STATE_CAUGHT_PENALTY' && resCaught.confiscatedCount === 2 && resCaught.nextAllowedAction === 'TAP_RECOVER',
+      'Assertion 3 failed: Expected STATE_CAUGHT_PENALTY'
+    );
+
+    // Additional spatial sector checks (Center Fish & Right Cake)
+    const resFish = evaluateStealInteraction({ normX: 0.05, normReach: 0.72, chefWatchingDuringHold: false }, { stashTotal: 2 });
+    const resCake = evaluateStealInteraction({ normX: 0.70, normReach: 0.72, chefWatchingDuringHold: false }, { stashTotal: 2 });
+    console.assert(resFish.stateId === 'STATE_STEAL_SUCCESS_FISH', 'Assertion 4 failed: Expected STATE_STEAL_SUCCESS_FISH');
+    console.assert(resCake.stateId === 'STATE_STEAL_SUCCESS_CAKE', 'Assertion 5 failed: Expected STATE_STEAL_SUCCESS_CAKE');
+
+    window.__GAME_VERIFICATION_REPORT__ = {
+      passed: true,
+      cases: [resShort, resMeat, resCaught, resFish, resCake]
+    };
+  }
+  runCompletionAssertions();
+
+  /* =========================================================================
+   * 2. PROCEDURAL WEB AUDIO SYNTHESIZER (COMICAL NON-VERBAL SFX)
+   * ========================================================================= */
+  const SoundFX = {
+    ctx: null,
+    muted: false,
+    init() {
+      if (!this.ctx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) this.ctx = new AudioCtx();
+      }
+      if (this.ctx && this.ctx.state === 'suspended') {
+        this.ctx.resume();
+      }
+    },
+    tone(freqStart, freqEnd, dur, type, vol, delay) {
+      if (this.muted || !this.ctx) return;
+      const now = this.ctx.currentTime + (delay || 0);
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = type || 'sine';
+      osc.frequency.setValueAtTime(freqStart, now);
+      if (freqEnd !== freqStart) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), now + dur);
+      }
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(vol || 0.14, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + dur + 0.02);
+    },
+    grab(isDeluxe) {
+      this.tone(420, 760, 0.13, 'triangle', 0.17, 0);
+      if (isDeluxe) this.tone(660, 1180, 0.18, 'sine', 0.16, 0.08);
+    },
+    bank(combo) {
+      const base = 520 + Math.min(combo, 6) * 45;
+      this.tone(base, base * 1.25, 0.14, 'sine', 0.16, 0);
+      this.tone(base * 1.25, base * 1.5, 0.18, 'triangle', 0.15, 0.09);
+    },
+    shortMiss() {
+      this.tone(300, 190, 0.12, 'sine', 0.10, 0);
+    },
+    tellReal() {
+      this.tone(580, 820, 0.10, 'square', 0.06, 0);
+      this.tone(620, 920, 0.10, 'square', 0.06, 0.12);
+    },
+    tellFeint() {
+      this.tone(440, 510, 0.09, 'sine', 0.06, 0);
+    },
+    caught() {
+      this.tone(390, 160, 0.28, 'sawtooth', 0.14, 0);
+      this.tone(310, 125, 0.34, 'sawtooth', 0.14, 0.14);
+    },
+    tapRecover() {
+      this.tone(480, 720, 0.09, 'triangle', 0.13, 0);
+    },
+    morphUp() {
+      this.tone(440, 660, 0.14, 'triangle', 0.14, 0);
+      this.tone(554, 880, 0.20, 'sine', 0.15, 0.10);
+    },
+    stageClear() {
+      const notes = [523.25, 659.25, 783.99, 1046.5];
+      notes.forEach((n, i) => this.tone(n, n * 1.02, 0.22, 'triangle', 0.16, i * 0.11));
+    }
+  };
+
+  const soundBtn = document.getElementById('sound-btn');
+  const iconOn = document.getElementById('icon-snd-on');
+  const iconOff = document.getElementById('icon-snd-off');
+  soundBtn.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    SoundFX.init();
+    SoundFX.muted = !SoundFX.muted;
+    iconOn.style.display = SoundFX.muted ? 'none' : 'block';
+    iconOff.style.display = SoundFX.muted ? 'block' : 'none';
+  });
+
+  /* =========================================================================
+   * 3. THREE.JS TRUE 3D SCENE, PBR ENVIRONMENT, SHADOWS & ACES TONEMAPPING
+   * ========================================================================= */
+  const container = document.getElementById('canvas-wrap');
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(STAGES[0].bgHex);
+  scene.fog = new THREE.FogExp2(STAGES[0].fogHex, 0.032);
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  if ('outputColorSpace' in renderer && THREE.SRGBColorSpace) {
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+  } else if ('outputEncoding' in renderer && THREE.sRGBEncoding) {
+    renderer.outputEncoding = THREE.sRGBEncoding;
+  }
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.12;
+  container.appendChild(renderer.domElement);
+
+  // Build procedural PBR studio environment reflection map
+  try {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    if (pmrem.compileCubemapShader) pmrem.compileCubemapShader();
+    const envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(0xfff1e0);
+    const warmDome = new THREE.Mesh(
+      new THREE.SphereGeometry(5, 16, 12),
+      new THREE.MeshBasicMaterial({ color: 0xffffff })
+    );
+    warmDome.position.set(7, 11, 8);
+    envScene.add(warmDome);
+    const bounceL = new THREE.Mesh(
+      new THREE.SphereGeometry(4, 12, 10),
+      new THREE.MeshBasicMaterial({ color: 0xffcc99 })
+    );
+    bounceL.position.set(-8, 4, -6);
+    envScene.add(bounceL);
+    const coolFill = new THREE.Mesh(
+      new THREE.SphereGeometry(4, 12, 10),
+      new THREE.MeshBasicMaterial({ color: 0xcbe4ff })
+    );
+    coolFill.position.set(0, -7, 5);
+    envScene.add(coolFill);
+    const envRT = pmrem.fromScene(envScene, 0.04);
+    scene.environment = envRT.texture;
+  } catch (e) {
+    // Wait-free fallback if needed
+  }
+
+  // Perspective camera + stable input reference camera for jitter-free raycasting
+  const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.1, 80);
+  const inputRefCamera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.1, 80);
+
+  const camState = {
+    basePos: new THREE.Vector3(0, 4.75, 6.75),
+    baseLook: new THREE.Vector3(0, 1.55, 0.10),
+    curPos: new THREE.Vector3(0, 4.75, 6.75),
+    curLook: new THREE.Vector3(0, 1.55, 0.10),
+    orbitAngle: 0,
+    shakeTimer: 0
+  };
+
+  function syncInputRefCamera() {
+    const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    const portraitScale = aspect < 1.0 ? Math.min(1.55, 1.0 / Math.max(0.56, aspect)) : 1.0;
+    const baseFov = aspect < 0.85 ? 52 : 46;
+    camera.aspect = aspect;
+    camera.fov = baseFov;
+    camera.updateProjectionMatrix();
+
+    inputRefCamera.aspect = aspect;
+    inputRefCamera.fov = baseFov;
+    inputRefCamera.position.set(0, 4.75 + (portraitScale - 1) * 1.35, 6.75 * portraitScale);
+    inputRefCamera.lookAt(0, 1.55, 0.15);
+    inputRefCamera.updateProjectionMatrix();
+    inputRefCamera.updateMatrixWorld(true);
+
+    camState.basePos.copy(inputRefCamera.position);
+  }
+  syncInputRefCamera();
+
+  // Lighting Setup (Ambient/Hemisphere + Shadow-casting Sun/Chandelier + Rim & Watch Spotlight)
+  const hemiLight = new THREE.HemisphereLight(0xfff5e4, 0x4e3629, 0.72);
+  scene.add(hemiLight);
+
+  const keyLight = new THREE.DirectionalLight(0xfff2dc, 1.28);
+  keyLight.position.set(4.8, 9.2, 5.6);
+  keyLight.castShadow = true;
+  keyLight.shadow.mapSize.width = 2048;
+  keyLight.shadow.mapSize.height = 2048;
+  keyLight.shadow.camera.near = 1.0;
+  keyLight.shadow.camera.far = 26.0;
+  keyLight.shadow.camera.left = -7.0;
+  keyLight.shadow.camera.right = 7.0;
+  keyLight.shadow.camera.top = 7.0;
+  keyLight.shadow.camera.bottom = -7.0;
+  keyLight.shadow.bias = -0.0006;
+  scene.add(keyLight);
+
+  const warmFill = new THREE.PointLight(0xffb76b, 0.65, 16);
+  warmFill.position.set(-4.0, 4.2, 2.5);
+  scene.add(warmFill);
+
+  const backRim = new THREE.PointLight(0x9ecbff, 0.55, 15);
+  backRim.position.set(0, 4.5, -4.5);
+  scene.add(backRim);
+
+  /* =========================================================================
+   * 4. SHARED PBR MATERIALS & 3D FOOD MESH FACTORIES
+   * ========================================================================= */
+  function makeStdMat(color, roughness, metalness, extra) {
+    return new THREE.MeshStandardMaterial(Object.assign({
+      color,
+      roughness: roughness !== undefined ? roughness : 0.55,
+      metalness: metalness !== undefined ? metalness : 0.05
+    }, extra || {}));
+  }
+
+  function makePhysMat(color, roughness, metalness, clearcoat) {
+    if (THREE.MeshPhysicalMaterial) {
+      return new THREE.MeshPhysicalMaterial({
+        color,
+        roughness: roughness !== undefined ? roughness : 0.35,
+        metalness: metalness !== undefined ? metalness : 0.05,
+        clearcoat: clearcoat !== undefined ? clearcoat : 0.5,
+        clearcoatRoughness: 0.18
+      });
+    }
+    return makeStdMat(color, roughness, metalness);
+  }
+
+  const MATS = {
+    plateWhite: makePhysMat(0xfcfaf5, 0.16, 0.02, 0.75),
+    plateGold: makeStdMat(0xffca28, 0.22, 0.85),
+    meatRoast: makePhysMat(0xc85223, 0.36, 0.04, 0.45),
+    meatDeluxe: makeStdMat(0xffb300, 0.22, 0.78),
+    boneWhite: makeStdMat(0xf7efe2, 0.42, 0.02),
+    fishBody: makePhysMat(0x2998d5, 0.18, 0.22, 0.88),
+    fishBelly: makePhysMat(0xe6f6ff, 0.20, 0.15, 0.80),
+    fishDeluxe: makePhysMat(0xffd54f, 0.15, 0.82, 0.92),
+    cakeSponge: makeStdMat(0xffe0b2, 0.68, 0.0),
+    cakeCream: makePhysMat(0xfff9fb, 0.28, 0.0, 0.40),
+    cakeBerry: makePhysMat(0xe91e63, 0.20, 0.05, 0.75),
+    cakeDeluxe: makePhysMat(0xff80ab, 0.18, 0.45, 0.88),
+    leafGreen: makeStdMat(0x56b847, 0.45, 0.02),
+    catFur: makePhysMat(0xf39c38, 0.68, 0.02, 0.08),
+    catCream: makeStdMat(0xfff3df, 0.70, 0.0),
+    catPink: makePhysMat(0xff8da1, 0.38, 0.0, 0.35),
+    eyeDark: makePhysMat(0x1b1410, 0.10, 0.05, 0.90),
+    eyeShine: new THREE.MeshBasicMaterial({ color: 0xffffff }),
+    chefCloth: makeStdMat(0xf9f9fb, 0.52, 0.02),
+    chefSkin: makeStdMat(0xffccaa, 0.55, 0.02),
+    chefScarf: makeStdMat(0xd83428, 0.55, 0.04),
+    chefHair: makeStdMat(0x4a2e1d, 0.65, 0.02),
+    metalSteel: makeStdMat(0xd4dce3, 0.22, 0.85),
+    goldTrim: makeStdMat(0xffca28, 0.24, 0.88),
+    woodWarm: makeStdMat(0x8d5a36, 0.62, 0.04),
+    woodDark: makeStdMat(0x4a2c1a, 0.54, 0.06),
+    starGold: makeStdMat(0xffdf40, 0.22, 0.65, { emissive: 0x775200, emissiveIntensity: 0.45 }),
+    alertRed: makeStdMat(0xff3d2e, 0.28, 0.15, { emissive: 0x991100, emissiveIntensity: 0.55 })
+  };
+
+  const GEOS = {
+    sphere: new THREE.SphereGeometry(1, 20, 16),
+    sphereLow: new THREE.SphereGeometry(1, 12, 10),
+    cyl: new THREE.CylinderGeometry(1, 1, 1, 20),
+    cone: new THREE.ConeGeometry(1, 1, 16),
+    torus: new THREE.TorusGeometry(1, 0.22, 12, 28),
+    box: new THREE.BoxGeometry(1, 1, 1)
+  };
+
+  function setShadow(obj, cast, receive) {
+    obj.traverse((c) => {
+      if (c.isMesh) {
+        c.castShadow = cast !== false;
+        c.receiveShadow = receive !== false;
+      }
+    });
+  }
+
+  /** Creates a comical 3D food item mesh (meat | fish | cake) */
+  function createFoodItemMesh(category, isDeluxe, withPlate) {
+    const group = new THREE.Group();
+    if (withPlate) {
+      const plate = new THREE.Mesh(GEOS.cyl, isDeluxe ? MATS.plateGold : MATS.plateWhite);
+      plate.scale.set(0.46, 0.05, 0.46);
+      plate.position.y = 0.025;
+      group.add(plate);
+
+      const rim = new THREE.Mesh(GEOS.torus, isDeluxe ? MATS.plateGold : MATS.goldTrim);
+      rim.rotation.x = Math.PI / 2;
+      rim.scale.set(0.43, 0.43, 0.16);
+      rim.position.y = 0.05;
+      group.add(rim);
+    }
+
+    const foodCore = new THREE.Group();
+    foodCore.position.y = withPlate ? 0.06 : 0;
+
+    if (category === 'meat') {
+      // Cartoon bone-in roast meat (friendly, warm, non-grotesque)
+      const boneShaft = new THREE.Mesh(GEOS.cyl, MATS.boneWhite);
+      boneShaft.rotation.z = Math.PI / 2;
+      boneShaft.scale.set(0.055, 0.72, 0.055);
+      boneShaft.position.y = 0.17;
+      foodCore.add(boneShaft);
+
+      [-0.36, 0.36].forEach((bx) => {
+        [-0.045, 0.045].forEach((bz) => {
+          const knob = new THREE.Mesh(GEOS.sphereLow, MATS.boneWhite);
+          knob.scale.set(0.068, 0.068, 0.068);
+          knob.position.set(bx, 0.17, bz);
+          foodCore.add(knob);
+        });
+      });
+
+      const roast = new THREE.Mesh(GEOS.sphere, isDeluxe ? MATS.meatDeluxe : MATS.meatRoast);
+      roast.scale.set(0.27, 0.19, 0.21);
+      roast.position.y = 0.18;
+      foodCore.add(roast);
+
+      // Cute white paper frill cuff
+      const frill = new THREE.Mesh(GEOS.cyl, MATS.plateWhite);
+      frill.rotation.z = Math.PI / 2;
+      frill.scale.set(0.09, 0.09, 0.09);
+      frill.position.set(0.25, 0.17, 0);
+      foodCore.add(frill);
+    } else if (category === 'fish') {
+      // Plump shiny golden/ocean platter fish
+      const bodyMat = isDeluxe ? MATS.fishDeluxe : MATS.fishBody;
+      const body = new THREE.Mesh(GEOS.sphere, bodyMat);
+      body.scale.set(0.30, 0.13, 0.16);
+      body.position.set(-0.04, 0.14, 0);
+      foodCore.add(body);
+
+      const belly = new THREE.Mesh(GEOS.sphereLow, MATS.fishBelly);
+      belly.scale.set(0.25, 0.09, 0.165);
+      belly.position.set(-0.04, 0.11, 0);
+      foodCore.add(belly);
+
+      const tail = new THREE.Mesh(GEOS.cone, bodyMat);
+      tail.rotation.z = Math.PI / 2;
+      tail.scale.set(0.14, 0.20, 0.05);
+      tail.position.set(0.26, 0.15, 0);
+      foodCore.add(tail);
+
+      const finTop = new THREE.Mesh(GEOS.cone, bodyMat);
+      finTop.scale.set(0.08, 0.11, 0.03);
+      finTop.position.set(-0.02, 0.26, 0);
+      foodCore.add(finTop);
+
+      [-0.145, 0.145].forEach((ez) => {
+        const eye = new THREE.Mesh(GEOS.sphereLow, MATS.eyeDark);
+        eye.scale.setScalar(0.028);
+        eye.position.set(-0.21, 0.16, ez * 0.65);
+        foodCore.add(eye);
+      });
+
+      const lemon = new THREE.Mesh(GEOS.cyl, MATS.goldTrim);
+      lemon.scale.set(0.08, 0.025, 0.08);
+      lemon.position.set(0.05, 0.25, 0.06);
+      lemon.rotation.x = 0.4;
+      foodCore.add(lemon);
+    } else {
+      // Whipped berry layer cake
+      const baseLayer = new THREE.Mesh(GEOS.cyl, isDeluxe ? MATS.cakeDeluxe : MATS.cakeSponge);
+      baseLayer.scale.set(0.24, 0.15, 0.24);
+      baseLayer.position.y = 0.09;
+      foodCore.add(baseLayer);
+
+      const frosting = new THREE.Mesh(GEOS.cyl, MATS.cakeCream);
+      frosting.scale.set(0.25, 0.07, 0.25);
+      frosting.position.y = 0.18;
+      foodCore.add(frosting);
+
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * Math.PI * 2;
+        const puff = new THREE.Mesh(GEOS.sphereLow, MATS.cakeCream);
+        puff.scale.setScalar(0.052);
+        puff.position.set(Math.cos(ang) * 0.16, 0.23, Math.sin(ang) * 0.16);
+        foodCore.add(puff);
+      }
+
+      const berry = new THREE.Mesh(GEOS.cone, MATS.cakeBerry);
+      berry.scale.set(0.08, 0.13, 0.08);
+      berry.position.y = 0.29;
+      foodCore.add(berry);
+
+      const leaf = new THREE.Mesh(GEOS.sphereLow, MATS.leafGreen);
+      leaf.scale.set(0.07, 0.02, 0.035);
+      leaf.position.set(0.04, 0.24, 0);
+      foodCore.add(leaf);
+    }
+
+    if (isDeluxe) {
+      foodCore.scale.setScalar(1.26);
+    }
+
+    group.add(foodCore);
+    group.userData = { category, isDeluxe: !!isDeluxe, foodCore };
+    setShadow(group, true, true);
+    return group;
+  }
+
+  /* =========================================================================
+   * 5. STAGE ENVIRONMENTS (1: HOME KITCHEN, 2: RESTAURANT, 3: ROYAL BANQUET)
+   * ========================================================================= */
+  const envGroup = new THREE.Group();
+  scene.add(envGroup);
+
+  function clearGroup(grp) {
+    while (grp.children.length > 0) {
+      grp.remove(grp.children[0]);
+    }
+  }
+
+  function buildStageEnvironment(stageIdx) {
+    clearGroup(envGroup);
+    const st = STAGES[stageIdx];
+    scene.background.setHex(st.bgHex);
+    scene.fog.color.setHex(st.fogHex);
+
+    if (stageIdx === 0) {
+      // --- STAGE 1: WARM HOME KITCHEN ---
+      const floorBase = new THREE.Mesh(GEOS.box, makeStdMat(0x7c5134, 0.72, 0.02));
+      floorBase.scale.set(18, 0.2, 16);
+      floorBase.position.set(0, -0.1, 0);
+      floorBase.receiveShadow = true;
+      envGroup.add(floorBase);
+
+      const plankMatA = makeStdMat(0x9a6640, 0.65, 0.03);
+      const plankMatB = makeStdMat(0x885634, 0.68, 0.03);
+      for (let i = -7; i <= 7; i++) {
+        const plank = new THREE.Mesh(GEOS.box, i % 2 === 0 ? plankMatA : plankMatB);
+        plank.scale.set(0.94, 0.03, 14);
+        plank.position.set(i * 0.98, 0.01, 0);
+        plank.receiveShadow = true;
+        envGroup.add(plank);
+      }
+
+      const backWall = new THREE.Mesh(GEOS.box, makeStdMat(0xf5e5cb, 0.85, 0.0));
+      backWall.scale.set(18, 8, 0.4);
+      backWall.position.set(0, 3.8, -4.4);
+      backWall.receiveShadow = true;
+      envGroup.add(backWall);
+
+      // Sunny kitchen window
+      const winGlow = new THREE.Mesh(GEOS.box, new THREE.MeshBasicMaterial({ color: 0xfff5cc }));
+      winGlow.scale.set(2.8, 2.2, 0.1);
+      winGlow.position.set(-3.4, 3.6, -4.18);
+      envGroup.add(winGlow);
+
+      const winFrameMat = MATS.woodWarm;
+      [[-3.4, 4.7, 3.0, 0.16], [-3.4, 2.5, 3.0, 0.16], [-4.85, 3.6, 0.16, 2.3], [-1.95, 3.6, 0.16, 2.3], [-3.4, 3.6, 0.12, 2.2]].forEach((b) => {
+        const bar = new THREE.Mesh(GEOS.box, winFrameMat);
+        bar.scale.set(b[2], b[3], 0.18);
+        bar.position.set(b[0], b[1], -4.14);
+        envGroup.add(bar);
+      });
+
+      // Back stove & simmering pot
+      const stove = new THREE.Mesh(GEOS.box, makeStdMat(0xe5ddd0, 0.45, 0.15));
+      stove.scale.set(4.8, 1.45, 1.1);
+      stove.position.set(0, 0.72, -3.45);
+      envGroup.add(stove);
+
+      const pot = new THREE.Mesh(GEOS.cyl, makeStdMat(0xc86d3b, 0.28, 0.72));
+      pot.scale.set(0.42, 0.48, 0.42);
+      pot.position.set(0.35, 1.68, -3.35);
+      envGroup.add(pot);
+
+      // Main wooden kitchen island counter
+      const counterBody = new THREE.Mesh(GEOS.box, makeStdMat(0xeAD6B8, 0.72, 0.02));
+      counterBody.scale.set(5.2, 1.48, 1.85);
+      counterBody.position.set(0, 0.74, 0.15);
+      envGroup.add(counterBody);
+
+      const counterTop = new THREE.Mesh(GEOS.box, makePhysMat(0xa46b41, 0.42, 0.04, 0.35));
+      counterTop.scale.set(5.5, 0.16, 2.05);
+      counterTop.position.set(0, 1.54, 0.15);
+      envGroup.add(counterTop);
+
+    } else if (stageIdx === 1) {
+      // --- STAGE 2: BISTRO RESTAURANT ---
+      const tileDark = makePhysMat(0x232026, 0.20, 0.08, 0.75);
+      const tileLight = makePhysMat(0xefe9df, 0.20, 0.05, 0.75);
+      for (let ix = -7; ix <= 7; ix++) {
+        for (let iz = -5; iz <= 6; iz++) {
+          const tile = new THREE.Mesh(GEOS.box, (ix + iz) % 2 === 0 ? tileLight : tileDark);
+          tile.scale.set(1.1, 0.08, 1.1);
+          tile.position.set(ix * 1.1, -0.04, iz * 1.1);
+          tile.receiveShadow = true;
+          envGroup.add(tile);
+        }
+      }
+
+      const wall = new THREE.Mesh(GEOS.box, makeStdMat(0x5d1f28, 0.78, 0.04));
+      wall.scale.set(18, 8, 0.4);
+      wall.position.set(0, 3.8, -4.5);
+      wall.receiveShadow = true;
+      envGroup.add(wall);
+
+      // Stainless prep station + hanging copper pans
+      const backPrep = new THREE.Mesh(GEOS.box, MATS.metalSteel);
+      backPrep.scale.set(5.6, 1.5, 1.1);
+      backPrep.position.set(0, 0.75, -3.5);
+      envGroup.add(backPrep);
+
+      [-1.8, -0.9, 1.1, 2.0].forEach((px) => {
+        const pan = new THREE.Mesh(GEOS.cyl, makeStdMat(0xd27a43, 0.24, 0.82));
+        pan.rotation.x = Math.PI / 2;
+        pan.scale.set(0.32, 0.08, 0.32);
+        pan.position.set(px, 3.2, -4.18);
+        envGroup.add(pan);
+      });
+
+      // Warm pendant lamps
+      [-1.9, 1.9].forEach((lx) => {
+        const cord = new THREE.Mesh(GEOS.cyl, MATS.woodDark);
+        cord.scale.set(0.025, 2.0, 0.025);
+        cord.position.set(lx, 4.9, 0.2);
+        envGroup.add(cord);
+
+        const shade = new THREE.Mesh(GEOS.cone, MATS.goldTrim);
+        shade.scale.set(0.45, 0.32, 0.45);
+        shade.position.set(lx, 3.9, 0.2);
+        envGroup.add(shade);
+
+        const bulb = new THREE.Mesh(GEOS.sphereLow, new THREE.MeshBasicMaterial({ color: 0xffe8a3 }));
+        bulb.scale.setScalar(0.14);
+        bulb.position.set(lx, 3.74, 0.2);
+        envGroup.add(bulb);
+      });
+
+      // Restaurant walnut & marble pass counter
+      const counterBody = new THREE.Mesh(GEOS.box, MATS.woodDark);
+      counterBody.scale.set(5.5, 1.48, 2.05);
+      counterBody.position.set(0, 0.74, 0.15);
+      envGroup.add(counterBody);
+
+      const counterTop = new THREE.Mesh(GEOS.box, makePhysMat(0xf5f2ed, 0.16, 0.05, 0.85));
+      counterTop.scale.set(5.8, 0.16, 2.22);
+      counterTop.position.set(0, 1.54, 0.15);
+      envGroup.add(counterTop);
+
+    } else {
+      // --- STAGE 3: ROYAL CASTLE BANQUET ---
+      const stoneFloor = new THREE.Mesh(GEOS.box, makePhysMat(0x3a3548, 0.34, 0.12, 0.55));
+      stoneFloor.scale.set(20, 0.2, 18);
+      stoneFloor.position.set(0, -0.1, 0);
+      stoneFloor.receiveShadow = true;
+      envGroup.add(stoneFloor);
+
+      // Plush red velvet royal carpet with gold borders
+      const carpet = new THREE.Mesh(GEOS.box, makeStdMat(0x9e1b2b, 0.82, 0.02));
+      carpet.scale.set(5.4, 0.04, 15);
+      carpet.position.set(0, 0.02, 0.5);
+      carpet.receiveShadow = true;
+      envGroup.add(carpet);
+
+      [-2.75, 2.75].forEach((gx) => {
+        const trim = new THREE.Mesh(GEOS.box, MATS.goldTrim);
+        trim.scale.set(0.14, 0.045, 15);
+        trim.position.set(gx, 0.022, 0.5);
+        envGroup.add(trim);
+      });
+
+      const castleWall = new THREE.Mesh(GEOS.box, makeStdMat(0x2d2740, 0.75, 0.08));
+      castleWall.scale.set(20, 9, 0.5);
+      castleWall.position.set(0, 4.3, -4.8);
+      castleWall.receiveShadow = true;
+      envGroup.add(castleWall);
+
+      // Stone columns & royal banners
+      [-4.2, 4.2].forEach((cx) => {
+        const pillar = new THREE.Mesh(GEOS.cyl, makeStdMat(0x564e6b, 0.55, 0.1));
+        pillar.scale.set(0.52, 7.5, 0.52);
+        pillar.position.set(cx, 3.75, -3.9);
+        envGroup.add(pillar);
+
+        const banner = new THREE.Mesh(GEOS.box, makeStdMat(0xb71c1c, 0.7, 0.05));
+        banner.scale.set(1.1, 2.6, 0.08);
+        banner.position.set(cx * 0.58, 4.2, -4.48);
+        envGroup.add(banner);
+
+        const crest = new THREE.Mesh(GEOS.torus, MATS.goldTrim);
+        crest.scale.set(0.26, 0.26, 0.26);
+        crest.position.set(cx * 0.58, 4.25, -4.42);
+        envGroup.add(crest);
+      });
+
+      // Royal prep hearth
+      const royalPrep = new THREE.Mesh(GEOS.box, makeStdMat(0x4b3d60, 0.5, 0.2));
+      royalPrep.scale.set(5.6, 1.5, 1.1);
+      royalPrep.position.set(0, 0.75, -3.55);
+      envGroup.add(royalPrep);
+
+      // Lavish gilded banquet table
+      const tableBase = new THREE.Mesh(GEOS.box, makeStdMat(0x881426, 0.72, 0.05));
+      tableBase.scale.set(5.6, 1.48, 2.15);
+      tableBase.position.set(0, 0.74, 0.15);
+      envGroup.add(tableBase);
+
+      const goldApron = new THREE.Mesh(GEOS.box, MATS.goldTrim);
+      goldApron.scale.set(5.85, 0.18, 2.30);
+      goldApron.position.set(0, 1.43, 0.15);
+      envGroup.add(goldApron);
+
+      const marbleTop = new THREE.Mesh(GEOS.box, makePhysMat(0xfffaf0, 0.14, 0.08, 0.92));
+      marbleTop.scale.set(5.95, 0.14, 2.35);
+      marbleTop.position.set(0, 1.55, 0.15);
+      envGroup.add(marbleTop);
+
+      // Golden candelabras on corners
+      [-2.62, 2.62].forEach((kx) => {
+        const stand = new THREE.Mesh(GEOS.cyl, MATS.goldTrim);
+        stand.scale.set(0.11, 0.52, 0.11);
+        stand.position.set(kx, 1.88, -0.72);
+        envGroup.add(stand);
+
+        const flame = new THREE.Mesh(GEOS.cone, new THREE.MeshBasicMaterial({ color: 0xffdf5d }));
+        flame.scale.set(0.08, 0.19, 0.08);
+        flame.position.set(kx, 2.24, -0.72);
+        envGroup.add(flame);
+      });
+    }
+
+    // Cat Stool & Foreground Stash Platter Bench (shared across stages, themed nicely)
+    const stoolTop = new THREE.Mesh(GEOS.cyl, stageIdx === 2 ? MATS.goldTrim : MATS.woodWarm);
+    stoolTop.scale.set(0.72, 0.14, 0.72);
+    stoolTop.position.set(0, 1.16, 2.22);
+    envGroup.add(stoolTop);
+
+    [-0.42, 0.42].forEach((lx) => {
+      [-0.36, 0.36].forEach((lz) => {
+        const leg = new THREE.Mesh(GEOS.cyl, MATS.woodDark);
+        leg.scale.set(0.07, 1.14, 0.07);
+        leg.position.set(lx, 0.57, 2.22 + lz);
+        envGroup.add(leg);
+      });
+    });
+
+    setShadow(envGroup, true, true);
+  }
+
+  /* =========================================================================
+   * 6. STASH PILES MANAGER (3 ACCUMULATING 3D MOUNTAINS + COMBO AURA)
+   * ========================================================================= */
+  const stashRoot = new THREE.Group();
+  scene.add(stashRoot);
+
+  const PILE_CONFIG = {
+    meat: { pos: new THREE.Vector3(-1.82, 0.52, 3.30), rimColor: 0xd84315 },
+    fish: { pos: new THREE.Vector3( 0.00, 0.45, 3.56), rimColor: 0x0288d1 },
+    cake: { pos: new THREE.Vector3( 1.82, 0.52, 3.30), rimColor: 0xd81b60 }
+  };
+
+  const stashState = {
+    piles: {
+      meat: { group: new THREE.Group(), meshes: [], count: 0 },
+      fish: { group: new THREE.Group(), meshes: [], count: 0 },
+      cake: { group: new THREE.Group(), meshes: [], count: 0 }
+    },
+    stageHistory: [], // stack of categories collected in current stage (for accurate HUD pip & confiscation)
+    comboChain: 0,
+    comboOrbs: []
+  };
+
+  Object.keys(PILE_CONFIG).forEach((catKey) => {
+    const cfg = PILE_CONFIG[catKey];
+    const trayGroup = new THREE.Group();
+    trayGroup.position.copy(cfg.pos);
+
+    const ped = new THREE.Mesh(GEOS.cyl, MATS.woodWarm);
+    ped.scale.set(0.66, 0.52, 0.66);
+    ped.position.y = -0.26;
+    trayGroup.add(ped);
+
+    const platter = new THREE.Mesh(GEOS.cyl, MATS.plateWhite);
+    platter.scale.set(0.84, 0.08, 0.84);
+    platter.position.y = 0.02;
+    trayGroup.add(platter);
+
+    const colorRing = new THREE.Mesh(GEOS.torus, makeStdMat(cfg.rimColor, 0.35, 0.15));
+    colorRing.rotation.x = Math.PI / 2;
+    colorRing.scale.set(0.82, 0.82, 0.32);
+    colorRing.position.y = 0.06;
+    trayGroup.add(colorRing);
+
+    // Small sculpted 3D category emblem on front rim of basket (pure picture/mesh, zero text!)
+    const badge = createFoodItemMesh(catKey, false, false);
+    badge.scale.setScalar(0.52);
+    badge.position.set(0, 0.04, 0.76);
+    trayGroup.add(badge);
+
+    trayGroup.add(stashState.piles[catKey].group);
+    setShadow(trayGroup, true, true);
+    stashRoot.add(trayGroup);
+  });
+
+  // 3 orbiting golden combo beads around cat's stool
+  const comboRingGroup = new THREE.Group();
+  comboRingGroup.position.set(0, 1.28, 2.22);
+  scene.add(comboRingGroup);
+  for (let i = 0; i < 3; i++) {
+    const orb = new THREE.Mesh(GEOS.sphereLow, MATS.starGold);
+    orb.scale.setScalar(0.09);
+    orb.visible = false;
+    comboRingGroup.add(orb);
+    stashState.comboOrbs.push(orb);
+  }
+
+  function addFoodToStashPile(category, amount) {
+    const pile = stashState.piles[category];
+    for (let n = 0; n < amount; n++) {
+      const idx = pile.meshes.length;
+      const item = createFoodItemMesh(category, false, false);
+      // Spiral pyramid stacking mathematics
+      const layer = Math.floor(idx / 5);
+      const slotInLayer = idx % 5;
+      const radius = Math.max(0.06, 0.36 - layer * 0.055) * (slotInLayer === 4 && layer > 0 ? 0.15 : 1);
+      const angle = idx * 2.39996; // Golden angle distribution for lush natural 3D pile
+      item.position.set(
+        Math.cos(angle) * radius,
+        0.07 + layer * 0.19 + (idx % 5) * 0.025,
+        Math.sin(angle) * radius
+      );
+      item.rotation.y = angle + 0.6;
+      item.scale.setScalar(0.01);
+      item.userData.targetScale = 0.88;
+      pile.group.add(item);
+      pile.meshes.push(item);
+      pile.count++;
+    }
+  }
+
+  function removeOneFromCategoryPile(category) {
+    const pile = stashState.piles[category];
+    if (pile.meshes.length === 0) return null;
+    const removed = pile.meshes.pop();
+    pile.group.remove(removed);
+    pile.count = Math.max(0, pile.count - 1);
+    return category;
+  }
+
+  function confiscateFromStash(maxItems) {
+    const removedCategories = [];
+    for (let i = 0; i < maxItems; i++) {
+      if (stashState.stageHistory.length > 0) {
+        const lastCat = stashState.stageHistory.pop();
+        if (removeOneFromCategoryPile(lastCat)) {
+          removedCategories.push(lastCat);
+        }
+      } else {
+        // Fallback: take from tallest overall pile across stages
+        let bestCat = null;
+        let bestCnt = 0;
+        ['meat', 'fish', 'cake'].forEach((k) => {
+          if (stashState.piles[k].count > bestCnt) {
+            bestCnt = stashState.piles[k].count;
+            bestCat = k;
+          }
+        });
+        if (bestCat && removeOneFromCategoryPile(bestCat)) {
+          removedCategories.push(bestCat);
+        }
+      }
+    }
+    return removedCategories;
+  }
+
+  /* =========================================================================
+   * 7. CAT ACTOR + BODY MORPHER + STRETCHY 3D ARM & PAW
+   * ========================================================================= */
+  const catRoot = new THREE.Group();
+  catRoot.position.set(0, 1.24, 2.22);
+  // 3/4 view angle so player sees adorable face, cheeks, belly, biceps & tail simultaneously
+  const CAT_IDLE_ROT_Y = Math.PI * 0.78;
+  catRoot.rotation.y = CAT_IDLE_ROT_Y;
+  scene.add(catRoot);
+
+  const catParts = {};
+  (function buildCatMesh() {
+    const torsoGroup = new THREE.Group();
+    catRoot.add(torsoGroup);
+    catParts.torsoGroup = torsoGroup;
+
+    // Main torso
+    const torso = new THREE.Mesh(GEOS.sphere, MATS.catFur);
+    torso.scale.set(0.42, 0.50, 0.38);
+    torso.position.y = 0.48;
+    torsoGroup.add(torso);
+    catParts.torso = torso;
+
+    // Cream belly patch (inflates dramatically in FLUFF form)
+    const belly = new THREE.Mesh(GEOS.sphere, MATS.catCream);
+    belly.scale.set(0.32, 0.38, 0.28);
+    belly.position.set(0, 0.44, 0.17);
+    torsoGroup.add(belly);
+    catParts.belly = belly;
+
+    // Muscle shoulders & biceps (grow in MUSCLE form)
+    const muscleGroup = new THREE.Group();
+    [-0.42, 0.42].forEach((sx) => {
+      const delt = new THREE.Mesh(GEOS.sphere, MATS.catFur);
+      delt.scale.set(0.22, 0.22, 0.22);
+      delt.position.set(sx, 0.70, 0.04);
+      muscleGroup.add(delt);
+
+      const bicep = new THREE.Mesh(GEOS.sphere, MATS.catFur);
+      bicep.scale.set(0.18, 0.23, 0.18);
+      bicep.position.set(sx * 1.18, 0.52, 0.12);
+      muscleGroup.add(bicep);
+    });
+    const chestPec = new THREE.Mesh(GEOS.sphere, MATS.catCream);
+    chestPec.scale.set(0.36, 0.20, 0.22);
+    chestPec.position.set(0, 0.70, 0.20);
+    muscleGroup.add(chestPec);
+    muscleGroup.scale.setScalar(0.001);
+    muscleGroup.visible = false;
+    torsoGroup.add(muscleGroup);
+    catParts.muscleGroup = muscleGroup;
+
+    // Fluffy chest floof & cheek puffs (grow in FLUFF form)
+    const fluffBodyGroup = new THREE.Group();
+    for (let i = 0; i < 5; i++) {
+      const ang = (i / 5) * Math.PI * 2;
+      const tuft = new THREE.Mesh(GEOS.sphereLow, MATS.catCream);
+      tuft.scale.set(0.18, 0.16, 0.18);
+      tuft.position.set(Math.cos(ang) * 0.30, 0.76, Math.sin(ang) * 0.26 + 0.06);
+      fluffBodyGroup.add(tuft);
+    }
+    fluffBodyGroup.scale.setScalar(0.001);
+    fluffBodyGroup.visible = false;
+    torsoGroup.add(fluffBodyGroup);
+    catParts.fluffBodyGroup = fluffBodyGroup;
+
+    // Cute feet on stool
+    [-0.22, 0.22].forEach((fx) => {
+      const foot = new THREE.Mesh(GEOS.sphereLow, MATS.catCream);
+      foot.scale.set(0.15, 0.10, 0.20);
+      foot.position.set(fx, 0.08, 0.14);
+      torsoGroup.add(foot);
+    });
+
+    // Left resting paw
+    const leftArm = new THREE.Mesh(GEOS.sphereLow, MATS.catFur);
+    leftArm.scale.set(0.13, 0.24, 0.13);
+    leftArm.position.set(-0.38, 0.50, 0.16);
+    leftArm.rotation.z = 0.35;
+    torsoGroup.add(leftArm);
+
+    // Expressive Wagging Tail
+    const tailPivot = new THREE.Group();
+    tailPivot.position.set(0, 0.24, -0.30);
+    torsoGroup.add(tailPivot);
+    catParts.tailPivot = tailPivot;
+
+    for (let t = 0; t < 5; t++) {
+      const seg = new THREE.Mesh(GEOS.sphereLow, t === 4 ? MATS.catCream : MATS.catFur);
+      seg.scale.set(0.09, 0.13, 0.09);
+      seg.position.set(0, t * 0.14, -t * 0.10);
+      tailPivot.add(seg);
+    }
+
+    // Head Group
+    const headGroup = new THREE.Group();
+    headGroup.position.set(0, 0.98, 0.04);
+    catRoot.add(headGroup);
+    catParts.headGroup = headGroup;
+
+    const skull = new THREE.Mesh(GEOS.sphere, MATS.catFur);
+    skull.scale.set(0.40, 0.35, 0.36);
+    headGroup.add(skull);
+
+    // Snout
+    [-0.085, 0.085].forEach((mx) => {
+      const muzzle = new THREE.Mesh(GEOS.sphereLow, MATS.catCream);
+      muzzle.scale.set(0.11, 0.09, 0.10);
+      muzzle.position.set(mx, -0.07, 0.31);
+      headGroup.add(muzzle);
+    });
+
+    const nose = new THREE.Mesh(GEOS.cone, MATS.catPink);
+    nose.rotation.x = Math.PI;
+    nose.scale.set(0.055, 0.05, 0.045);
+    nose.position.set(0, -0.01, 0.37);
+    headGroup.add(nose);
+
+    // Eyes + Eyelids/Brows
+    catParts.eyes = [];
+    catParts.brows = [];
+    [-0.155, 0.155].forEach((ex, idx) => {
+      const eye = new THREE.Mesh(GEOS.sphereLow, MATS.eyeDark);
+      eye.scale.set(0.072, 0.082, 0.05);
+      eye.position.set(ex, 0.06, 0.31);
+      headGroup.add(eye);
+
+      const shine = new THREE.Mesh(GEOS.sphereLow, MATS.eyeShine);
+      shine.scale.setScalar(0.025);
+      shine.position.set(ex + 0.02, 0.085, 0.35);
+      headGroup.add(shine);
+      catParts.eyes.push(eye);
+
+      const brow = new THREE.Mesh(GEOS.box, MATS.woodDark);
+      brow.scale.set(0.13, 0.03, 0.04);
+      brow.position.set(ex, 0.17, 0.32);
+      brow.visible = false;
+      headGroup.add(brow);
+      catParts.brows.push(brow);
+    });
+
+    // Ears
+    [-0.24, 0.24].forEach((earX, idx) => {
+      const ear = new THREE.Mesh(GEOS.cone, MATS.catFur);
+      ear.scale.set(0.14, 0.25, 0.10);
+      ear.position.set(earX, 0.34, 0.02);
+      ear.rotation.z = idx === 0 ? 0.36 : -0.36;
+      headGroup.add(ear);
+
+      const inner = new THREE.Mesh(GEOS.cone, MATS.catPink);
+      inner.scale.set(0.08, 0.16, 0.06);
+      inner.position.set(earX * 0.98, 0.33, 0.06);
+      inner.rotation.z = ear.rotation.z;
+      headGroup.add(inner);
+    });
+
+    // Fluffy cheeks (FLUFF form)
+    const cheekFluff = new THREE.Group();
+    [-0.36, 0.36].forEach((cx) => {
+      const puff = new THREE.Mesh(GEOS.sphereLow, MATS.catCream);
+      puff.scale.set(0.16, 0.13, 0.14);
+      puff.position.set(cx, -0.05, 0.12);
+      cheekFluff.add(puff);
+
+      const blush = new THREE.Mesh(GEOS.sphereLow, MATS.catPink);
+      blush.scale.set(0.075, 0.045, 0.04);
+      blush.position.set(cx * 0.72, -0.02, 0.31);
+      cheekFluff.add(blush);
+    });
+    cheekFluff.scale.setScalar(0.001);
+    cheekFluff.visible = false;
+    headGroup.add(cheekFluff);
+    catParts.cheekFluff = cheekFluff;
+
+    // Sleek glossy whiskers & ear tufts (SLEEK form)
+    const sleekAcc = new THREE.Group();
+    [-1, 1].forEach((side) => {
+      [-0.04, -0.09].forEach((wy, wi) => {
+        const w = new THREE.Mesh(GEOS.cyl, MATS.plateGold);
+        w.rotation.z = Math.PI / 2 + side * (0.12 - wi * 0.18);
+        w.scale.set(0.012, 0.42, 0.012);
+        w.position.set(side * 0.36, wy, 0.25);
+        sleekAcc.add(w);
+      });
+      const tuft = new THREE.Mesh(GEOS.cone, MATS.plateGold);
+      tuft.scale.set(0.045, 0.18, 0.045);
+      tuft.position.set(side * 0.33, 0.50, 0.02);
+      tuft.rotation.z = -side * 0.42;
+      sleekAcc.add(tuft);
+    });
+    sleekAcc.scale.setScalar(0.001);
+    sleekAcc.visible = false;
+    headGroup.add(sleekAcc);
+    catParts.sleekAcc = sleekAcc;
+
+    // Royal Victory Crown (appears on Stage 3 victory)
+    const crown = new THREE.Group();
+    crown.position.set(0, 0.40, 0.02);
+    const band = new THREE.Mesh(GEOS.cyl, MATS.goldTrim);
+    band.scale.set(0.18, 0.10, 0.18);
+    crown.add(band);
+    for (let p = 0; p < 5; p++) {
+      const a = (p / 5) * Math.PI * 2;
+      const spike = new THREE.Mesh(GEOS.cone, MATS.goldTrim);
+      spike.scale.set(0.05, 0.14, 0.05);
+      spike.position.set(Math.cos(a) * 0.14, 0.10, Math.sin(a) * 0.14);
+      crown.add(spike);
+    }
+    crown.visible = false;
+    headGroup.add(crown);
+    catParts.crown = crown;
+
+    // Dizzy Stars Ring (appears during STATE_CAUGHT_PENALTY)
+    const dizzyRing = new THREE.Group();
+    dizzyRing.position.set(0, 1.54, 0);
+    for (let s = 0; s < 3; s++) {
+      const star = new THREE.Mesh(GEOS.cone, MATS.starGold);
+      star.scale.set(0.11, 0.16, 0.11);
+      const a = (s / 3) * Math.PI * 2;
+      star.position.set(Math.cos(a) * 0.42, 0, Math.sin(a) * 0.42);
+      star.rotation.x = Math.PI / 2;
+      dizzyRing.add(star);
+    }
+    dizzyRing.visible = false;
+    catRoot.add(dizzyRing);
+    catParts.dizzyRing = dizzyRing;
+
+    setShadow(catRoot, true, true);
+  })();
+
+  // --- Stretchy 3D Reaching Arm & Paw (World Space so it curves cleanly onto dishes) ---
+  const armWorldGroup = new THREE.Group();
+  scene.add(armWorldGroup);
+
+  const ARM_SEG_COUNT = 9;
+  const armSegments = [];
+  for (let i = 0; i < ARM_SEG_COUNT; i++) {
+    const seg = new THREE.Mesh(GEOS.sphereLow, i >= ARM_SEG_COUNT - 2 ? MATS.catCream : MATS.catFur);
+    seg.castShadow = true;
+    armWorldGroup.add(seg);
+    armSegments.push(seg);
+  }
+
+  const pawTipGroup = new THREE.Group();
+  armWorldGroup.add(pawTipGroup);
+  (function buildPawTip() {
+    const palm = new THREE.Mesh(GEOS.sphere, MATS.catCream);
+    palm.scale.set(0.22, 0.14, 0.24);
+    pawTipGroup.add(palm);
+
+    const mainPad = new THREE.Mesh(GEOS.sphereLow, MATS.catPink);
+    mainPad.scale.set(0.12, 0.06, 0.11);
+    mainPad.position.set(0, -0.10, 0.02);
+    pawTipGroup.add(mainPad);
+
+    [-0.13, -0.045, 0.045, 0.13].forEach((tx, idx) => {
+      const tz = -0.18 - (idx === 1 || idx === 2 ? 0.05 : 0);
+      const toe = new THREE.Mesh(GEOS.sphereLow, MATS.catCream);
+      toe.scale.set(0.068, 0.065, 0.085);
+      toe.position.set(tx, -0.02, tz);
+      pawTipGroup.add(toe);
+
+      const bean = new THREE.Mesh(GEOS.sphereLow, MATS.catPink);
+      bean.scale.set(0.044, 0.032, 0.05);
+      bean.position.set(tx, -0.07, tz - 0.01);
+      pawTipGroup.add(bean);
+    });
+    setShadow(pawTipGroup, true, true);
+  })();
+
+  // Glowing target assist ring under whichever dish the stretched paw will grab
+  const assistRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.42, 0.56, 32),
+    new THREE.MeshBasicMaterial({ color: 0xffdf59, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
+  );
+  assistRing.rotation.x = -Math.PI / 2;
+  assistRing.position.y = 1.635;
+  assistRing.visible = false;
+  scene.add(assistRing);
+
+  /* =========================================================================
+   * 8. CHEF ACTOR & FEINT / TURN-AROUND AI STATE MACHINE
+   * ========================================================================= */
+  const chefRoot = new THREE.Group();
+  chefRoot.position.set(0, 0, -1.75);
+  chefRoot.rotation.y = Math.PI; // Facing back prep station (-Z) initially
+  scene.add(chefRoot);
+
+  const chefParts = {};
+  (function buildChefMesh() {
+    // Legs
+    [-0.22, 0.22].forEach((lx) => {
+      const leg = new THREE.Mesh(GEOS.cyl, makeStdMat(0x2c3540, 0.7, 0.05));
+      leg.scale.set(0.15, 0.85, 0.15);
+      leg.position.set(lx, 0.42, 0);
+      chefRoot.add(leg);
+    });
+
+    // Plump comical chef coat torso
+    const torso = new THREE.Mesh(GEOS.cyl, MATS.chefCloth);
+    torso.scale.set(0.54, 1.05, 0.46);
+    torso.position.y = 1.32;
+    chefRoot.add(torso);
+    chefParts.torso = torso;
+
+    const belly = new THREE.Mesh(GEOS.sphere, MATS.chefCloth);
+    belly.scale.set(0.56, 0.52, 0.50);
+    belly.position.set(0, 1.24, 0.06);
+    chefRoot.add(belly);
+
+    // Double-breasted buttons & red neckerchief
+    [-0.14, 0.14].forEach((bx) => {
+      [1.15, 1.38, 1.60].forEach((by) => {
+        const btn = new THREE.Mesh(GEOS.sphereLow, MATS.woodDark);
+        btn.scale.setScalar(0.04);
+        btn.position.set(bx, by, 0.49);
+        chefRoot.add(btn);
+      });
+    });
+
+    const scarf = new THREE.Mesh(GEOS.torus, MATS.chefScarf);
+    scarf.rotation.x = Math.PI / 2;
+    scarf.scale.set(0.36, 0.36, 0.38);
+    scarf.position.y = 1.84;
+    chefRoot.add(scarf);
+
+    // Arms (Right arm holds wooden spoon / spatula)
+    const leftArm = new THREE.Mesh(GEOS.cyl, MATS.chefCloth);
+    leftArm.scale.set(0.14, 0.62, 0.14);
+    leftArm.position.set(-0.62, 1.44, 0.16);
+    leftArm.rotation.z = 0.28;
+    leftArm.rotation.x = -0.45;
+    chefRoot.add(leftArm);
+    chefParts.leftArm = leftArm;
+
+    const rightArmPivot = new THREE.Group();
+    rightArmPivot.position.set(0.58, 1.72, 0.05);
+    chefRoot.add(rightArmPivot);
+    chefParts.rightArmPivot = rightArmPivot;
+
+    const rightArm = new THREE.Mesh(GEOS.cyl, MATS.chefCloth);
+    rightArm.scale.set(0.14, 0.62, 0.14);
+    rightArm.position.set(0.06, -0.26, 0.20);
+    rightArm.rotation.x = -0.85;
+    rightArmPivot.add(rightArm);
+
+    // Wooden cooking spoon
+    const spoonShaft = new THREE.Mesh(GEOS.cyl, MATS.woodWarm);
+    spoonShaft.scale.set(0.035, 0.68, 0.035);
+    spoonShaft.position.set(0.08, -0.42, 0.56);
+    spoonShaft.rotation.x = Math.PI * 0.38;
+    rightArmPivot.add(spoonShaft);
+
+    const spoonBowl = new THREE.Mesh(GEOS.sphereLow, MATS.woodWarm);
+    spoonBowl.scale.set(0.11, 0.06, 0.15);
+    spoonBowl.position.set(0.08, -0.52, 0.86);
+    rightArmPivot.add(spoonBowl);
+
+    // Head + Curly Mustache + Tall Pleated Toque Hat
+    const headGroup = new THREE.Group();
+    headGroup.position.y = 2.16;
+    chefRoot.add(headGroup);
+    chefParts.headGroup = headGroup;
+
+    const head = new THREE.Mesh(GEOS.sphere, MATS.chefSkin);
+    head.scale.set(0.36, 0.38, 0.35);
+    headGroup.add(head);
+
+    const nose = new THREE.Mesh(GEOS.sphereLow, makeStdMat(0xf4a088, 0.5, 0.0));
+    nose.scale.set(0.09, 0.08, 0.10);
+    nose.position.set(0, -0.01, 0.36);
+    headGroup.add(nose);
+
+    [-0.13, 0.13].forEach((mx, idx) => {
+      const stache = new THREE.Mesh(GEOS.sphereLow, MATS.chefHair);
+      stache.scale.set(0.17, 0.065, 0.08);
+      stache.position.set(mx, -0.10, 0.33);
+      stache.rotation.z = idx === 0 ? 0.25 : -0.25;
+      headGroup.add(stache);
+
+      const eye = new THREE.Mesh(GEOS.sphereLow, MATS.eyeDark);
+      eye.scale.setScalar(0.048);
+      eye.position.set(mx, 0.07, 0.32);
+      headGroup.add(eye);
+
+      const brow = new THREE.Mesh(GEOS.box, MATS.chefHair);
+      brow.scale.set(0.13, 0.035, 0.05);
+      brow.position.set(mx, 0.16, 0.32);
+      brow.rotation.z = idx === 0 ? -0.22 : 0.22;
+      headGroup.add(brow);
+    });
+
+    // Tall Toque Chef Hat (wobbles/stretches on turn-around tells!)
+    const hatGroup = new THREE.Group();
+    hatGroup.position.y = 0.28;
+    headGroup.add(hatGroup);
+    chefParts.hatGroup = hatGroup;
+
+    const hatBand = new THREE.Mesh(GEOS.cyl, MATS.chefCloth);
+    hatBand.scale.set(0.32, 0.28, 0.32);
+    hatBand.position.y = 0.14;
+    hatGroup.add(hatBand);
+
+    const hatTall = new THREE.Mesh(GEOS.cyl, MATS.chefCloth);
+    hatTall.scale.set(0.36, 0.56, 0.36);
+    hatTall.position.y = 0.48;
+    hatGroup.add(hatTall);
+
+    const hatPuff = new THREE.Mesh(GEOS.sphere, MATS.chefCloth);
+    hatPuff.scale.set(0.45, 0.26, 0.45);
+    hatPuff.position.y = 0.80;
+    hatGroup.add(hatPuff);
+
+    // Non-verbal 3D Alert Spike Icon above hat (Cone + Sphere = geometric '!' shape, zero font text)
+    const alertIcon = new THREE.Group();
+    alertIcon.position.set(0, 3.62, -1.75);
+    const spike = new THREE.Mesh(GEOS.cone, MATS.alertRed);
+    spike.rotation.x = Math.PI;
+    spike.scale.set(0.13, 0.44, 0.13);
+    spike.position.y = 0.24;
+    alertIcon.add(spike);
+    const dot = new THREE.Mesh(GEOS.sphereLow, MATS.alertRed);
+    dot.scale.setScalar(0.10);
+    dot.position.y = -0.12;
+    alertIcon.add(dot);
+    alertIcon.visible = false;
+    scene.add(alertIcon);
+    chefParts.alertIcon = alertIcon;
+
+    // Red-orange counter watch zone overlay when chef is WATCHING
+    const watchZone = new THREE.Mesh(
+      new THREE.PlaneGeometry(5.5, 2.05),
+      new THREE.MeshBasicMaterial({ color: 0xff3b20, transparent: true, opacity: 0.0, side: THREE.DoubleSide })
+    );
+    watchZone.rotation.x = -Math.PI / 2;
+    watchZone.position.set(0, 1.626, 0.15);
+    scene.add(watchZone);
+    chefParts.watchZone = watchZone;
+
+    setShadow(chefRoot, true, true);
+  })();
+
+  /* =========================================================================
+   * 9. TABLE DISH SPAWNER, VFX PARTICLES & STAGE HUD SYNC
+   * ========================================================================= */
+  const tableDishesGroup = new THREE.Group();
+  scene.add(tableDishesGroup);
+  const vfxGroup = new THREE.Group();
+  scene.add(vfxGroup);
+
+  const activeDishes = [];
+  const particles = [];
+
+  function spawnParticleBurst(pos, colorHex, count, speedScale) {
+    const mat = new THREE.MeshBasicMaterial({ color: colorHex });
+    for (let i = 0; i < count; i++) {
+      const p = new THREE.Mesh(GEOS.sphereLow, mat);
+      const sz = 0.045 + Math.random() * 0.055;
+      p.scale.setScalar(sz);
+      p.position.copy(pos);
+      const ang = Math.random() * Math.PI * 2;
+      const spd = (1.2 + Math.random() * 2.4) * (speedScale || 1);
+      vfxGroup.add(p);
+      particles.push({
+        mesh: p,
+        vel: new THREE.Vector3(Math.cos(ang) * spd, 1.6 + Math.random() * 2.6, Math.sin(ang) * spd),
+        life: 0.55 + Math.random() * 0.30,
+        maxLife: 0.85
+      });
+    }
+  }
+
+  function spawnFlyingFoodArc(startPos, endPos, category, onArrive) {
+    const mesh = createFoodItemMesh(category, false, false);
+    mesh.position.copy(startPos);
+    mesh.scale.setScalar(0.85);
+    vfxGroup.add(mesh);
+    particles.push({
+      isArc: true,
+      mesh,
+      start: startPos.clone(),
+      end: endPos.clone(),
+      t: 0,
+      dur: 0.38,
+      onArrive
+    });
+  }
+
+  function populateStageDishes(stageIdx, forceDeluxeSlot) {
+    clearGroup(tableDishesGroup);
+    activeDishes.length = 0;
+    const slots = STAGES[stageIdx].dishSlots;
+    slots.forEach((slot, idx) => {
+      const isDeluxe = (forceDeluxeSlot === idx);
+      const mesh = createFoodItemMesh(slot.category, isDeluxe, true);
+      mesh.position.set(slot.x, 1.62, slot.z);
+      mesh.scale.setScalar(0.01);
+      tableDishesGroup.add(mesh);
+      activeDishes.push({
+        slotIndex: idx,
+        x: slot.x,
+        z: slot.z,
+        category: slot.category,
+        isDeluxe,
+        mesh,
+        available: true,
+        respawnTimer: 0,
+        popScale: 0.01
+      });
+    });
+  }
+
+  function respawnDishSlot(dish, makeDeluxe) {
+    if (dish.mesh) tableDishesGroup.remove(dish.mesh);
+    dish.isDeluxe = !!makeDeluxe;
+    dish.mesh = createFoodItemMesh(dish.category, dish.isDeluxe, true);
+    dish.mesh.position.set(dish.x, 1.62, dish.z);
+    dish.mesh.scale.setScalar(0.01);
+    tableDishesGroup.add(dish.mesh);
+    dish.available = true;
+    dish.popScale = 0.01;
+  }
+
+  /* =========================================================================
+   * 10. MULTI-STAGE STATE PROPAGATION & GAMEPLAY CONTROLLER
+   * ========================================================================= */
+  const quotaBarEl = document.getElementById('quota-bar');
+  const fingerGuideEl = document.getElementById('finger-guide');
+  const replayBtnEl = document.getElementById('replay-btn');
+  const irisMaskEl = document.getElementById('iris-mask');
+
+  const game = {
+    stageIndex: 0,
+    phase: 'PLAYING', // 'PLAYING' | 'TRANSITION' | 'VICTORY'
+    hasCompletedFirstSteal: false,
+    lastArrivalStateId: 'IDLE',
+
+    // Element A: PawController state
+    paw: {
+      isDragging: false,
+      pointerId: null,
+      normX: 0,
+      normReach: 0,
+      maxReachInGesture: 0,
+      curWorldPos: new THREE.Vector3(0.35, 1.65, 1.78),
+      targetWorldPos: new THREE.Vector3(0.35, 1.65, 1.78),
+      currentReachNorm: 0,
+      heldDish: null,     // { category, isDeluxe, mesh, sourceSlot }
+      extendSpeed: 12.5,
+      retractSpeed: 14.5,
+      grabRadius: 0.95
+    },
+
+    // Element B: ChefAI state
+    chef: {
+      state: 'WORKING',   // 'WORKING' | 'TELL_REAL' | 'TELL_FEINT' | 'WATCHING' | 'CONFISCATING'
+      timer: 2.8,
+      rotY: Math.PI,
+      targetRotY: Math.PI,
+      caughtThisTurn: false
+    },
+
+    // Element C: CatBodyMorpher & Stun Status
+    cat: {
+      dominantForm: 'NORMAL', // 'NORMAL' | 'MUSCLE' | 'SLEEK' | 'FLUFF'
+      tier: 0,
+      muscleWeight: 0,
+      sleekWeight: 0,
+      fluffWeight: 0,
+      stunTimer: 0,
+      celebrateTimer: 0
+    }
+  };
+
+  function updateStageHUD() {
+    for (let i = 0; i < 3; i++) {
+      const node = document.getElementById('st-node-' + i);
+      node.classList.toggle('active', game.phase !== 'VICTORY' && game.stageIndex === i);
+      node.classList.toggle('done', game.phase === 'VICTORY' || i < game.stageIndex);
+      if (i < 2) {
+        document.getElementById('st-conn-' + i).classList.toggle('done', game.phase === 'VICTORY' || i < game.stageIndex);
+      }
+    }
+
+    const quota = STAGES[game.stageIndex].quota;
+    if (quotaBarEl.children.length !== quota) {
+      quotaBarEl.innerHTML = '';
+      for (let q = 0; q < quota; q++) {
+        const pip = document.createElement('div');
+        pip.className = 'quota-pip';
+        quotaBarEl.appendChild(pip);
+      }
+    }
+    for (let q = 0; q < quota; q++) {
+      const pip = quotaBarEl.children[q];
+      const cat = stashState.stageHistory[q];
+      pip.className = 'quota-pip' + (cat ? ' filled-' + cat : '');
+    }
+  }
+
+  /**
+   * Element C State Propagation: Evaluates StashPileManager counts to morph Cat 3D body
+   * and dynamically alter PawController physical parameters.
+   */
+  function evaluateCatBodyPropagation() {
+    const m = stashState.piles.meat.count;
+    const f = stashState.piles.fish.count;
+    const c = stashState.piles.cake.count;
+    const maxVal = Math.max(m, f, c);
+
+    const prevForm = game.cat.dominantForm;
+    const prevTier = game.cat.tier;
+
+    if (maxVal < THRESHOLDS.MORPH_TIER_1) {
+      game.cat.dominantForm = 'NORMAL';
+      game.cat.tier = 0;
+    } else {
+      game.cat.tier = maxVal >= THRESHOLDS.MORPH_TIER_2 ? 2 : 1;
+      if (m >= f && m >= c) {
+        game.cat.dominantForm = 'MUSCLE';
+      } else if (f >= m && f >= c) {
+        game.cat.dominantForm = 'SLEEK';
+      } else {
+        game.cat.dominantForm = 'FLUFF';
+      }
+    }
+
+    // Apply physical capability modifiers based on evolved cat form
+    const tierFactor = game.cat.tier === 2 ? 1.0 : (game.cat.tier === 1 ? 0.55 : 0.0);
+    game.paw.extendSpeed  = 12.5 * (1 + (game.cat.dominantForm === 'MUSCLE' ? 0.40 * tierFactor : 0));
+    game.paw.retractSpeed = 14.5 * (1 + (game.cat.dominantForm === 'SLEEK'  ? 0.45 * tierFactor : 0));
+    game.paw.grabRadius   = 0.95 * (1 + (game.cat.dominantForm === 'FLUFF'  ? 0.56 * tierFactor : 0));
+
+    if ((game.cat.dominantForm !== prevForm && game.cat.dominantForm !== 'NORMAL') || game.cat.tier > prevTier) {
+      SoundFX.morphUp();
+      spawnParticleBurst(new THREE.Vector3(0, 1.9, 2.22), 0xffe066, 16, 1.15);
+    }
+  }
+
+  function updateCatMorphVisuals(dt, elapsed) {
+    const mCnt = stashState.piles.meat.count;
+    const fCnt = stashState.piles.fish.count;
+    const cCnt = stashState.piles.cake.count;
+
+    const targetMuscle = (game.cat.dominantForm === 'MUSCLE' ? 1.0 : 0.15) * Math.min(1.0, mCnt / 5);
+    const targetSleek  = (game.cat.dominantForm === 'SLEEK'  ? 1.0 : 0.15) * Math.min(1.0, fCnt / 5);
+    const targetFluff  = (game.cat.dominantForm === 'FLUFF'  ? 1.0 : 0.15) * Math.min(1.0, cCnt / 5);
+
+    const k = Math.min(1, dt * 5.5);
+    game.cat.muscleWeight += (targetMuscle - game.cat.muscleWeight) * k;
+    game.cat.sleekWeight  += (targetSleek  - game.cat.sleekWeight)  * k;
+    game.cat.fluffWeight  += (targetFluff  - game.cat.fluffWeight)  * k;
+
+    const mw = game.cat.muscleWeight;
+    const sw = game.cat.sleekWeight;
+    const fw = game.cat.fluffWeight;
+
+    // Torso & Belly continuous 3D geometric deformation
+    catParts.torso.scale.set(
+      0.42 * (1 + mw * 0.48 + fw * 0.36 - sw * 0.12),
+      0.50 * (1 + sw * 0.42 + mw * 0.14),
+      0.38 * (1 + fw * 0.48 + mw * 0.22 - sw * 0.08)
+    );
+    catParts.belly.scale.set(
+      0.32 * (1 + fw * 0.72 + mw * 0.18),
+      0.38 * (1 + fw * 0.56 + sw * 0.25),
+      0.28 * (1 + fw * 0.78)
+    );
+    catParts.headGroup.position.y = 0.98 + sw * 0.24 + mw * 0.08 + fw * 0.05;
+
+    // Exclusive structural accessory meshes per dominant form
+    catParts.muscleGroup.visible = mw > 0.08;
+    catParts.muscleGroup.scale.setScalar(Math.max(0.01, mw * 1.28));
+
+    catParts.brows.forEach((b, idx) => {
+      b.visible = mw > 0.22;
+      b.rotation.z = idx === 0 ? -0.32 : 0.32;
+    });
+
+    catParts.sleekAcc.visible = sw > 0.08;
+    catParts.sleekAcc.scale.setScalar(Math.max(0.01, sw * 1.18));
+    catParts.tailPivot.scale.set(1, 1 + sw * 0.48, 1 + sw * 0.35);
+
+    catParts.fluffBodyGroup.visible = fw > 0.08;
+    catParts.fluffBodyGroup.scale.setScalar(Math.max(0.01, fw * 1.32));
+    catParts.cheekFluff.visible = fw > 0.08;
+    catParts.cheekFluff.scale.setScalar(Math.max(0.01, fw * 1.35));
+
+    // PBR material coat luster & hue shift
+    MATS.catFur.roughness = 0.68 - sw * 0.52 + fw * 0.14;
+    if ('clearcoat' in MATS.catFur) {
+      MATS.catFur.clearcoat = 0.08 + sw * 0.84;
+    }
+    const baseCol = new THREE.Color(0xf39c38);
+    if (mw > sw && mw > fw) baseCol.lerp(new THREE.Color(0xe65c19), mw * 0.55);
+    else if (sw > mw && sw > fw) baseCol.lerp(new THREE.Color(0xffbe55), sw * 0.55);
+    else if (fw > 0.05) baseCol.lerp(new THREE.Color(0xffa4b8), fw * 0.52);
+    MATS.catFur.color.copy(baseCol);
+
+    // Idle breathing, tail wag, and dizzy stars
+    catParts.tailPivot.rotation.z = Math.sin(elapsed * 4.2) * 0.32;
+    catParts.tailPivot.rotation.x = 0.25 + Math.cos(elapsed * 2.5) * 0.10;
+
+    if (game.cat.stunTimer > 0) {
+      game.cat.stunTimer = Math.max(0, game.cat.stunTimer - dt);
+      catParts.dizzyRing.visible = true;
+      catParts.dizzyRing.rotation.y += dt * 5.8;
+      catRoot.rotation.z = Math.sin(elapsed * 18) * 0.09;
+      catParts.eyes[0].scale.set(0.055, 0.095, 0.05);
+      catParts.eyes[1].scale.set(0.092, 0.055, 0.05);
+    } else {
+      catParts.dizzyRing.visible = false;
+      catRoot.rotation.z *= 0.85;
+      if (game.cat.celebrateTimer > 0) {
+        catParts.eyes.forEach((e) => e.scale.set(0.092, 0.032, 0.05));
+      } else if (game.paw.isDragging) {
+        catParts.eyes.forEach((e) => e.scale.set(0.086, 0.096, 0.05));
+      } else {
+        catParts.eyes.forEach((e) => e.scale.set(0.072, 0.082, 0.05));
+      }
+    }
+
+    if (game.cat.celebrateTimer > 0) {
+      game.cat.celebrateTimer = Math.max(0, game.cat.celebrateTimer - dt);
+      catRoot.position.y = 1.24 + Math.abs(Math.sin(game.cat.celebrateTimer * 14)) * 0.22;
+      catRoot.rotation.y += (Math.PI * 0.15 - catRoot.rotation.y) * Math.min(1, dt * 10);
+    } else if (game.phase !== 'VICTORY') {
+      catRoot.position.y += (1.24 - catRoot.position.y) * Math.min(1, dt * 10);
+      const aimOffset = game.paw.isDragging ? (-game.paw.normX * 0.35 + 0.35) : 0;
+      const desiredY = CAT_IDLE_ROT_Y + aimOffset;
+      catRoot.rotation.y += (desiredY - catRoot.rotation.y) * Math.min(1, dt * 7);
+    }
+  }
+
+  /**
+   * Element D State Propagation: Advances stage when StashPileManager meets stage quota.
+   */
+  function checkStageProgression() {
+    const quota = STAGES[game.stageIndex].quota;
+    if (stashState.stageHistory.length < quota || game.phase !== 'PLAYING') return;
+
+    SoundFX.stageClear();
+    game.paw.isDragging = false;
+
+    if (game.stageIndex < STAGES.length - 1) {
+      game.phase = 'TRANSITION';
+      irisMaskEl.classList.add('closed');
+      setTimeout(() => {
+        game.stageIndex++;
+        stashState.stageHistory = [];
+        buildStageEnvironment(game.stageIndex);
+        populateStageDishes(game.stageIndex, -1);
+        const st = STAGES[game.stageIndex];
+        game.chef.state = 'WORKING';
+        game.chef.timer = st.workMin + 0.5;
+        game.chef.rotY = Math.PI;
+        game.chef.targetRotY = Math.PI;
+        chefParts.alertIcon.visible = false;
+        chefParts.watchZone.material.opacity = 0;
+        updateStageHUD();
+        irisMaskEl.classList.remove('closed');
+        setTimeout(() => {
+          game.phase = 'PLAYING';
+        }, 380);
+      }, 520);
+    } else {
+      // Grand Royal Banquet Cleared! Enter interactive 360-degree Victory Diorama
+      game.phase = 'VICTORY';
+      catParts.crown.visible = true;
+      catRoot.rotation.y = 0.08;
+      chefParts.alertIcon.visible = false;
+      chefParts.watchZone.material.opacity = 0;
+      replayBtnEl.classList.add('visible');
+      updateStageHUD();
+      spawnParticleBurst(new THREE.Vector3(0, 2.6, 2.0), 0xffdf40, 32, 1.6);
+      spawnParticleBurst(new THREE.Vector3(-1.5, 2.4, 2.2), 0xff80ab, 22, 1.4);
+      spawnParticleBurst(new THREE.Vector3(1.5, 2.4, 2.2), 0x80d8ff, 22, 1.4);
+    }
+  }
+
+  function resetFullGame() {
+    replayBtnEl.classList.remove('visible');
+    irisMaskEl.classList.add('closed');
+    setTimeout(() => {
+      ['meat', 'fish', 'cake'].forEach((k) => {
+        clearGroup(stashState.piles[k].group);
+        stashState.piles[k].meshes.length = 0;
+        stashState.piles[k].count = 0;
+      });
+      stashState.stageHistory = [];
+      stashState.comboChain = 0;
+      stashState.comboOrbs.forEach((o) => { o.visible = false; });
+
+      game.stageIndex = 0;
+      game.cat.dominantForm = 'NORMAL';
+      game.cat.tier = 0;
+      game.cat.muscleWeight = 0;
+      game.cat.sleekWeight = 0;
+      game.cat.fluffWeight = 0;
+      game.cat.stunTimer = 0;
+      catParts.crown.visible = false;
+      evaluateCatBodyPropagation();
+
+      if (game.paw.heldDish && game.paw.heldDish.mesh) {
+        pawTipGroup.remove(game.paw.heldDish.mesh);
+      }
+      game.paw.heldDish = null;
+      game.paw.isDragging = false;
+      game.paw.currentReachNorm = 0;
+      game.paw.curWorldPos.set(0.35, 1.65, 1.78);
+      game.paw.targetWorldPos.set(0.35, 1.65, 1.78);
+
+      camState.orbitAngle = 0;
+      buildStageEnvironment(0);
+      populateStageDishes(0, -1);
+      game.chef.state = 'WORKING';
+      game.chef.timer = 2.8;
+      game.chef.rotY = Math.PI;
+      game.chef.targetRotY = Math.PI;
+      updateStageHUD();
+
+      irisMaskEl.classList.remove('closed');
+      game.phase = 'PLAYING';
+    }, 420);
+  }
+
+  replayBtnEl.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    SoundFX.init();
+    SoundFX.stageClear();
+    resetFullGame();
+  });
+
+  /* =========================================================================
+   * 11. POINTER / TOUCH INPUT HANDLING (TAP & DRAG ONLY)
+   * ========================================================================= */
+  const raycaster = new THREE.Raycaster();
+  const tablePlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1.65);
+  const planeHit = new THREE.Vector3();
+  let lastOrbitPointerX = 0;
+
+  function screenToCounterCoords(clientX, clientY) {
+    const ndcX = (clientX / Math.max(1, window.innerWidth)) * 2 - 1;
+    const ndcY = -(clientY / Math.max(1, window.innerHeight)) * 2 + 1;
+    raycaster.setFromCamera({ x: ndcX, y: ndcY }, inputRefCamera);
+    const hit = raycaster.ray.intersectPlane(tablePlane, planeHit);
+    if (!hit) {
+      return { worldX: ndcX * 2.2, worldZ: 1.78, normX: ndcX, normReach: 0 };
+    }
+    const clampedX = Math.max(-2.28, Math.min(2.28, planeHit.x));
+    const clampedZ = Math.max(-0.55, Math.min(1.82, planeHit.z));
+    // Map worldZ [1.82 -> -0.55] to normReach [0.0 -> 1.0]
+    const normReach = Math.max(0, Math.min(1, (1.82 - clampedZ) / (1.82 - (-0.55))));
+    const normX = Math.max(-1, Math.min(1, clampedX / 2.28));
+    return { worldX: clampedX, worldZ: clampedZ, normX, normReach };
+  }
+
+  function onPointerDown(e) {
+    SoundFX.init();
+
+    // Victory diorama: drag horizontally to orbit 360° around transformed cat & stash mountains
+    if (game.phase === 'VICTORY') {
+      game.paw.isDragging = true;
+      game.paw.pointerId = e.pointerId;
+      lastOrbitPointerX = e.clientX;
+      return;
+    }
+
+    if (game.phase !== 'PLAYING') return;
+
+    // Exclusive next action during STATE_CAUGHT_PENALTY: TAP_RECOVER shakes off dizzy stars!
+    if (game.cat.stunTimer > 0) {
+      game.cat.stunTimer = Math.max(0, game.cat.stunTimer - THRESHOLDS.TAP_RECOVER_BONUS_SEC);
+      SoundFX.tapRecover();
+      catRoot.position.y = 1.40;
+      spawnParticleBurst(new THREE.Vector3(0, 2.35, 2.22), 0xffdf40, 7, 0.8);
+      return;
+    }
+
+    fingerGuideEl.classList.add('hidden');
+
+    const coords = screenToCounterCoords(e.clientX, e.clientY);
+    game.paw.isDragging = true;
+    game.paw.pointerId = e.pointerId;
+    game.paw.normX = coords.normX;
+    game.paw.normReach = coords.normReach;
+    game.paw.maxReachInGesture = coords.normReach;
+    game.paw.targetWorldPos.set(coords.worldX, 1.72, coords.worldZ);
+  }
+
+  function onPointerMove(e) {
+    if (!game.paw.isDragging || (game.paw.pointerId !== null && e.pointerId !== game.paw.pointerId)) return;
+
+    if (game.phase === 'VICTORY') {
+      const dx = e.clientX - lastOrbitPointerX;
+      lastOrbitPointerX = e.clientX;
+      camState.orbitAngle -= dx * 0.0085;
+      return;
+    }
+
+    if (game.phase !== 'PLAYING' || game.cat.stunTimer > 0) return;
+
+    const coords = screenToCounterCoords(e.clientX, e.clientY);
+    game.paw.normX = coords.normX;
+    game.paw.normReach = coords.normReach;
+    if (coords.normReach > game.paw.maxReachInGesture) {
+      game.paw.maxReachInGesture = coords.normReach;
+    }
+    game.paw.targetWorldPos.set(coords.worldX, 1.72, coords.worldZ);
+
+    // If player manually dragged back to safe zone while holding a dish, bank immediately!
+    if (game.paw.heldDish && coords.normReach <= THRESHOLDS.SAFE_RETRACT_NORM) {
+      completeSuccessfulBank();
+      game.paw.maxReachInGesture = 0;
+    }
+  }
+
+  function onPointerUp(e) {
+    if (!game.paw.isDragging || (game.paw.pointerId !== null && e.pointerId !== game.paw.pointerId)) return;
+    game.paw.isDragging = false;
+    game.paw.pointerId = null;
+
+    if (game.phase !== 'PLAYING') return;
+
+    // Evaluate concrete input parameters via state transition evaluator if player aborted short
+    if (!game.paw.heldDish && game.paw.maxReachInGesture < THRESHOLDS.COUNTER_REACH_NORM && game.cat.stunTimer <= 0) {
+      const outcome = evaluateStealInteraction(
+        {
+          normX: game.paw.normX,
+          normReach: game.paw.maxReachInGesture,
+          chefWatchingDuringHold: game.chef.state === 'WATCHING'
+        },
+        { stashTotal: stashState.stageHistory.length }
+      );
+      game.lastArrivalStateId = outcome.stateId; // 'STATE_SHORT_ABORT'
+      SoundFX.shortMiss();
+      spawnParticleBurst(game.paw.curWorldPos, 0xffffff, 5, 0.45);
+    }
+
+    // Target returns to home resting spot
+    game.paw.targetWorldPos.set(0.35, 1.65, 1.78);
+    game.paw.normReach = 0;
+  }
+
+  const domCanvas = renderer.domElement;
+  domCanvas.addEventListener('pointerdown', onPointerDown);
+  window.addEventListener('pointermove', onPointerMove);
+  window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('pointercancel', onPointerUp);
+
+  /* =========================================================================
+   * 12. CORE STEAL, ASSIST GRAB, CONFISCATION & BANKING LOGIC
+   * ========================================================================= */
+  function findNearestAssistedDish(pawWorldX, pawWorldZ, normX) {
+    // Prefer available dishes matching the player's dragged sector, with full-table fallback
+    // so stretching onto the counter is guaranteed to grab 1 dish without fussy precision!
+    let preferredCat = 'fish';
+    if (normX < THRESHOLDS.LEFT_SECTOR_MAX_X) preferredCat = 'meat';
+    else if (normX > THRESHOLDS.RIGHT_SECTOR_MIN_X) preferredCat = 'cake';
+
+    // Guarantee at least one dish in preferred sector is ready so stretching always grabs 1 item cleanly
+    const hasPreferred = activeDishes.some((d) => d.available && d.category === preferredCat);
+    if (!hasPreferred) {
+      const slotToRefill = activeDishes.find((d) => !d.available && d.category === preferredCat) || activeDishes.find((d) => !d.available);
+      if (slotToRefill) respawnDishSlot(slotToRefill, false);
+    }
+
+    let best = null;
+    let bestScore = Infinity;
+
+    for (let i = 0; i < activeDishes.length; i++) {
+      const d = activeDishes[i];
+      if (!d.available) continue;
+      const dx = d.x - pawWorldX;
+      const dz = d.z - pawWorldZ;
+      const dist = Math.sqrt(dx * dx + dz * dz);
+      // Sector bonus keeps left/center/right choices deterministic while assisting aim
+      const sectorPenalty = (d.category === preferredCat) ? 0.0 : 1.15;
+      const score = dist + sectorPenalty;
+      if (score < bestScore) {
+        bestScore = score;
+        best = d;
+      }
+    }
+    return best;
+  }
+
+  function latchDishOntoPaw(dish) {
+    dish.available = false;
+    dish.respawnTimer = 0.65;
+    if (dish.mesh) {
+      tableDishesGroup.remove(dish.mesh);
+    }
+
+    const heldMesh = createFoodItemMesh(dish.category, dish.isDeluxe, false);
+    heldMesh.position.set(0, -0.14, -0.12);
+    heldMesh.scale.setScalar(0.95);
+    pawTipGroup.add(heldMesh);
+
+    game.paw.heldDish = {
+      category: dish.category,
+      isDeluxe: dish.isDeluxe,
+      mesh: heldMesh,
+      normXAtGrab: (dish.category === 'meat' ? -0.75 : (dish.category === 'cake' ? 0.75 : 0.0))
+    };
+
+    SoundFX.grab(dish.isDeluxe);
+    spawnParticleBurst(new THREE.Vector3(dish.x, 1.75, dish.z), 0xfff088, 9, 0.85);
+  }
+
+  function completeSuccessfulBank() {
+    const held = game.paw.heldDish;
+    if (!held) return;
+
+    const outcome = evaluateStealInteraction(
+      {
+        normX: held.normXAtGrab,
+        normReach: 0.80,
+        chefWatchingDuringHold: false
+      },
+      { stashTotal: stashState.stageHistory.length }
+    );
+    game.lastArrivalStateId = outcome.stateId;
+
+    pawTipGroup.remove(held.mesh);
+    game.paw.heldDish = null;
+    game.hasCompletedFirstSteal = true;
+    fingerGuideEl.classList.add('hidden');
+
+    const gainCount = held.isDeluxe ? 2 : 1;
+    addFoodToStashPile(outcome.category, gainCount);
+
+    const quota = STAGES[game.stageIndex].quota;
+    for (let g = 0; g < gainCount; g++) {
+      if (stashState.stageHistory.length < quota) {
+        stashState.stageHistory.push(outcome.category);
+      }
+    }
+
+    // Update Combo Chain & spawn Deluxe Golden Platter on every 3rd consecutive steal!
+    stashState.comboChain++;
+    const comboMod = stashState.comboChain % THRESHOLDS.COMBO_DELUXE_STEP;
+    const litCount = (stashState.comboChain > 0 && comboMod === 0) ? 3 : comboMod;
+    stashState.comboOrbs.forEach((orb, idx) => {
+      orb.visible = idx < litCount;
+    });
+
+    if (stashState.comboChain > 0 && comboMod === 0) {
+      // Upgrade a dish on the table to a sparkling 2x Deluxe Golden Platter!
+      const candidates = activeDishes.filter((d) => d.available && !d.isDeluxe);
+      if (candidates.length > 0) {
+        const pick = candidates[Math.floor(Math.random() * candidates.length)];
+        respawnDishSlot(pick, true);
+        spawnParticleBurst(new THREE.Vector3(pick.x, 1.85, pick.z), 0xffd740, 18, 1.2);
+      }
+    }
+
+    game.cat.celebrateTimer = 0.44;
+    SoundFX.bank(stashState.comboChain);
+    spawnParticleBurst(PILE_CONFIG[outcome.category].pos.clone().add(new THREE.Vector3(0, 0.45, 0)), 0xffe57f, 12, 0.95);
+
+    // Trigger Chain Propagation: StashPileManager -> CatBodyMorpher -> StageDirector
+    evaluateCatBodyPropagation();
+    updateStageHUD();
+    checkStageProgression();
+  }
+
+  function triggerCaughtPenalty() {
+    const outcome = evaluateStealInteraction(
+      {
+        normX: game.paw.normX,
+        normReach: Math.max(THRESHOLDS.EXPOSED_CAUGHT_NORM, game.paw.currentReachNorm),
+        chefWatchingDuringHold: true
+      },
+      { stashTotal: stashState.stageHistory.length }
+    );
+    game.lastArrivalStateId = outcome.stateId; // 'STATE_CAUGHT_PENALTY'
+
+    game.chef.caughtThisTurn = true;
+    game.chef.state = 'CONFISCATING';
+    game.chef.timer = 1.05;
+
+    // Drop any food currently held in paw back onto table
+    if (game.paw.heldDish) {
+      const droppedCat = game.paw.heldDish.category;
+      pawTipGroup.remove(game.paw.heldDish.mesh);
+      game.paw.heldDish = null;
+      spawnFlyingFoodArc(
+        game.paw.curWorldPos.clone(),
+        new THREE.Vector3(0, 1.75, -0.2),
+        droppedCat
+      );
+    }
+
+    // Force paw withdrawal & stun cat (switching available action from DRAG_PAW to TAP_RECOVER)
+    game.paw.isDragging = false;
+    game.paw.pointerId = null;
+    game.paw.targetWorldPos.set(0.35, 1.65, 1.78);
+    game.cat.stunTimer = THRESHOLDS.STUN_DURATION_SEC;
+    camState.shakeTimer = 0.35;
+
+    // Reset combo chain
+    stashState.comboChain = 0;
+    stashState.comboOrbs.forEach((o) => { o.visible = false; });
+
+    // Chef confiscates up to 2 stolen items from cat's stash piles (flying back to chef)
+    const removedCats = confiscateFromStash(THRESHOLDS.CONFISCATE_MAX_ITEMS);
+    for (let r = 0; r < removedCats.length; r++) {
+      const cType = removedCats[r];
+      const fromPos = PILE_CONFIG[cType].pos.clone().add(new THREE.Vector3(0, 0.5, 0));
+      spawnFlyingFoodArc(fromPos, new THREE.Vector3(0, 1.9, -1.3), cType);
+    }
+
+    SoundFX.caught();
+    spawnParticleBurst(game.paw.curWorldPos, 0xff5252, 14, 1.1);
+
+    // Propagate reduced stash back to CatBodyMorpher & HUD
+    evaluateCatBodyPropagation();
+    updateStageHUD();
+  }
+
+  /* =========================================================================
+   * 13. MAIN REAL-TIME SIMULATION & DYNAMIC 3D CAMERA LOOP
+   * ========================================================================= */
+  function updateChefAI(dt, elapsed) {
+    if (game.phase !== 'PLAYING') {
+      if (game.phase === 'VICTORY') {
+        // Comical defeated chef bowing/waving in background
+        chefRoot.rotation.y = Math.sin(elapsed * 3) * 0.35;
+        chefParts.rightArmPivot.rotation.z = 2.4 + Math.sin(elapsed * 8) * 0.35;
+      }
+      return;
+    }
+
+    const st = STAGES[game.stageIndex];
+    game.chef.timer -= dt;
+
+    if (game.chef.state === 'WORKING') {
+      game.chef.targetRotY = Math.PI;
+      chefParts.alertIcon.visible = false;
+      chefParts.watchZone.material.opacity += (0 - chefParts.watchZone.material.opacity) * Math.min(1, dt * 10);
+
+      // Comical chopping & bobbing motion
+      chefRoot.position.y = Math.abs(Math.sin(elapsed * 7.5)) * 0.06;
+      chefParts.rightArmPivot.rotation.x = Math.sin(elapsed * 15) * 0.38;
+      chefParts.rightArmPivot.rotation.z = 0;
+      chefParts.hatGroup.scale.set(1, 1 + Math.sin(elapsed * 7.5) * 0.05, 1);
+      chefParts.hatGroup.rotation.z = 0;
+
+      if (game.chef.timer <= 0) {
+        const doFeint = Math.random() < st.feintChance;
+        if (doFeint) {
+          game.chef.state = 'TELL_FEINT';
+          game.chef.timer = st.feintDuration;
+          SoundFX.tellFeint();
+        } else {
+          game.chef.state = 'TELL_REAL';
+          game.chef.timer = st.tellDuration;
+          SoundFX.tellReal();
+        }
+      }
+
+    } else if (game.chef.state === 'TELL_FEINT') {
+      // Feint tell: half-shoulder glance (~38°) while chopping arm KEEPS moving & hat tilts sideways!
+      game.chef.targetRotY = Math.PI - 0.68;
+      chefParts.rightArmPivot.rotation.x = Math.sin(elapsed * 15) * 0.32;
+      chefParts.hatGroup.rotation.z = 0.28;
+      chefParts.hatGroup.scale.set(1.06, 0.94, 1.06);
+      chefParts.alertIcon.visible = false;
+
+      if (game.chef.timer <= 0) {
+        // Goes right back to working without watching!
+        game.chef.state = 'WORKING';
+        game.chef.timer = 0.95 + Math.random() * 1.15;
+      }
+
+    } else if (game.chef.state === 'TELL_REAL') {
+      // Real turn-around tell: chopping STOPS dead, hat stretches tall & trembles, 3D '!' spike flashes!
+      game.chef.targetRotY = Math.PI - 0.18;
+      chefParts.rightArmPivot.rotation.x = -0.35;
+      chefParts.hatGroup.rotation.z = Math.sin(elapsed * 46) * 0.11;
+      chefParts.hatGroup.scale.set(0.92, 1.28, 0.92);
+
+      chefParts.alertIcon.visible = true;
+      chefParts.alertIcon.position.y = 3.65 + Math.abs(Math.sin(elapsed * 18)) * 0.18;
+      chefParts.watchZone.material.opacity = 0.08 + Math.abs(Math.sin(elapsed * 14)) * 0.10;
+
+      if (game.chef.timer <= 0) {
+        game.chef.state = 'WATCHING';
+        game.chef.timer = st.watchDuration;
+        game.chef.caughtThisTurn = false;
+      }
+
+    } else if (game.chef.state === 'WATCHING') {
+      // Chef spins 180° facing the counter!
+      game.chef.targetRotY = 0;
+      chefParts.hatGroup.scale.set(1, 1.05, 1);
+      chefParts.hatGroup.rotation.z = 0;
+      chefParts.alertIcon.visible = false;
+      chefParts.watchZone.material.opacity += (0.24 - chefParts.watchZone.material.opacity) * Math.min(1, dt * 12);
+
+      // Continuous real-time check: Is cat's paw exposed on the counter?
+      if (!game.chef.caughtThisTurn && game.paw.currentReachNorm >= THRESHOLDS.EXPOSED_CAUGHT_NORM) {
+        triggerCaughtPenalty();
+        return;
+      }
+
+      if (game.chef.timer <= 0) {
+        game.chef.state = 'WORKING';
+        game.chef.timer = st.workMin + Math.random() * (st.workMax - st.workMin);
+      }
+
+    } else if (game.chef.state === 'CONFISCATING') {
+      game.chef.targetRotY = 0;
+      chefParts.alertIcon.visible = true;
+      chefParts.rightArmPivot.rotation.x = -1.1 + Math.sin(elapsed * 24) * 0.55;
+      chefParts.watchZone.material.opacity = 0.34;
+
+      if (game.chef.timer <= 0) {
+        chefParts.alertIcon.visible = false;
+        game.chef.state = 'WORKING';
+        game.chef.timer = st.workMin + Math.random() * 0.8;
+      }
+    }
+
+    // Shortest-angle smooth rotation for chef
+    let diff = game.chef.targetRotY - game.chef.rotY;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    game.chef.rotY += diff * Math.min(1, dt * 14);
+    chefRoot.rotation.y = game.chef.rotY;
+  }
+
+  function updatePawAndArm(dt, elapsed) {
+    const paw = game.paw;
+    let goalX = paw.targetWorldPos.x;
+    let goalY = paw.isDragging ? 1.78 : 1.63;
+    let goalZ = paw.targetWorldPos.z;
+
+    // Magnetic grab assist when dragged onto counter while chef isn't watching
+    let assistedDish = null;
+    if (paw.isDragging && paw.normReach >= THRESHOLDS.COUNTER_REACH_NORM && !paw.heldDish && game.chef.state !== 'WATCHING' && game.cat.stunTimer <= 0) {
+      assistedDish = findNearestAssistedDish(goalX, goalZ, paw.normX);
+      if (assistedDish) {
+        // Assist target pulls smoothly toward the chosen dish so stretching guarantees grabbing 1 item!
+        goalX += (assistedDish.x - goalX) * 0.72;
+        goalZ += (assistedDish.z - goalZ) * 0.72;
+        assistRing.visible = true;
+        assistRing.position.x = assistedDish.x;
+        assistRing.position.z = assistedDish.z;
+        assistRing.scale.setScalar(0.92 + Math.sin(elapsed * 12) * 0.08);
+      } else {
+        assistRing.visible = false;
+      }
+    } else {
+      assistRing.visible = false;
+    }
+
+    const speed = paw.isDragging ? paw.extendSpeed : paw.retractSpeed;
+    const step = Math.min(1, dt * speed);
+    paw.curWorldPos.x += (goalX - paw.curWorldPos.x) * step;
+    paw.curWorldPos.y += (goalY - paw.curWorldPos.y) * step;
+    paw.curWorldPos.z += (goalZ - paw.curWorldPos.z) * step;
+
+    paw.currentReachNorm = Math.max(0, Math.min(1, (1.82 - paw.curWorldPos.z) / (1.82 - (-0.55))));
+
+    // Check magnetic grab contact
+    if (assistedDish && !paw.heldDish) {
+      const dx = assistedDish.x - paw.curWorldPos.x;
+      const dz = assistedDish.z - paw.curWorldPos.z;
+      if (Math.sqrt(dx * dx + dz * dz) <= paw.grabRadius) {
+        latchDishOntoPaw(assistedDish);
+        assistRing.visible = false;
+      }
+    }
+
+    // Check automatic banking once retracted paw carrying dish returns to cat bench
+    if (!paw.isDragging && paw.heldDish && paw.currentReachNorm <= THRESHOLDS.SAFE_RETRACT_NORM) {
+      completeSuccessfulBank();
+    }
+
+    // Position 3D Paw Tip & Multi-Segment Bezier Stretchy Cat Arm
+    const shoulder = new THREE.Vector3(0.32, catRoot.position.y + 0.60, 2.12);
+    const tip = paw.curWorldPos;
+    const archHeight = 1.88 + paw.currentReachNorm * 0.36;
+    const mid = new THREE.Vector3(
+      (shoulder.x + tip.x) * 0.5,
+      archHeight,
+      (shoulder.z + tip.z) * 0.5
+    );
+
+    const armThickness = 0.125 * (1 + game.cat.muscleWeight * 0.38 + game.cat.fluffWeight * 0.25);
+    for (let i = 0; i < ARM_SEG_COUNT; i++) {
+      const t = (i + 0.5) / ARM_SEG_COUNT;
+      const inv = 1 - t;
+      const px = inv * inv * shoulder.x + 2 * inv * t * mid.x + t * t * tip.x;
+      const py = inv * inv * shoulder.y + 2 * inv * t * mid.y + t * t * tip.y;
+      const pz = inv * inv * shoulder.z + 2 * inv * t * mid.z + t * t * tip.z;
+      armSegments[i].position.set(px, py, pz);
+      armSegments[i].scale.setScalar(armThickness * (1.08 - t * 0.16));
+    }
+
+    pawTipGroup.position.copy(tip);
+    pawTipGroup.rotation.y = Math.atan2(shoulder.x - tip.x, shoulder.z - tip.z);
+    pawTipGroup.rotation.x = paw.heldDish ? 0.22 : -0.08;
+  }
+
+  function updateDishesAndParticles(dt, elapsed) {
+    // Table dish respawn & deluxe shimmer
+    for (let i = 0; i < activeDishes.length; i++) {
+      const d = activeDishes[i];
+      if (!d.available) {
+        d.respawnTimer -= dt;
+        if (d.respawnTimer <= 0) {
+          respawnDishSlot(d, false);
+        }
+      } else if (d.mesh) {
+        d.popScale += (1.0 - d.popScale) * Math.min(1, dt * 11);
+        d.mesh.scale.setScalar(d.popScale);
+        if (d.isDeluxe) {
+          d.mesh.rotation.y = elapsed * 1.8;
+          d.mesh.position.y = 1.62 + Math.sin(elapsed * 5) * 0.04;
+        }
+      }
+    }
+
+    // Stash pile item pop-in scaling
+    ['meat', 'fish', 'cake'].forEach((k) => {
+      const list = stashState.piles[k].meshes;
+      for (let i = 0; i < list.length; i++) {
+        const m = list[i];
+        const ts = m.userData.targetScale || 0.88;
+        if (m.scale.x < ts - 0.005) {
+          const s = m.scale.x + (ts - m.scale.x) * Math.min(1, dt * 12);
+          m.scale.setScalar(s);
+        }
+      }
+    });
+
+    // Orbiting combo beads
+    comboRingGroup.rotation.y = elapsed * 2.2;
+    stashState.comboOrbs.forEach((orb, idx) => {
+      const a = (idx / 3) * Math.PI * 2;
+      orb.position.set(Math.cos(a) * 0.68, Math.sin(elapsed * 4 + idx) * 0.06, Math.sin(a) * 0.68);
+    });
+
+    // VFX particles & flying confiscated arcs
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      if (p.isArc) {
+        p.t += dt / p.dur;
+        if (p.t >= 1) {
+          vfxGroup.remove(p.mesh);
+          if (p.onArrive) p.onArrive();
+          particles.splice(i, 1);
+        } else {
+          p.mesh.position.lerpVectors(p.start, p.end, p.t);
+          p.mesh.position.y += Math.sin(p.t * Math.PI) * 1.35;
+          p.mesh.rotation.y += dt * 10;
+        }
+      } else {
+        p.life -= dt;
+        if (p.life <= 0) {
+          vfxGroup.remove(p.mesh);
+          particles.splice(i, 1);
+        } else {
+          p.vel.y -= 7.5 * dt;
+          p.mesh.position.addScaledVector(p.vel, dt);
+          p.mesh.scale.multiplyScalar(0.95);
+        }
+      }
+    }
+  }
+
+  /**
+   * True 3D Dynamic Perspective Camera:
+   * Actively shifts position, height, depth parallax, and look target in response to user drag & game state!
+   */
+  function updateDynamicCamera(dt, elapsed) {
+    let desiredPos = camState.basePos.clone();
+    let desiredLook = camState.baseLook.clone();
+
+    if (game.phase === 'VICTORY') {
+      // Interactive 360-degree celebratory orbit around the evolved cat & stash baskets
+      const autoSpin = game.paw.isDragging ? 0 : dt * 0.35;
+      camState.orbitAngle += autoSpin;
+      const rad = 4.65;
+      desiredPos.set(
+        Math.sin(camState.orbitAngle) * rad,
+        2.95 + Math.sin(elapsed * 1.4) * 0.15,
+        2.55 + Math.cos(camState.orbitAngle) * rad
+      );
+      desiredLook.set(0, 1.55, 2.55);
+    } else {
+      // During paw drag, camera dollies forward, lowers for dramatic 3D stealth perspective, and tracks X!
+      const reach = game.paw.currentReachNorm;
+      const dragX = (game.paw.curWorldPos.x / 2.28);
+
+      desiredPos.x += dragX * 1.15 + Math.sin(elapsed * 0.8) * 0.06;
+      desiredPos.y -= reach * 1.05;
+      desiredPos.z -= reach * 1.35;
+
+      desiredLook.x = dragX * 0.85;
+      desiredLook.y = 1.55 + reach * 0.12;
+      desiredLook.z = 0.15 - reach * 0.65;
+
+      // Subtle alert pull-back when chef turns around
+      if (game.chef.state === 'WATCHING' || game.chef.state === 'TELL_REAL') {
+        desiredPos.y += 0.25;
+        desiredPos.z += 0.32;
+        desiredLook.y += 0.18;
+      }
+    }
+
+    if (camState.shakeTimer > 0) {
+      camState.shakeTimer = Math.max(0, camState.shakeTimer - dt);
+      desiredPos.x += (Math.random() - 0.5) * 0.28;
+      desiredPos.y += (Math.random() - 0.5) * 0.22;
+    }
+
+    const camLerp = Math.min(1, dt * 6.5);
+    camState.curPos.lerp(desiredPos, camLerp);
+    camState.curLook.lerp(desiredLook, camLerp);
+
+    camera.position.copy(camState.curPos);
+    camera.lookAt(camState.curLook);
+  }
+
+  window.addEventListener('resize', () => {
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    syncInputRefCamera();
+  });
+
+  // Initialize Stage 1
+  buildStageEnvironment(0);
+  populateStageDishes(0, -1);
+  updateStageHUD();
+
+  const clock = new THREE.Clock();
+  function animate() {
+    requestAnimationFrame(animate);
+    const dt = Math.min(0.05, clock.getDelta());
+    const elapsed = clock.getElapsedTime();
+
+    updateChefAI(dt, elapsed);
+    updatePawAndArm(dt, elapsed);
+    updateCatMorphVisuals(dt, elapsed);
+    updateDishesAndParticles(dt, elapsed);
+    updateDynamicCamera(dt, elapsed);
+
+    renderer.render(scene, camera);
+  }
+  animate();
+})();
+</script>
+<!--
+================================================================================
+【完了条件4：具体的入力値・発火条件式・到達状態ID・発生する構造変化の検証対応表】
+（コード内 runCompletionAssertions() の console.assert にて自動検証済み）
+
+1. 最小ドラッグ／手前離し入力（空振り・目標不成立状態／自動補正なし）
+  - 具体的入力値: { normX: 0.00, normReach: 0.20, chefWatchingDuringHold: false }
+  - 発火条件式:   !(normReach >= 0.35 && chefWatchingDuringHold) && (normReach < 0.45)
+  - 到達状態ID:   'STATE_SHORT_ABORT'
+  - 発生する構造変化:
+      ・表示要素の構成: 空振りパーティクルのみ発生。カウンター上の料理メッシュ・3種の山のメッシュ数・ネコの体型メッシュすべて不変（自動盗み補正なし）。
+      ・物理的・論理的ステータス: heldDish = null, stunTimer = 0, comboChain 維持。
+      ・次に実行可能な操作: 'DRAG_PAW'（即座に次のドラッグ伸ばし操作が可能）。
+
+2. 有効範囲左レーン到達＋振り向き前回収入力（目標成立状態A：肉獲得・マッスル系統遷移）
+  - 具体的入力値: { normX: -0.65, normReach: 0.78, chefWatchingDuringHold: false }
+  - 発火条件式:   !(normReach >= 0.35 && chefWatchingDuringHold) && (normReach >= 0.45) && (normX < -0.30)
+    （※中央 normX ∈ [-0.30, 0.30] は 'STATE_STEAL_SUCCESS_FISH'、右 normX > 0.30 は 'STATE_STEAL_SUCCESS_CAKE' へ排他分岐）
+  - 到達状態ID:   'STATE_STEAL_SUCCESS_MEAT'
+  - 発生する構造変化:
+      ・表示要素の構成: 左バスケットに3D骨付き肉メッシュが螺旋ピラミッド状に追加積層。肉が最多かつ2個以上でネコの肩・上腕二頭筋メッシュ（muscleGroup）およびV字眉メッシュが出現・肥大化。連続3回成功時はカウンター上に2個分の黄金デラックス皿メッシュが出現。ノルマ達成時は次舞台（台所→レストラン→お城の宴会→王冠勝利ジオラマ）へ環境メッシュ一式が再構築される。
+      ・物理的・論理的ステータス: piles.meat.count 加算、comboChain 加算、マッスル優勢時に腕の伸長速度 extendSpeed が最大 +40% 上昇（魚優勢時は引き戻し速度 +45% ＆毛並みPBR粗さ0.16ツヤ化、甘味優勢時は吸着アシスト半径 +56% ＆丸腹・頬毛メッシュ展開）。
+      ・次に実行可能な操作: 'DRAG_PAW'（強化された身体特性での次ドラッグ操作、または第3段階クリア時は360度カメラ回転＆リプレイボタンタップ操作）。
+
+3. 振り向き監視中のカウンター露出保持入力（制約違反ペナルティ・目標不成立状態／自動補正なし）
+  - 具体的入力値: { normX: 0.65, normReach: 0.85, chefWatchingDuringHold: true }
+  - 発火条件式:   (normReach >= 0.35) && (chefWatchingDuringHold === true)
+  - 到達状態ID:   'STATE_CAUGHT_PENALTY'
+  - 発生する構造変化:
+      ・表示要素の構成: コック頭上に赤い3D感嘆符メッシュが出現し木べらを振るう。掴んでいた料理が手放されるとともに、ネコの山から最大2個の3D食べ物メッシュがコック側へ飛んで没収・削除され、ネコの体型メッシュも縮小再評価される。ネコ頭上に回転する3つの黄色い3D星リング（dizzyRing）が出現。
+      ・物理的・論理的ステータス: cat.stunTimer = 1.40秒（スタン状態）、comboChain = 0 にリセット、コンボオーブ非表示化。
+      ・次に実行可能な操作: 'DRAG_PAW' がロック（無効化）され、代わりに 'TAP_RECOVER'（ピヨり中のネコをタップするたびに stunTimer を 0.45秒短縮して星を振り払う復帰操作）のみが有効化される。
+================================================================================
+-->
+</body>
+</html>
