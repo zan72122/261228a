@@ -1,0 +1,2072 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Goat Letter 3D</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #8fd3fe;
+      touch-action: none;
+    }
+    #app {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      touch-action: none;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+    .icon-btn {
+      position: fixed;
+      top: 16px;
+      width: 54px;
+      height: 54px;
+      border-radius: 50%;
+      border: 3px solid rgba(255, 255, 255, 0.94);
+      background: rgba(255, 246, 226, 0.92);
+      box-shadow: 0 6px 16px rgba(72, 44, 18, 0.26);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      z-index: 20;
+      transition: transform 0.16s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.16s ease;
+      touch-action: manipulation;
+    }
+    .icon-btn:active {
+      transform: scale(0.9);
+    }
+    #resetBtn {
+      left: 16px;
+    }
+    #soundBtn {
+      right: 16px;
+    }
+    .icon-btn svg {
+      width: 28px;
+      height: 28px;
+      stroke: #5c3718;
+      fill: none;
+      stroke-width: 2.4;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    #resetBtn.pulse-ready {
+      background: #fff099;
+      border-color: #ffad1f;
+      animation: btnBounce 1.1s ease-in-out infinite;
+    }
+    @keyframes btnBounce {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.1); }
+    }
+  </style>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+  <div id="app"></div>
+
+  <button id="resetBtn" class="icon-btn" aria-label="New Paper">
+    <svg viewBox="0 0 24 24">
+      <rect x="5" y="3" width="12" height="16" rx="2" fill="#ffffff" stroke="#5c3718"></rect>
+      <path d="M18 10a6 6 0 1 1-1.8-4.3"></path>
+      <polyline points="18 3 18 7 14 7"></polyline>
+    </svg>
+  </button>
+
+  <button id="soundBtn" class="icon-btn" aria-label="Sound Toggle">
+    <svg id="soundOnIcon" viewBox="0 0 24 24">
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="#f08c3a"></polygon>
+      <path d="M15.5 8.5a5 5 0 0 1 0 7"></path>
+      <path d="M18.8 5.8a9 9 0 0 1 0 12.4"></path>
+    </svg>
+    <svg id="soundOffIcon" viewBox="0 0 24 24" style="display:none;">
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="#cbd5e1"></polygon>
+      <line x1="22" y1="9" x2="16" y2="15"></line>
+      <line x1="16" y1="9" x2="22" y2="15"></line>
+    </svg>
+  </button>
+
+  <script>
+    (function () {
+      'use strict';
+
+      /* =====================================================================
+       * 核の指示文 数値定数（6×4=24区画・全4段階・残存面積70%/25%分岐・ヤギ1→2→最大6匹）
+       * ===================================================================== */
+      const COLS = 6;
+      const ROWS = 4;
+      const TOTAL_CELLS = COLS * ROWS; // 24区画
+      const CELL_SIZE = 0.64;
+      const PAPER_ORIGIN_X = -((COLS - 1) * CELL_SIZE) / 2;
+      const PAPER_ORIGIN_Z = -((ROWS - 1) * CELL_SIZE) / 2;
+
+      const STAGE2_DRAW_THRESHOLD = 0.25; // 第2段階: 描画25%〜 首が伸びて紙に届く
+      const STAGE3_DRAW_THRESHOLD = 0.55; // 第3段階: 描画55%〜 2匹に増えて両側から食べに来る
+      const STAGE4_DRAW_THRESHOLD = 0.80; // 第4段階: 描画80%〜 または残存紙半分以下（<=12区画）
+      const STAGE4_HALF_CELLS = 12;
+
+      const GRAND_COMPLETE_RATIO = 0.70;  // 残存紙面積 70%以上 (17/24 = 70.83%以上) で大判完成
+      const SHAPED_MIN_RATIO = 0.25;      // 残存紙面積 25%〜69% (6〜16区画) で変形カード完成 / 25%未満 (<=5区画) で食べ尽くされ
+
+      const BRUSH_RADIUS = 0.49;          // 紙のどこをドラッグしても必ず描ける寛容な描画半径
+      const SHOO_HIT_RADIUS = 1.02;       // ヤギの鼻先・首への寛容な追い払い当たり判定
+      const CLAMP_NIBBLE_THRESHOLD = 0.88;// 紙端をくわえ始める伸長度閾値
+
+      const STATE_PLAYING = 'STATE_PLAYING';
+      const STATE_GRAND_LETTER_COMPLETE = 'STATE_GRAND_LETTER_COMPLETE';
+      const STATE_SHAPED_CARD_COMPLETE = 'STATE_SHAPED_CARD_COMPLETE';
+      const STATE_EATEN_SCRAP_HAPPENING = 'STATE_EATEN_SCRAP_HAPPENING';
+
+      /* =====================================================================
+       * WebAudio 手続き型効果音 & BGM（文字なし・初回操作アンロック）
+       * ===================================================================== */
+      const SoundFX = {
+        ctx: null,
+        muted: false,
+        bgmTimer: 0,
+        bgmStep: 0,
+        scale: [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5],
+        unlock: function () {
+          if (this.muted) return;
+          try {
+            if (!this.ctx) {
+              const AC = window.AudioContext || window.webkitAudioContext;
+              if (AC) this.ctx = new AC();
+            }
+            if (this.ctx && this.ctx.state === 'suspended') {
+              this.ctx.resume();
+            }
+          } catch (e) {}
+        },
+        tone: function (freq, type, dur, vol, slideTo) {
+          if (this.muted || !this.ctx) return;
+          try {
+            const now = this.ctx.currentTime;
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = type || 'sine';
+            osc.frequency.setValueAtTime(freq, now);
+            if (slideTo) {
+              osc.frequency.exponentialRampToValueAtTime(Math.max(40, slideTo), now + dur);
+            }
+            gain.gain.setValueAtTime(0.001, now);
+            gain.gain.linearRampToValueAtTime(vol || 0.12, now + 0.015);
+            gain.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + dur + 0.02);
+          } catch (e) {}
+        },
+        playDrawPop: function (cellIdx) {
+          const note = this.scale[cellIdx % this.scale.length];
+          this.tone(note, 'triangle', 0.16, 0.11, note * 1.06);
+        },
+        playBoingShoo: function () {
+          this.tone(280, 'sine', 0.28, 0.16, 620);
+          setTimeout(() => this.tone(420, 'triangle', 0.22, 0.11, 230), 70);
+        },
+        playMunch: function () {
+          this.tone(190, 'sawtooth', 0.11, 0.09, 110);
+          setTimeout(() => this.tone(240, 'triangle', 0.10, 0.08, 130), 65);
+        },
+        playBell: function () {
+          this.tone(1174.66, 'sine', 0.22, 0.055, 1160);
+        },
+        playFanfare: function (isGrand) {
+          const notes = isGrand ? [523.25, 659.25, 783.99, 1046.5] : [523.25, 659.25, 880.0, 987.77];
+          notes.forEach((n, i) => {
+            setTimeout(() => this.tone(n, 'triangle', 0.34, 0.13, n * 1.01), i * 95);
+          });
+        },
+        playFullBelly: function () {
+          this.tone(180, 'sine', 0.32, 0.13, 110);
+          setTimeout(() => this.tone(240, 'triangle', 0.28, 0.10, 310), 150);
+        },
+        tickBGM: function (dt, stage, active) {
+          if (this.muted || !this.ctx || !active) return;
+          const interval = stage >= 4 ? 0.34 : stage === 3 ? 0.40 : 0.48;
+          this.bgmTimer += dt;
+          if (this.bgmTimer >= interval) {
+            this.bgmTimer = 0;
+            const pattern = [0, 2, 3, 2, 4, 3, 1, 2];
+            const freq = this.scale[pattern[this.bgmStep % pattern.length]] * 0.5;
+            this.bgmStep++;
+            this.tone(freq, 'sine', 0.19, 0.028);
+          }
+        }
+      };
+
+      /* =====================================================================
+       * Three.js 本物3Dシーン・透視投影カメラ・PBR・影・ACESトーンマッピング
+       * ===================================================================== */
+      const container = document.getElementById('app');
+      const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.outputEncoding = THREE.sRGBEncoding;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 0.92;
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      container.appendChild(renderer.domElement);
+
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x88d2ff);
+      scene.fog = new THREE.Fog(0xa8dfff, 17, 38);
+
+      const camera = new THREE.PerspectiveCamera(43, window.innerWidth / window.innerHeight, 0.1, 80);
+
+      function buildProceduralEnvironment() {
+        const pmrem = new THREE.PMREMGenerator(renderer);
+        const envScene = new THREE.Scene();
+        envScene.background = new THREE.Color(0x9bd7ff);
+
+        const skyDome = new THREE.Mesh(
+          new THREE.SphereGeometry(20, 16, 12),
+          new THREE.MeshBasicMaterial({ color: 0xaedfff, side: THREE.BackSide })
+        );
+        envScene.add(skyDome);
+
+        const warmPanel = new THREE.Mesh(
+          new THREE.PlaneGeometry(14, 10),
+          new THREE.MeshBasicMaterial({ color: 0xffe4a0, side: THREE.DoubleSide })
+        );
+        warmPanel.position.set(-5, 9, 5);
+        warmPanel.lookAt(0, 0, 0);
+        envScene.add(warmPanel);
+
+        const groundBounce = new THREE.Mesh(
+          new THREE.PlaneGeometry(30, 30),
+          new THREE.MeshBasicMaterial({ color: 0x8d5b32, side: THREE.DoubleSide })
+        );
+        groundBounce.rotation.x = -Math.PI / 2;
+        groundBounce.position.y = -4;
+        envScene.add(groundBounce);
+
+        const envRT = pmrem.fromScene(envScene, 0.04);
+        scene.environment = envRT.texture;
+        pmrem.dispose();
+      }
+      buildProceduralEnvironment();
+
+      const hemiLight = new THREE.HemisphereLight(0xeef8ff, 0x9b6839, 0.50);
+      hemiLight.position.set(0, 12, 0);
+      scene.add(hemiLight);
+
+      const sunLight = new THREE.DirectionalLight(0xfff4d6, 0.96);
+      sunLight.position.set(5.2, 9.8, 4.6);
+      sunLight.castShadow = true;
+      sunLight.shadow.mapSize.width = 2048;
+      sunLight.shadow.mapSize.height = 2048;
+      sunLight.shadow.camera.near = 1.0;
+      sunLight.shadow.camera.far = 26;
+      sunLight.shadow.camera.left = -7.5;
+      sunLight.shadow.camera.right = 7.5;
+      sunLight.shadow.camera.top = 7.5;
+      sunLight.shadow.camera.bottom = -7.5;
+      sunLight.shadow.bias = -0.0005;
+      scene.add(sunLight);
+
+      const lampPointLight = new THREE.PointLight(0xffc966, 0.45, 8.5);
+      lampPointLight.position.set(-2.65, 2.15, -1.55);
+      scene.add(lampPointLight);
+
+      /* =====================================================================
+       * 手続き型木目テクスチャとPBRマテリアル群
+       * ===================================================================== */
+      function makeWoodTexture() {
+        const cv = document.createElement('canvas');
+        cv.width = 256;
+        cv.height = 256;
+        const c = cv.getContext('2d');
+        c.fillStyle = '#b4713a';
+        c.fillRect(0, 0, 256, 256);
+        for (let i = 0; i < 48; i++) {
+          c.fillStyle = i % 2 === 0 ? 'rgba(122, 69, 28, 0.22)' : 'rgba(216, 154, 96, 0.16)';
+          const y = (i / 48) * 256;
+          c.fillRect(0, y, 256, 3 + (i % 4));
+        }
+        const tex = new THREE.CanvasTexture(cv);
+        tex.encoding = THREE.sRGBEncoding;
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(2, 2);
+        return tex;
+      }
+
+      const woodTex = makeWoodTexture();
+      const MAT = {
+        deskWood: new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.62, metalness: 0.04 }),
+        darkWood: new THREE.MeshStandardMaterial({ color: 0x73421e, roughness: 0.68, metalness: 0.05 }),
+        floorWood: new THREE.MeshStandardMaterial({ color: 0x996236, roughness: 0.75, metalness: 0.03 }),
+        pastureGrass: new THREE.MeshStandardMaterial({ color: 0x52b748, roughness: 0.86, metalness: 0.02 }),
+        pastureHill: new THREE.MeshStandardMaterial({ color: 0x3f9e38, roughness: 0.88, metalness: 0.02 }),
+        wallCream: new THREE.MeshStandardMaterial({ color: 0xf4dfba, roughness: 0.84, metalness: 0.02 }),
+        fenceWhite: new THREE.MeshStandardMaterial({ color: 0xf7f2e7, roughness: 0.60, metalness: 0.03 }),
+        paperWhite: new THREE.MeshStandardMaterial({ color: 0xfffcf2, roughness: 0.80, metalness: 0.01 }),
+        paperEdgeBite: new THREE.MeshStandardMaterial({ color: 0xeedfc2, roughness: 0.84, metalness: 0.01 }),
+        goldBrass: new THREE.MeshStandardMaterial({ color: 0xe9a825, roughness: 0.28, metalness: 0.68 }),
+        ribbonRed: new THREE.MeshStandardMaterial({ color: 0xe63946, roughness: 0.44, metalness: 0.08 }),
+        lampCream: new THREE.MeshStandardMaterial({ color: 0xffd97d, emissive: 0xf4a261, emissiveIntensity: 0.25, roughness: 0.40, metalness: 0.12 }),
+        eyeWhite: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.20, metalness: 0.02 }),
+        eyePupil: new THREE.MeshStandardMaterial({ color: 0x1d1410, roughness: 0.16, metalness: 0.08 }),
+        cheekPink: new THREE.MeshStandardMaterial({ color: 0xff7aa2, roughness: 0.50, metalness: 0.02 }),
+        hornTan: new THREE.MeshStandardMaterial({ color: 0xc68b48, roughness: 0.46, metalness: 0.08 }),
+        dropletGem: new THREE.MeshPhysicalMaterial({ color: 0x48cae4, emissive: 0x00b4d8, emissiveIntensity: 0.28, roughness: 0.12, metalness: 0.1, transparent: true, opacity: 0.88 })
+      };
+
+      const CRAYON_PALETTE = [
+        0xe63946, // 鮮やかレッド
+        0xf77f00, // オレンジ
+        0xfcbf49, // イエロー
+        0x52b788, // グリーン
+        0x0096c7, // スカイブルー
+        0xff4d8d  // ピンク
+      ];
+
+      /* =====================================================================
+       * 実在3D環境構築（部屋・窓・牧場の丘・柵・机・ランプ・クレヨン立て・白紙束）
+       * ===================================================================== */
+      const worldGroup = new THREE.Group();
+      scene.add(worldGroup);
+
+      const indoorFloor = new THREE.Mesh(new THREE.BoxGeometry(18, 0.4, 12), MAT.floorWood);
+      indoorFloor.position.set(0, -3.1, 1.5);
+      indoorFloor.receiveShadow = true;
+      worldGroup.add(indoorFloor);
+
+      const pastureGround = new THREE.Mesh(new THREE.BoxGeometry(36, 0.5, 22), MAT.pastureGrass);
+      pastureGround.position.set(0, -3.25, -13.5);
+      pastureGround.receiveShadow = true;
+      worldGroup.add(pastureGround);
+
+      const hillConfigs = [
+        { x: -6.5, y: -3.0, z: -14.0, r: 4.8 },
+        { x: 1.5, y: -3.2, z: -15.5, r: 5.8 },
+        { x: 8.2, y: -2.9, z: -13.8, r: 4.5 }
+      ];
+      hillConfigs.forEach((hc) => {
+        const hill = new THREE.Mesh(new THREE.SphereGeometry(hc.r, 24, 16), MAT.pastureHill);
+        hill.scale.set(1.35, 0.65, 0.9);
+        hill.position.set(hc.x, hc.y, hc.z);
+        hill.receiveShadow = true;
+        worldGroup.add(hill);
+      });
+
+      const clouds = [];
+      for (let i = 0; i < 4; i++) {
+        const cg = new THREE.Group();
+        const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 });
+        [[-0.7, 0, 0.65], [0, 0.22, 0.85], [0.75, 0.04, 0.62]].forEach((p) => {
+          const puff = new THREE.Mesh(new THREE.SphereGeometry(p[2], 14, 12), cloudMat);
+          puff.position.set(p[0], p[1], 0);
+          cg.add(puff);
+        });
+        cg.position.set(-7 + i * 5.0, 3.3 + (i % 2) * 0.6, -13.5 - (i % 2) * 1.8);
+        worldGroup.add(cg);
+        clouds.push(cg);
+      }
+
+      const fenceGroup = new THREE.Group();
+      for (let fx = -7.5; fx <= 7.5; fx += 1.25) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.45, 0.18), MAT.fenceWhite);
+        post.position.set(fx, -1.8, -6.4);
+        post.castShadow = true;
+        fenceGroup.add(post);
+      }
+      [-1.45, -2.0].forEach((fy) => {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(15.6, 0.15, 0.12), MAT.fenceWhite);
+        rail.position.set(0, fy, -6.34);
+        fenceGroup.add(rail);
+      });
+      worldGroup.add(fenceGroup);
+
+      const wallGroup = new THREE.Group();
+      const lowerWall = new THREE.Mesh(new THREE.BoxGeometry(17, 2.5, 0.35), MAT.wallCream);
+      lowerWall.position.set(0, -1.85, -3.55);
+      lowerWall.receiveShadow = true;
+      wallGroup.add(lowerWall);
+
+      const leftWall = new THREE.Mesh(new THREE.BoxGeometry(3.8, 6.2, 0.35), MAT.wallCream);
+      leftWall.position.set(-6.6, 1.6, -3.55);
+      wallGroup.add(leftWall);
+
+      const rightWall = new THREE.Mesh(new THREE.BoxGeometry(3.8, 6.2, 0.35), MAT.wallCream);
+      rightWall.position.set(6.6, 1.6, -3.55);
+      wallGroup.add(rightWall);
+
+      const topWall = new THREE.Mesh(new THREE.BoxGeometry(9.4, 1.5, 0.35), MAT.wallCream);
+      topWall.position.set(0, 4.1, -3.55);
+      wallGroup.add(topWall);
+
+      const windowSill = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.20, 0.58), MAT.darkWood);
+      windowSill.position.set(0, -0.58, -3.52);
+      windowSill.receiveShadow = true;
+      wallGroup.add(windowSill);
+      worldGroup.add(wallGroup);
+
+      const deskGroup = new THREE.Group();
+      const deskTop = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.32, 4.7), MAT.deskWood);
+      deskTop.position.set(0, -0.16, 0.1);
+      deskTop.receiveShadow = true;
+      deskTop.castShadow = true;
+      deskGroup.add(deskTop);
+
+      [[-3.3, 0.1 - 1.95], [3.3, 0.1 - 1.95], [-3.3, 0.1 + 1.95], [3.3, 0.1 + 1.95]].forEach((lp) => {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.13, 2.85, 14), MAT.darkWood);
+        leg.position.set(lp[0], -1.65, lp[1]);
+        leg.castShadow = true;
+        deskGroup.add(leg);
+      });
+      worldGroup.add(deskGroup);
+
+      function buildDeskProps() {
+        const props = new THREE.Group();
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.42, 0.12, 18), MAT.goldBrass);
+        base.position.set(-2.85, 0.06, -1.55);
+        base.castShadow = true;
+        props.add(base);
+
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.07, 1.35, 12), MAT.goldBrass);
+        stem.position.set(-2.85, 0.75, -1.55);
+        stem.rotation.z = -0.18;
+        stem.castShadow = true;
+        props.add(stem);
+
+        const shade = new THREE.Mesh(new THREE.ConeGeometry(0.46, 0.48, 18, 1, true), MAT.lampCream);
+        shade.position.set(-2.65, 1.42, -1.45);
+        shade.rotation.z = -0.32;
+        shade.castShadow = true;
+        props.add(shade);
+
+        const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.27, 0.62, 16), MAT.darkWood);
+        cup.position.set(-2.05, 0.31, -1.62);
+        cup.castShadow = true;
+        props.add(cup);
+
+        CRAYON_PALETTE.forEach((hex, idx) => {
+          const ang = (idx / CRAYON_PALETTE.length) * Math.PI * 2;
+          const cg = new THREE.Group();
+          const cm = new THREE.MeshStandardMaterial({ color: hex, roughness: 0.38 });
+          const body = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.55, 10), cm);
+          const tip = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.15, 10), cm);
+          tip.position.y = 0.35;
+          cg.add(body, tip);
+          cg.position.set(-2.05 + Math.cos(ang) * 0.13, 0.56, -1.62 + Math.sin(ang) * 0.13);
+          cg.rotation.z = Math.cos(ang) * 0.16;
+          cg.rotation.x = Math.sin(ang) * 0.16;
+          props.add(cg);
+        });
+
+        worldGroup.add(props);
+      }
+      buildDeskProps();
+
+      const newPaperStackGroup = new THREE.Group();
+      newPaperStackGroup.position.set(-2.82, 0.0, 1.55);
+      for (let i = 0; i < 5; i++) {
+        const sheet = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.028, 0.72), MAT.paperWhite);
+        sheet.position.set((i % 2) * 0.02 - 0.01, 0.016 + i * 0.03, ((i + 1) % 2) * 0.02 - 0.01);
+        sheet.rotation.y = (i - 2) * 0.025;
+        sheet.castShadow = true;
+        sheet.receiveShadow = true;
+        newPaperStackGroup.add(sheet);
+      }
+      const stackBeaconRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.64, 0.045, 10, 28),
+        new THREE.MeshStandardMaterial({ color: 0xffbe0b, emissive: 0xff9f1c, emissiveIntensity: 0.65, roughness: 0.3 })
+      );
+      stackBeaconRing.rotation.x = Math.PI / 2;
+      stackBeaconRing.position.y = 0.05;
+      stackBeaconRing.visible = false;
+      newPaperStackGroup.add(stackBeaconRing);
+      worldGroup.add(newPaperStackGroup);
+
+      /* =====================================================================
+       * 紙面6×4＝24区画 + 立体クレヨン画モチーフ + 半月歯型リム
+       * ===================================================================== */
+      const paperRootGroup = new THREE.Group();
+      worldGroup.add(paperRootGroup);
+
+      function cellToWorld(col, row) {
+        return {
+          x: PAPER_ORIGIN_X + col * CELL_SIZE,
+          z: PAPER_ORIGIN_Z + row * CELL_SIZE
+        };
+      }
+
+      function createCellMotif3D(col, row) {
+        const g = new THREE.Group();
+        const paletteColor = CRAYON_PALETTE[(col + row * 2) % CRAYON_PALETTE.length];
+        const waxMat = new THREE.MeshStandardMaterial({ color: paletteColor, roughness: 0.42, metalness: 0.04 });
+
+        const waxPad = new THREE.Mesh(new THREE.BoxGeometry(CELL_SIZE * 0.88, 0.026, CELL_SIZE * 0.88), waxMat);
+        waxPad.position.y = 0.032;
+        waxPad.receiveShadow = true;
+        g.add(waxPad);
+
+        if (row === 0 && (col === 2 || col === 3)) {
+          const sunMat = new THREE.MeshStandardMaterial({ color: 0xffb703, roughness: 0.34 });
+          const sunCore = new THREE.Mesh(new THREE.SphereGeometry(0.14, 14, 12), sunMat);
+          sunCore.scale.y = 0.55;
+          sunCore.position.y = 0.075;
+          sunCore.castShadow = true;
+          g.add(sunCore);
+          for (let r = 0; r < 6; r++) {
+            const ray = new THREE.Mesh(new THREE.ConeGeometry(0.038, 0.11, 8), sunMat);
+            const a = (r / 6) * Math.PI * 2;
+            ray.position.set(Math.cos(a) * 0.18, 0.065, Math.sin(a) * 0.18);
+            ray.rotation.x = Math.PI / 2;
+            ray.rotation.z = -a - Math.PI / 2;
+            g.add(ray);
+          }
+        } else if ((row === 1 || row === 2) && (col === 2 || col === 3)) {
+          const heartColor = (col + row) % 2 === 0 ? 0xe63946 : 0xff4d8d;
+          const hm = new THREE.MeshStandardMaterial({ color: heartColor, roughness: 0.34 });
+          const lLobe = new THREE.Mesh(new THREE.SphereGeometry(0.105, 12, 10), hm);
+          lLobe.position.set(-0.07, 0.08, -0.04);
+          const rLobe = new THREE.Mesh(new THREE.SphereGeometry(0.105, 12, 10), hm);
+          rLobe.position.set(0.07, 0.08, -0.04);
+          const tip = new THREE.Mesh(new THREE.ConeGeometry(0.135, 0.20, 12), hm);
+          tip.rotation.x = Math.PI / 2;
+          tip.position.set(0, 0.075, 0.08);
+          lLobe.castShadow = true;
+          rLobe.castShadow = true;
+          g.add(lLobe, rLobe, tip);
+        } else if (col === 0 || col === 5) {
+          const petalColor = col === 0 ? 0xff6b9d : 0x00b4d8;
+          const pm = new THREE.MeshStandardMaterial({ color: petalColor, roughness: 0.38 });
+          const cm = new THREE.MeshStandardMaterial({ color: 0xffca3a, roughness: 0.34 });
+          for (let p = 0; p < 5; p++) {
+            const a = (p / 5) * Math.PI * 2;
+            const petal = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 8), pm);
+            petal.scale.y = 0.5;
+            petal.position.set(Math.cos(a) * 0.11, 0.075, Math.sin(a) * 0.11);
+            petal.castShadow = true;
+            g.add(petal);
+          }
+          const pist = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 8), cm);
+          pist.position.y = 0.095;
+          g.add(pist);
+        } else {
+          const sm = new THREE.MeshStandardMaterial({ color: 0xffd166, roughness: 0.32 });
+          const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 0), sm);
+          star.scale.y = 0.52;
+          star.position.y = 0.085;
+          star.castShadow = true;
+          g.add(star);
+        }
+
+        g.scale.set(0.001, 0.001, 0.001);
+        g.visible = false;
+        return g;
+      }
+
+      const cells = [];
+      for (let row = 0; row < ROWS; row++) {
+        for (let col = 0; col < COLS; col++) {
+          const idx = row * COLS + col;
+          const pos = cellToWorld(col, row);
+          const tileGroup = new THREE.Group();
+          tileGroup.position.set(pos.x, 0.025, pos.z);
+
+          const paperMesh = new THREE.Mesh(
+            new THREE.BoxGeometry(CELL_SIZE * 0.992, 0.046, CELL_SIZE * 0.992),
+            MAT.paperWhite
+          );
+          paperMesh.castShadow = true;
+          paperMesh.receiveShadow = true;
+          tileGroup.add(paperMesh);
+
+          const biteNotches = {};
+          const notchDirs = [
+            { key: 'left', x: -CELL_SIZE * 0.48, z: 0 },
+            { key: 'right', x: CELL_SIZE * 0.48, z: 0 },
+            { key: 'top', x: 0, z: -CELL_SIZE * 0.48 },
+            { key: 'bottom', x: 0, z: CELL_SIZE * 0.48 }
+          ];
+          notchDirs.forEach((nd) => {
+            const ng = new THREE.Group();
+            [-0.14, 0.14].forEach((off) => {
+              const bump = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.05, 10), MAT.paperEdgeBite);
+              bump.position.set(nd.x === 0 ? off : nd.x, 0.002, nd.z === 0 ? off : nd.z);
+              ng.add(bump);
+            });
+            ng.visible = false;
+            tileGroup.add(ng);
+            biteNotches[nd.key] = ng;
+          });
+
+          const hintSparkle = new THREE.Mesh(
+            new THREE.OctahedronGeometry(0.075, 0),
+            new THREE.MeshStandardMaterial({ color: 0xffd166, emissive: 0xf77f00, emissiveIntensity: 0.7, roughness: 0.2 })
+          );
+          hintSparkle.position.y = 0.12;
+          hintSparkle.visible = false;
+          tileGroup.add(hintSparkle);
+
+          const motifGroup = createCellMotif3D(col, row);
+          tileGroup.add(motifGroup);
+          paperRootGroup.add(tileGroup);
+
+          cells.push({
+            idx,
+            col,
+            row,
+            worldX: pos.x,
+            worldZ: pos.z,
+            eaten: false,
+            drawn: false,
+            drawProgress: 0,
+            tileGroup,
+            paperMesh,
+            motifGroup,
+            biteNotches,
+            hintSparkle
+          });
+        }
+      }
+
+      /* =====================================================================
+       * 完成演出・破綻演出用の排他的3D構造物
+       * ===================================================================== */
+      const grandFrameGroup = new THREE.Group();
+      grandFrameGroup.visible = false;
+      (function buildGrandFrame() {
+        const fw = COLS * CELL_SIZE + 0.34;
+        const fd = ROWS * CELL_SIZE + 0.34;
+        const topBar = new THREE.Mesh(new THREE.BoxGeometry(fw, 0.14, 0.18), MAT.goldBrass);
+        topBar.position.set(0, 0.08, -fd / 2);
+        const botBar = topBar.clone();
+        botBar.position.z = fd / 2;
+        const leftBar = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, fd), MAT.goldBrass);
+        leftBar.position.set(-fw / 2, 0.08, 0);
+        const rightBar = leftBar.clone();
+        rightBar.position.x = fw / 2;
+        grandFrameGroup.add(topBar, botBar, leftBar, rightBar);
+
+        const knot = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 10), MAT.ribbonRed);
+        knot.position.set(0, 0.18, -fd / 2);
+        const bowL = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.34, 10), MAT.ribbonRed);
+        bowL.rotation.z = Math.PI / 2;
+        bowL.position.set(-0.22, 0.18, -fd / 2);
+        const bowR = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.34, 10), MAT.ribbonRed);
+        bowR.rotation.z = -Math.PI / 2;
+        bowR.position.set(0.22, 0.18, -fd / 2);
+        grandFrameGroup.add(knot, bowL, bowR);
+
+        const env = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.06, 0.76), MAT.paperWhite);
+        env.position.set(fw / 2 + 0.72, 0.04, 0.85);
+        env.rotation.y = -0.25;
+        env.castShadow = true;
+        const seal = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.08, 14), MAT.ribbonRed);
+        seal.position.set(fw / 2 + 0.72, 0.06, 0.85);
+        grandFrameGroup.add(env, seal);
+      })();
+      paperRootGroup.add(grandFrameGroup);
+
+      const shapedCardTasselGroup = new THREE.Group();
+      shapedCardTasselGroup.visible = false;
+      const floatingCharms = [];
+      (function buildShapedTassel() {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.035, 10, 20), MAT.goldBrass);
+        ring.position.set(0, 0.12, -1.05);
+        ring.rotation.x = Math.PI / 2;
+        const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.65, 10), MAT.ribbonRed);
+        cord.rotation.x = Math.PI / 2;
+        cord.rotation.z = 0.35;
+        cord.position.set(-0.18, 0.12, -1.42);
+        const fringe = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.32, 12), MAT.goldBrass);
+        fringe.rotation.x = -Math.PI / 2;
+        fringe.position.set(-0.30, 0.12, -1.72);
+        shapedCardTasselGroup.add(ring, cord, fringe);
+
+        for (let i = 0; i < 6; i++) {
+          const cm = new THREE.MeshStandardMaterial({
+            color: CRAYON_PALETTE[i % CRAYON_PALETTE.length],
+            roughness: 0.3
+          });
+          const charm = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 0), cm);
+          const ang = (i / 6) * Math.PI * 2;
+          charm.position.set(Math.cos(ang) * 1.45, 0.48 + (i % 2) * 0.2, Math.sin(ang) * 1.05);
+          shapedCardTasselGroup.add(charm);
+          floatingCharms.push(charm);
+        }
+      })();
+      paperRootGroup.add(shapedCardTasselGroup);
+
+      const burpConfettiGroup = new THREE.Group();
+      burpConfettiGroup.visible = false;
+      const burpBits = [];
+      for (let i = 0; i < 18; i++) {
+        const bit = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(0.085, 0),
+          new THREE.MeshStandardMaterial({
+            color: i % 3 === 0 ? 0xfffdf6 : CRAYON_PALETTE[i % CRAYON_PALETTE.length],
+            roughness: 0.6
+          })
+        );
+        burpConfettiGroup.add(bit);
+        burpBits.push({
+          mesh: bit,
+          side: i % 2 === 0 ? 1 : -1,
+          phase: (i / 18) * Math.PI * 2,
+          radius: 0.25 + (i % 5) * 0.12
+        });
+      }
+      worldGroup.add(burpConfettiGroup);
+
+      /* =====================================================================
+       * プレイヤーの3Dクレヨン
+       * ===================================================================== */
+      const crayonTool = new THREE.Group();
+      const crayonBodyMat = new THREE.MeshStandardMaterial({ color: CRAYON_PALETTE[0], roughness: 0.35, metalness: 0.05 });
+      const crayonWrapMat = new THREE.MeshStandardMaterial({ color: 0xffe8c2, roughness: 0.6 });
+      const cShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.88, 16), crayonBodyMat);
+      cShaft.position.y = 0.62;
+      cShaft.castShadow = true;
+      const cWrap = new THREE.Mesh(new THREE.CylinderGeometry(0.102, 0.102, 0.50, 16), crayonWrapMat);
+      cWrap.position.y = 0.62;
+      const cTip = new THREE.Mesh(new THREE.ConeGeometry(0.095, 0.24, 16), crayonBodyMat);
+      cTip.rotation.x = Math.PI;
+      cTip.position.y = 0.12;
+      cTip.castShadow = true;
+      const crayonInner = new THREE.Group();
+      crayonInner.add(cShaft, cWrap, cTip);
+      crayonInner.rotation.z = -0.28;
+      crayonInner.rotation.x = 0.18;
+      crayonTool.add(crayonInner);
+
+      const inviteRipple = new THREE.Mesh(
+        new THREE.RingGeometry(0.22, 0.31, 28),
+        new THREE.MeshBasicMaterial({ color: 0xf77f00, side: THREE.DoubleSide, transparent: true, opacity: 0.82 })
+      );
+      inviteRipple.rotation.x = -Math.PI / 2;
+      inviteRipple.position.y = 0.06;
+      crayonTool.add(inviteRipple);
+      crayonTool.position.set(0, 0.05, 0);
+      worldGroup.add(crayonTool);
+
+      /* =====================================================================
+       * 蓄積② ヤギが食べた実在3D紙くずの山
+       * ===================================================================== */
+      const scrapPileGroup = new THREE.Group();
+      worldGroup.add(scrapPileGroup);
+      const activeScraps = [];
+
+      function spawnCrumpledScrap(fromPos, side, tintHex) {
+        const idx = activeScraps.length;
+        const geom = new THREE.IcosahedronGeometry(0.135, 1);
+        const posAttr = geom.attributes.position;
+        for (let i = 0; i < posAttr.count; i++) {
+          const s = 0.80 + ((i * 37 + idx * 13) % 10) * 0.042;
+          posAttr.setXYZ(i, posAttr.getX(i) * s, posAttr.getY(i) * (s * 0.88), posAttr.getZ(i) * s);
+        }
+        geom.computeVertexNormals();
+
+        const mat = new THREE.MeshStandardMaterial({
+          color: tintHex || 0xfff6e0,
+          roughness: 0.78,
+          metalness: 0.01
+        });
+        const scrapMesh = new THREE.Mesh(geom, mat);
+        scrapMesh.castShadow = true;
+        scrapMesh.receiveShadow = true;
+
+        const sideCount = activeScraps.filter((s) => s.side === side).length;
+        const layer = Math.floor(sideCount / 4);
+        const slot = sideCount % 4;
+        const baseX = side > 0 ? 2.58 : -2.58;
+        const baseZ = 0.35 + (slot - 1.5) * 0.25;
+        const targetX = baseX + ((layer % 2) * 0.12 - 0.06) + (slot % 2) * 0.11;
+        const targetY = 0.12 + layer * 0.18;
+        const targetZ = baseZ;
+
+        scrapMesh.position.copy(fromPos);
+        scrapMesh.rotation.set(idx * 0.7, idx * 1.1, idx * 0.5);
+        scrapPileGroup.add(scrapMesh);
+
+        activeScraps.push({
+          mesh: scrapMesh,
+          side,
+          startPos: fromPos.clone(),
+          targetPos: new THREE.Vector3(targetX, targetY, targetZ),
+          flight: 0
+        });
+      }
+
+      /* =====================================================================
+       * コミカルで愛嬌のある3Dヤギ（8節アコーディオン首・丸目・ぷっくり頬・膨らむお腹）
+       * ===================================================================== */
+      const goatsGroup = new THREE.Group();
+      worldGroup.add(goatsGroup);
+
+      const GOAT_CONFIGS = [
+        // 0: 第1段階では窓の向こうから覗き、第2段階から右脇で首を伸ばす1匹目
+        { id: 0, role: 'eater', side: 1, wool: 0xfff6e5, collar: 0x0096c7, homeX: 4.35, homeY: -0.45, homeZ: -0.05, farX: 2.85, farZ: -3.95 },
+        // 1: 第3段階から左脇に登場して両側から食べに来る2匹目
+        { id: 1, role: 'eater', side: -1, wool: 0xf4dcc0, collar: 0xe63946, homeX: -4.35, homeY: -0.45, homeZ: 0.08, farX: -3.2, farZ: -3.95 },
+        // 2..5: 第4段階と紙くず蓄積で窓辺にひょこひょこ集まる見学ヤギ仲間（計最大6匹）
+        { id: 2, role: 'spectator', side: 0, wool: 0xffffff, collar: 0x52b788, homeX: -1.35, homeY: -0.56, homeZ: -4.05 },
+        { id: 3, role: 'spectator', side: 0, wool: 0xedd0b0, collar: 0xfcbf49, homeX: 1.35, homeY: -0.56, homeZ: -4.05 },
+        { id: 4, role: 'spectator', side: -1, wool: 0xfff0d4, collar: 0xb5179e, homeX: -2.85, homeY: -0.54, homeZ: -3.98 },
+        { id: 5, role: 'spectator', side: 1, wool: 0xfae8c8, collar: 0xf77f00, homeX: 2.85, homeY: -0.54, homeZ: -3.98 }
+      ];
+
+      function buildComicalGoat3D(cfg) {
+        const root = new THREE.Group();
+        const woolMat = new THREE.MeshStandardMaterial({ color: cfg.wool, roughness: 0.84, metalness: 0.01 });
+        const collarMat = new THREE.MeshStandardMaterial({ color: cfg.collar, roughness: 0.44, metalness: 0.1 });
+
+        const bodyGroup = new THREE.Group();
+        const torso = new THREE.Mesh(new THREE.SphereGeometry(0.62, 18, 14), woolMat);
+        torso.scale.set(1.15, 0.95, 0.92);
+        torso.castShadow = true;
+        bodyGroup.add(torso);
+
+        const fluffBack = new THREE.Mesh(new THREE.SphereGeometry(0.46, 14, 12), woolMat);
+        fluffBack.position.set(cfg.side !== 0 ? cfg.side * 0.36 : 0, 0.08, 0.12);
+        bodyGroup.add(fluffBack);
+
+        const bellyMesh = new THREE.Mesh(new THREE.SphereGeometry(0.50, 16, 12), woolMat);
+        bellyMesh.position.set(0, -0.14, 0);
+        bodyGroup.add(bellyMesh);
+
+        const collar = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.065, 10, 20), collarMat);
+        collar.position.set(cfg.side !== 0 ? -cfg.side * 0.34 : 0, 0.24, cfg.side === 0 ? 0.30 : 0);
+        collar.rotation.y = cfg.side !== 0 ? Math.PI / 2 : 0;
+        collar.rotation.x = 0.45;
+        bodyGroup.add(collar);
+
+        const bell = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10), MAT.goldBrass);
+        bell.position.set(cfg.side !== 0 ? -cfg.side * 0.46 : 0, -0.08, cfg.side === 0 ? 0.52 : 0);
+        bodyGroup.add(bell);
+        root.add(bodyGroup);
+
+        const neckSegments = [];
+        const segCount = 8;
+        for (let i = 0; i < segCount; i++) {
+          const r = 0.25 - i * 0.008;
+          const seg = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 10), woolMat);
+          seg.scale.set(1.0, 0.85, 1.0);
+          seg.position.set(cfg.homeX, cfg.homeY + 0.5, cfg.homeZ);
+          seg.castShadow = true;
+          goatsGroup.add(seg);
+          neckSegments.push(seg);
+        }
+
+        const headGroup = new THREE.Group();
+        headGroup.position.set(cfg.homeX, cfg.homeY + 1.0, cfg.homeZ);
+        const skull = new THREE.Mesh(new THREE.SphereGeometry(0.36, 18, 14), woolMat);
+        skull.scale.set(0.96, 0.94, 1.08);
+        skull.castShadow = true;
+        headGroup.add(skull);
+
+        const tuft = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), woolMat);
+        tuft.position.set(0, 0.32, 0.06);
+        headGroup.add(tuft);
+
+        const snoutGroup = new THREE.Group();
+        const snout = new THREE.Mesh(new THREE.SphereGeometry(0.23, 14, 12), woolMat);
+        snout.scale.set(0.92, 0.78, 1.15);
+        snout.position.set(0, -0.05, 0.30);
+        snout.castShadow = true;
+        snoutGroup.add(snout);
+
+        const pinkNose = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 8), MAT.cheekPink);
+        pinkNose.scale.set(1.2, 0.75, 0.7);
+        pinkNose.position.set(0, 0.01, 0.52);
+        snoutGroup.add(pinkNose);
+        headGroup.add(snoutGroup);
+
+        const jawGroup = new THREE.Group();
+        jawGroup.position.set(0, -0.17, 0.20);
+        const lowerJaw = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 10), woolMat);
+        lowerJaw.scale.set(0.85, 0.55, 1.1);
+        lowerJaw.position.z = 0.08;
+        const beard = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.22, 8), woolMat);
+        beard.rotation.x = Math.PI - 0.25;
+        beard.position.set(0, -0.14, 0.10);
+        jawGroup.add(lowerJaw, beard);
+        headGroup.add(jawGroup);
+
+        const leftEyeGroup = new THREE.Group();
+        leftEyeGroup.position.set(-0.18, 0.12, 0.28);
+        const eyeW1 = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10), MAT.eyeWhite);
+        const pup1 = new THREE.Mesh(new THREE.SphereGeometry(0.064, 10, 8), MAT.eyePupil);
+        pup1.scale.set(1.15, 0.85, 0.8);
+        pup1.position.z = 0.078;
+        const catch1 = new THREE.Mesh(new THREE.SphereGeometry(0.024, 8, 6), MAT.eyeWhite);
+        catch1.position.set(0.025, 0.025, 0.13);
+        leftEyeGroup.add(eyeW1, pup1, catch1);
+
+        const rightEyeGroup = leftEyeGroup.clone();
+        rightEyeGroup.position.x = 0.18;
+        headGroup.add(leftEyeGroup, rightEyeGroup);
+
+        const leftCheek = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), MAT.cheekPink);
+        leftCheek.position.set(-0.24, -0.05, 0.28);
+        const rightCheek = leftCheek.clone();
+        rightCheek.position.x = 0.24;
+        headGroup.add(leftCheek, rightCheek);
+
+        const leftEar = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 8), woolMat);
+        leftEar.scale.set(1.45, 0.42, 0.65);
+        leftEar.position.set(-0.38, 0.08, 0.02);
+        leftEar.rotation.z = 0.28;
+        const rightEar = leftEar.clone();
+        rightEar.position.x = 0.38;
+        rightEar.rotation.z = -0.28;
+        headGroup.add(leftEar, rightEar);
+
+        [-0.14, 0.14].forEach((hx, hi) => {
+          const horn = new THREE.Mesh(new THREE.ConeGeometry(0.072, 0.26, 10), MAT.hornTan);
+          horn.position.set(hx, 0.39, -0.04);
+          horn.rotation.x = -0.32;
+          horn.rotation.z = hi === 0 ? 0.22 : -0.22;
+          headGroup.add(horn);
+        });
+
+        const dropletGroup = new THREE.Group();
+        const drop1 = new THREE.Mesh(new THREE.OctahedronGeometry(0.068, 1), MAT.dropletGem);
+        drop1.scale.set(0.8, 1.35, 0.8);
+        drop1.position.set(0.12, -0.28, 0.42);
+        const drop2 = drop1.clone();
+        drop2.scale.set(0.55, 0.95, 0.55);
+        drop2.position.set(-0.10, -0.34, 0.38);
+        dropletGroup.add(drop1, drop2);
+        dropletGroup.visible = false;
+        headGroup.add(dropletGroup);
+
+        const shooHintRing = new THREE.Mesh(
+          new THREE.RingGeometry(0.36, 0.45, 24),
+          new THREE.MeshBasicMaterial({ color: 0xffbe0b, side: THREE.DoubleSide, transparent: true, opacity: 0.0 })
+        );
+        shooHintRing.position.set(0, 0.0, 0.22);
+        headGroup.add(shooHintRing);
+
+        root.position.set(cfg.homeX, cfg.homeY, cfg.homeZ);
+        goatsGroup.add(headGroup);
+        goatsGroup.add(root);
+
+        const targetShadowRing = new THREE.Mesh(
+          new THREE.RingGeometry(0.20, 0.31, 24),
+          new THREE.MeshBasicMaterial({
+            color: cfg.side > 0 ? 0x0096c7 : 0xe63946,
+            side: THREE.DoubleSide,
+            transparent: true,
+            opacity: 0.72
+          })
+        );
+        targetShadowRing.rotation.x = -Math.PI / 2;
+        targetShadowRing.position.y = 0.068;
+        targetShadowRing.visible = false;
+        worldGroup.add(targetShadowRing);
+
+        return {
+          cfg,
+          active: cfg.id === 0,
+          appearScale: cfg.id === 0 ? 1 : 0,
+          behavior: 'GOAT_WATCHING_AFAR',
+          neckProgress: 0,
+          recoilTimer: 0,
+          chewTimer: 0,
+          boingPhase: 0,
+          bitesTaken: 0,
+          targetCell: null,
+          root,
+          bodyGroup,
+          bellyMesh,
+          neckSegments,
+          headGroup,
+          snoutGroup,
+          jawGroup,
+          leftEyeGroup,
+          rightEyeGroup,
+          leftCheek,
+          rightCheek,
+          leftEar,
+          rightEar,
+          dropletGroup,
+          shooHintRing,
+          targetShadowRing
+        };
+      }
+
+      const goats = GOAT_CONFIGS.map(buildComicalGoat3D);
+
+      /* =====================================================================
+       * ゲーム状態モデル・連鎖伝播エンジン
+       * ===================================================================== */
+      const gameState = {
+        stateId: STATE_PLAYING,
+        stage: 1,
+        time: 0,
+        hasDrawnOnce: false,
+        survivingCells: TOTAL_CELLS,
+        drawnSurvivingCells: 0,
+        unpaintedSurviving: TOTAL_CELLS,
+        remainRatio: 1.0,
+        drawRatio: 0.0,
+        aromaLevel: 0.0,
+        scrapCount: 0,
+        gatheredGoatCount: 1,
+        canDrawPaper: true,
+        crayonMode: 'CRAYON_INVITE_BOUNCE',
+        crayonWorldX: 0,
+        crayonWorldZ: 0,
+        crayonVelX: 0,
+        crayonVelZ: 0,
+        activeColorIdx: 0,
+        availableActions: ['DRAG_DRAW_PAPER', 'TAP_SHOO_GOAT', 'TAP_NEW_PAPER_STACK', 'ORBIT_CAMERA']
+      };
+
+      const camCtrl = {
+        azimuth: 0.0,
+        elevation: 0.84,
+        distance: 7.45,
+        targetAzimuth: 0.0,
+        targetElevation: 0.84,
+        targetDistance: 7.45,
+        focusX: 0.0,
+        focusZ: 0.05,
+        targetFocusX: 0.0,
+        targetFocusZ: 0.05
+      };
+
+      function recomputePaperMetrics() {
+        let surviving = 0;
+        let drawnSurviving = 0;
+        for (let i = 0; i < cells.length; i++) {
+          const c = cells[i];
+          if (!c.eaten) {
+            surviving++;
+            if (c.drawn) drawnSurviving++;
+          }
+        }
+        gameState.survivingCells = surviving;
+        gameState.drawnSurvivingCells = drawnSurviving;
+        gameState.unpaintedSurviving = surviving - drawnSurviving;
+        gameState.remainRatio = surviving / TOTAL_CELLS;
+        gameState.drawRatio = surviving > 0 ? drawnSurviving / surviving : 0;
+        gameState.aromaLevel = Math.min(1.0, (drawnSurviving / TOTAL_CELLS) * 1.15 + gameState.scrapCount * 0.05);
+
+        for (let i = 0; i < cells.length; i++) {
+          const c = cells[i];
+          if (c.eaten) {
+            c.tileGroup.visible = false;
+            continue;
+          }
+          c.tileGroup.visible = true;
+          const leftEaten = c.col > 0 && cells[c.row * COLS + (c.col - 1)].eaten;
+          const rightEaten = c.col < COLS - 1 && cells[c.row * COLS + (c.col + 1)].eaten;
+          const topEaten = c.row > 0 && cells[(c.row - 1) * COLS + c.col].eaten;
+          const botEaten = c.row < ROWS - 1 && cells[(c.row + 1) * COLS + c.col].eaten;
+          c.biteNotches.left.visible = leftEaten;
+          c.biteNotches.right.visible = rightEaten;
+          c.biteNotches.top.visible = topEaten;
+          c.biteNotches.bottom.visible = botEaten;
+
+          c.hintSparkle.visible =
+            gameState.stateId === STATE_PLAYING &&
+            !c.drawn &&
+            (gameState.drawRatio >= 0.72 || gameState.unpaintedSurviving <= 5);
+        }
+      }
+
+      function propagateStageAndHerd() {
+        if (gameState.stateId !== STATE_PLAYING) return;
+
+        let nextStage = 1;
+        if (gameState.drawRatio >= STAGE4_DRAW_THRESHOLD || gameState.survivingCells <= STAGE4_HALF_CELLS) {
+          nextStage = 4;
+        } else if (gameState.drawRatio >= STAGE3_DRAW_THRESHOLD) {
+          nextStage = 3;
+        } else if (gameState.drawRatio >= STAGE2_DRAW_THRESHOLD) {
+          nextStage = 2;
+        }
+        if (nextStage > gameState.stage) {
+          gameState.stage = nextStage;
+          SoundFX.playBell();
+        }
+
+        goats[0].active = true;
+        goats[1].active = gameState.stage >= 3;
+        const extraSpectators =
+          gameState.stage >= 4
+            ? Math.min(4, 1 + Math.floor(gameState.scrapCount / 2) + (gameState.drawRatio >= 0.88 ? 2 : 0))
+            : Math.min(2, Math.floor(gameState.scrapCount / 3));
+
+        for (let s = 0; s < 4; s++) {
+          goats[2 + s].active = s < extraSpectators;
+        }
+        gameState.gatheredGoatCount = goats.filter((g) => g.active).length;
+
+        camCtrl.targetDistance = 7.45 + (gameState.stage - 1) * 0.34 + (gameState.gatheredGoatCount - 1) * 0.11;
+      }
+
+      function pickOuterTargetCell(side) {
+        const candidates = cells.filter((c) => !c.eaten);
+        if (candidates.length === 0) return null;
+        candidates.sort((a, b) => {
+          const sideScoreA = side > 0 ? -a.col : a.col;
+          const sideScoreB = side > 0 ? -b.col : b.col;
+          if (sideScoreA !== sideScoreB) return sideScoreA - sideScoreB;
+          return Math.abs(a.row - 1.5) - Math.abs(b.row - 1.5);
+        });
+        return candidates[0];
+      }
+
+      function evaluateCompletionOrFailure() {
+        recomputePaperMetrics();
+        if (gameState.stateId !== STATE_PLAYING) return gameState.stateId;
+
+        const resetBtnEl = document.getElementById('resetBtn');
+
+        if (gameState.remainRatio < SHAPED_MIN_RATIO) {
+          gameState.stateId = STATE_EATEN_SCRAP_HAPPENING;
+          gameState.canDrawPaper = false;
+          gameState.crayonMode = 'CRAYON_DROPPED_LOCKED';
+          gameState.availableActions = ['TAP_NEW_PAPER_STACK', 'ORBIT_CAMERA'];
+
+          grandFrameGroup.visible = false;
+          shapedCardTasselGroup.visible = false;
+          burpConfettiGroup.visible = true;
+          stackBeaconRing.visible = true;
+          inviteRipple.visible = false;
+          if (resetBtnEl) resetBtnEl.classList.add('pulse-ready');
+
+          for (let i = 0; i < goats.length; i++) {
+            if (i < 4) goats[i].active = true;
+            goats[i].behavior = 'GOAT_FULL_BELLY_RUB';
+            goats[i].neckProgress = 0.18;
+            goats[i].targetShadowRing.visible = false;
+            goats[i].dropletGroup.visible = false;
+          }
+          gameState.gatheredGoatCount = goats.filter((g) => g.active).length;
+          SoundFX.playFullBelly();
+          return gameState.stateId;
+        }
+
+        if (gameState.survivingCells > 0 && gameState.unpaintedSurviving === 0) {
+          gameState.canDrawPaper = false;
+          gameState.availableActions = ['TAP_NEW_PAPER_STACK', 'ORBIT_CAMERA'];
+          stackBeaconRing.visible = true;
+          inviteRipple.visible = false;
+          if (resetBtnEl) resetBtnEl.classList.add('pulse-ready');
+
+          if (gameState.remainRatio >= GRAND_COMPLETE_RATIO) {
+            gameState.stateId = STATE_GRAND_LETTER_COMPLETE;
+            gameState.crayonMode = 'CRAYON_PROUD_REST';
+            grandFrameGroup.visible = true;
+            shapedCardTasselGroup.visible = false;
+            burpConfettiGroup.visible = false;
+
+            goats.forEach((g) => {
+              g.behavior = 'GOAT_APPLAUD_NOD';
+              g.neckProgress = 0.08;
+              g.targetShadowRing.visible = false;
+              g.dropletGroup.visible = false;
+            });
+            SoundFX.playFanfare(true);
+          } else {
+            gameState.stateId = STATE_SHAPED_CARD_COMPLETE;
+            gameState.crayonMode = 'CRAYON_PROUD_REST';
+            grandFrameGroup.visible = false;
+            shapedCardTasselGroup.visible = true;
+            burpConfettiGroup.visible = false;
+
+            goats.forEach((g) => {
+              g.active = true;
+              g.behavior = 'GOAT_HAPPY_DANCE';
+              g.neckProgress = 0.12;
+              g.targetShadowRing.visible = false;
+              g.dropletGroup.visible = false;
+            });
+            gameState.gatheredGoatCount = goats.length;
+            SoundFX.playFanfare(false);
+          }
+          return gameState.stateId;
+        }
+
+        return gameState.stateId;
+      }
+
+      function performGoatChomp(goat, maxCellsToEat) {
+        if (gameState.stateId !== STATE_PLAYING) return 0;
+        const count = maxCellsToEat || (gameState.stage >= 3 ? 2 : 1);
+        let eatenNow = 0;
+        let lastColorHex = 0xfff6e0;
+
+        for (let k = 0; k < count; k++) {
+          const target = k === 0 && goat.targetCell && !goat.targetCell.eaten
+            ? goat.targetCell
+            : pickOuterTargetCell(goat.cfg.side);
+          if (!target) break;
+          target.eaten = true;
+          target.tileGroup.visible = false;
+          if (target.drawn) {
+            lastColorHex = CRAYON_PALETTE[(target.col + target.row * 2) % CRAYON_PALETTE.length];
+          }
+          eatenNow++;
+        }
+
+        if (eatenNow > 0) {
+          goat.bitesTaken += 1;
+          gameState.scrapCount += 1;
+          const mouthPos = goat.headGroup.position.clone();
+          mouthPos.y += 0.15;
+          spawnCrumpledScrap(mouthPos, goat.cfg.side, lastColorHex);
+          SoundFX.playMunch();
+
+          recomputePaperMetrics();
+          propagateStageAndHerd();
+          evaluateCompletionOrFailure();
+        }
+        return eatenNow;
+      }
+
+      /* =====================================================================
+       * ユーザー入力評価関数
+       * ===================================================================== */
+      function paintAtWorldPoint(wx, wz, brushBoost) {
+        if (!gameState.canDrawPaper || gameState.stateId !== STATE_PLAYING) return 0;
+        let newlyCompleted = 0;
+        const radius = brushBoost || BRUSH_RADIUS;
+
+        for (let i = 0; i < cells.length; i++) {
+          const c = cells[i];
+          if (c.eaten) continue;
+          const dist = Math.hypot(wx - c.worldX, wz - c.worldZ);
+          if (dist <= radius) {
+            gameState.hasDrawnOnce = true;
+            const prevDrawn = c.drawn;
+            c.drawProgress = Math.min(1.0, c.drawProgress + 1.0);
+            if (c.drawProgress >= 1.0 && !prevDrawn) {
+              c.drawn = true;
+              c.motifGroup.visible = true;
+              c.motifGroup.scale.set(1, 1, 1);
+              newlyCompleted++;
+              gameState.activeColorIdx = (c.col + c.row * 2) % CRAYON_PALETTE.length;
+              crayonBodyMat.color.setHex(CRAYON_PALETTE[gameState.activeColorIdx]);
+              SoundFX.playDrawPop(c.idx);
+            }
+          }
+        }
+
+        if (newlyCompleted > 0) {
+          recomputePaperMetrics();
+          propagateStageAndHerd();
+          evaluateCompletionOrFailure();
+        }
+        return newlyCompleted;
+      }
+
+      function tryShooGoatAtWorldPoint(wx, wz, swipeDx) {
+        if (gameState.stateId !== STATE_PLAYING) return null;
+        for (let i = 0; i < 2; i++) {
+          const g = goats[i];
+          if (!g.active || g.recoilTimer > 0) continue;
+          if (gameState.stage < 2 && i === 0) continue;
+
+          const headPos = g.headGroup.position;
+          const midSeg = g.neckSegments[4].position;
+          const dHead = Math.hypot(wx - headPos.x, wz - headPos.z);
+          const dNeck = Math.hypot(wx - midSeg.x, wz - midSeg.z);
+          const minDist = Math.min(dHead, dNeck);
+
+          const outwardBonus = (swipeDx || 0) * g.cfg.side > 0.05 ? 0.25 : 0.0;
+          if (minDist <= SHOO_HIT_RADIUS + outwardBonus && g.neckProgress > 0.08) {
+            const wasClamping = g.neckProgress >= CLAMP_NIBBLE_THRESHOLD;
+            if (wasClamping) {
+              performGoatChomp(g, 1);
+            }
+            if (gameState.stateId === STATE_PLAYING) {
+              g.behavior = 'GOAT_RECOIL_STUNNED';
+              g.neckProgress = 0.0;
+              g.recoilTimer = 2.15;
+              g.chewTimer = 0;
+              g.boingPhase = 1.0;
+              g.targetShadowRing.visible = false;
+              g.dropletGroup.visible = false;
+              SoundFX.playBoingShoo();
+            }
+            return wasClamping ? 'SHOOED_LATE_NIBBLED' : 'SHOOED_CLEAN';
+          }
+        }
+        return null;
+      }
+
+      /* =====================================================================
+       * 物理・ヤギ首伸縮・3Dアニメーション更新ループ
+       * ===================================================================== */
+      function stepSimulation(dt) {
+        gameState.time += dt;
+        SoundFX.tickBGM(dt, gameState.stage, gameState.stateId === STATE_PLAYING && gameState.hasDrawnOnce);
+
+        for (let i = 0; i < activeScraps.length; i++) {
+          const s = activeScraps[i];
+          if (s.flight < 1.0) {
+            s.flight = Math.min(1.0, s.flight + dt * 2.4);
+            const t = s.flight;
+            s.mesh.position.lerpVectors(s.startPos, s.targetPos, t);
+            s.mesh.position.y += Math.sin(t * Math.PI) * 0.85;
+            s.mesh.rotation.x += dt * 5.0;
+            s.mesh.rotation.z += dt * 4.0;
+          }
+        }
+
+        if (gameState.stateId === STATE_PLAYING) {
+          for (let i = 0; i < 2; i++) {
+            const g = goats[i];
+            if (!g.active) continue;
+
+            if (i === 0 && gameState.stage === 1) {
+              g.behavior = 'GOAT_WATCHING_AFAR';
+              g.neckProgress = 0;
+              g.targetShadowRing.visible = false;
+              g.dropletGroup.visible = false;
+              continue;
+            }
+
+            if (g.recoilTimer > 0) {
+              g.recoilTimer = Math.max(0, g.recoilTimer - dt);
+              g.boingPhase = Math.max(0, g.boingPhase - dt * 1.4);
+              g.targetShadowRing.visible = false;
+              g.dropletGroup.visible = false;
+              if (g.recoilTimer === 0) {
+                g.behavior = 'GOAT_STRETCHING';
+              }
+              continue;
+            }
+
+            if (g.chewTimer > 0) {
+              g.chewTimer = Math.max(0, g.chewTimer - dt);
+              g.behavior = 'GOAT_CHEWING';
+              g.targetShadowRing.visible = false;
+              g.dropletGroup.visible = false;
+              if (g.chewTimer === 0) {
+                g.neckProgress = gameState.stage >= 4 ? 0.32 : 0.08;
+                g.behavior = 'GOAT_STRETCHING';
+              }
+              continue;
+            }
+
+            g.targetCell = pickOuterTargetCell(g.cfg.side);
+            if (!g.targetCell) continue;
+
+            g.behavior = 'GOAT_STRETCHING';
+            const stretchRate =
+              gameState.stage >= 4 ? 0.55 :
+              gameState.stage === 3 ? 0.31 : 0.24;
+
+            g.neckProgress += stretchRate * dt;
+
+            if (g.neckProgress >= 0.62) {
+              g.targetShadowRing.visible = true;
+              g.targetShadowRing.position.set(g.targetCell.worldX, 0.068, g.targetCell.worldZ);
+              const pulse = 0.88 + Math.sin(gameState.time * 10) * 0.14;
+              g.targetShadowRing.scale.set(pulse, pulse, 1);
+              g.dropletGroup.visible = true;
+            } else {
+              g.targetShadowRing.visible = false;
+              g.dropletGroup.visible = false;
+            }
+
+            if (g.neckProgress >= 1.0) {
+              g.chewTimer = 0.20;
+              g.neckProgress = 0.55;
+              g.targetShadowRing.visible = false;
+              g.dropletGroup.visible = false;
+              performGoatChomp(g, gameState.stage >= 3 ? 2 : 1);
+              if (gameState.stateId !== STATE_PLAYING) break;
+            }
+          }
+        }
+      }
+
+      function syncVisualScene(dt) {
+        const t = gameState.time;
+
+        clouds.forEach((cg, idx) => {
+          cg.position.x += dt * (0.12 + idx * 0.03);
+          if (cg.position.x > 11) cg.position.x = -11;
+        });
+
+        if (gameState.stateId === STATE_GRAND_LETTER_COMPLETE) {
+          paperRootGroup.position.y += (0.58 - paperRootGroup.position.y) * Math.min(1, dt * 5);
+          paperRootGroup.rotation.x += (0.36 - paperRootGroup.rotation.x) * Math.min(1, dt * 5);
+        } else if (gameState.stateId === STATE_SHAPED_CARD_COMPLETE) {
+          paperRootGroup.position.y += ((0.44 + Math.sin(t * 2.6) * 0.06) - paperRootGroup.position.y) * Math.min(1, dt * 5);
+          paperRootGroup.rotation.x += (0.28 - paperRootGroup.rotation.x) * Math.min(1, dt * 5);
+          floatingCharms.forEach((ch, idx) => {
+            ch.rotation.y += dt * 2.2;
+            ch.position.y = 0.46 + Math.sin(t * 3.0 + idx) * 0.14;
+          });
+        } else {
+          paperRootGroup.position.y += (0 - paperRootGroup.position.y) * Math.min(1, dt * 8);
+          paperRootGroup.rotation.x += (0 - paperRootGroup.rotation.x) * Math.min(1, dt * 8);
+        }
+
+        if (burpConfettiGroup.visible) {
+          burpBits.forEach((b, idx) => {
+            const cycle = (t * 1.4 + idx * 0.17) % 1.0;
+            const originX = b.side * 2.55;
+            b.mesh.position.set(
+              originX - b.side * cycle * 1.15 + Math.cos(t * 4 + b.phase) * 0.18,
+              0.72 + cycle * 1.05,
+              Math.sin(t * 3 + b.phase) * b.radius
+            );
+            b.mesh.rotation.x += dt * 4;
+            b.mesh.rotation.y += dt * 5;
+            const sc = Math.sin(cycle * Math.PI);
+            b.mesh.scale.setScalar(Math.max(0.01, sc));
+          });
+        }
+
+        if (stackBeaconRing.visible) {
+          const s = 1.0 + Math.sin(t * 5.0) * 0.10;
+          stackBeaconRing.scale.set(s, s, 1);
+        }
+
+        for (let i = 0; i < cells.length; i++) {
+          const c = cells[i];
+          if (c.hintSparkle.visible) {
+            c.hintSparkle.rotation.y += dt * 3.5;
+            c.hintSparkle.position.y = 0.12 + Math.sin(t * 5.5 + i) * 0.035;
+          }
+        }
+
+        if (gameState.crayonMode === 'CRAYON_DROPPED_LOCKED') {
+          crayonTool.position.x += (1.55 - crayonTool.position.x) * Math.min(1, dt * 6);
+          crayonTool.position.z += (1.42 - crayonTool.position.z) * Math.min(1, dt * 6);
+          crayonTool.position.y = 0.10;
+          crayonInner.rotation.z = Math.PI / 2;
+          crayonInner.rotation.x = 0.35 + Math.sin(t * 2) * 0.05;
+        } else if (gameState.crayonMode === 'CRAYON_PROUD_REST') {
+          crayonTool.position.x += (-2.25 - crayonTool.position.x) * Math.min(1, dt * 5);
+          crayonTool.position.z += (0.85 - crayonTool.position.z) * Math.min(1, dt * 5);
+          crayonTool.position.y = 0.18 + Math.abs(Math.sin(t * 3.4)) * 0.14;
+          crayonInner.rotation.z = -0.22;
+          crayonInner.rotation.x = 0.15;
+        } else {
+          crayonTool.position.x += (gameState.crayonWorldX - crayonTool.position.x) * Math.min(1, dt * 18);
+          crayonTool.position.z += (gameState.crayonWorldZ - crayonTool.position.z) * Math.min(1, dt * 18);
+          const inviteHop = !gameState.hasDrawnOnce ? Math.abs(Math.sin(t * 4.6)) * 0.24 : 0.02;
+          crayonTool.position.y = 0.04 + inviteHop;
+          crayonInner.rotation.z = -0.28 - Math.max(-0.35, Math.min(0.35, gameState.crayonVelX * 0.35));
+          crayonInner.rotation.x = 0.18 + Math.max(-0.35, Math.min(0.35, gameState.crayonVelZ * 0.35));
+          inviteRipple.visible = !gameState.hasDrawnOnce && gameState.stateId === STATE_PLAYING;
+          if (inviteRipple.visible) {
+            const rs = 0.9 + Math.sin(t * 4.6) * 0.25;
+            inviteRipple.scale.set(rs, rs, 1);
+          }
+        }
+        gameState.crayonVelX *= 0.85;
+        gameState.crayonVelZ *= 0.85;
+
+        for (let i = 0; i < goats.length; i++) {
+          const g = goats[i];
+          const targetAppear = g.active ? 1.0 : 0.0;
+          g.appearScale += (targetAppear - g.appearScale) * Math.min(1, dt * 12);
+
+          const vis = g.appearScale > 0.02;
+          g.root.visible = vis;
+          g.headGroup.visible = vis;
+          g.neckSegments.forEach((seg) => { seg.visible = vis; });
+          if (!vis) continue;
+
+          let bodyX = g.cfg.homeX;
+          let bodyY = g.cfg.homeY;
+          let bodyZ = g.cfg.homeZ;
+          const isAfarStage1 = i === 0 && gameState.stage === 1 && gameState.stateId === STATE_PLAYING;
+          if (isAfarStage1) {
+            const approach = Math.min(1.0, gameState.drawRatio / STAGE2_DRAW_THRESHOLD);
+            bodyX = g.cfg.farX + (g.cfg.homeX - g.cfg.farX) * approach;
+            bodyZ = g.cfg.farZ + (g.cfg.homeZ - g.cfg.farZ) * approach;
+            bodyY = -0.54 + approach * 0.09;
+          }
+
+          if (g.behavior === 'GOAT_HAPPY_DANCE') {
+            bodyY += Math.abs(Math.sin(t * 5.2 + i)) * 0.22;
+          } else if (g.behavior === 'GOAT_FULL_BELLY_RUB') {
+            bodyY += Math.sin(t * 2.2 + i) * 0.05;
+          } else {
+            bodyY += Math.sin(t * 3.0 + i * 1.3) * 0.04;
+          }
+
+          g.root.position.set(bodyX, bodyY, bodyZ);
+          g.root.scale.setScalar(g.appearScale);
+          if (isAfarStage1) {
+            g.root.rotation.y = -0.35;
+          } else if (g.cfg.side > 0) {
+            g.root.rotation.y = Math.PI;
+          } else if (g.cfg.side === 0) {
+            g.root.rotation.y = 0;
+          }
+
+          const bellyBoost = g.behavior === 'GOAT_FULL_BELLY_RUB'
+            ? 1.48
+            : 1.0 + Math.min(0.42, g.bitesTaken * 0.085);
+          g.bellyMesh.scale.set(bellyBoost, bellyBoost * 0.95, bellyBoost);
+
+          const cheekBoost = (g.chewTimer > 0 || g.behavior === 'GOAT_FULL_BELLY_RUB')
+            ? 1.42 + Math.sin(t * 16) * 0.16
+            : 1.0 + Math.min(0.25, g.bitesTaken * 0.05);
+          g.leftCheek.scale.setScalar(cheekBoost);
+          g.rightCheek.scale.setScalar(cheekBoost);
+
+          const inwardX = isAfarStage1 ? -0.15 : -g.cfg.side * 0.42;
+          const forwardZ = (g.cfg.side === 0 || isAfarStage1) ? 0.35 : 0;
+
+          const shoulder = new THREE.Vector3(
+            bodyX + inwardX,
+            bodyY + 0.35,
+            bodyZ + forwardZ
+          );
+
+          const idleHead = new THREE.Vector3(
+            bodyX + (isAfarStage1 ? -0.22 : -g.cfg.side * 0.68),
+            bodyY + 1.06 + Math.sin(t * 3.2 + i) * 0.05,
+            bodyZ + ((g.cfg.side === 0 || isAfarStage1) ? 0.62 : 0.06)
+          );
+
+          const activeTarget = g.targetCell || pickOuterTargetCell(g.cfg.side);
+          const targetPos = (g.cfg.role === 'eater' && activeTarget)
+            ? new THREE.Vector3(activeTarget.worldX + g.cfg.side * 0.22, 0.40, activeTarget.worldZ)
+            : idleHead;
+
+          const ext = Math.max(0, Math.min(1, g.neckProgress));
+          const headPos = new THREE.Vector3().lerpVectors(idleHead, targetPos, ext);
+
+          if (g.boingPhase > 0) {
+            const boing = Math.sin(t * 28) * g.boingPhase * 0.32;
+            headPos.x += g.cfg.side * Math.abs(boing);
+            headPos.y += boing * 0.6;
+          }
+
+          const ctrlPt = new THREE.Vector3(
+            (shoulder.x + headPos.x) * 0.5,
+            Math.max(shoulder.y, headPos.y) + 0.50 + ext * 0.38,
+            (shoulder.z + headPos.z) * 0.5
+          );
+
+          for (let s = 0; s < g.neckSegments.length; s++) {
+            const u = (s + 1) / (g.neckSegments.length + 1);
+            const inv = 1 - u;
+            const px = inv * inv * shoulder.x + 2 * inv * u * ctrlPt.x + u * u * headPos.x;
+            const py = inv * inv * shoulder.y + 2 * inv * u * ctrlPt.y + u * u * headPos.y;
+            const pz = inv * inv * shoulder.z + 2 * inv * u * ctrlPt.z + u * u * headPos.z;
+            g.neckSegments[s].position.set(px, py, pz);
+            g.neckSegments[s].scale.setScalar(g.appearScale);
+          }
+
+          g.headGroup.position.copy(headPos);
+          g.headGroup.scale.setScalar(g.appearScale);
+
+          const lookTarget = (g.cfg.role === 'eater' && !isAfarStage1 && activeTarget)
+            ? new THREE.Vector3(activeTarget.worldX, 0.12, activeTarget.worldZ)
+            : new THREE.Vector3(0, 0.18, 0.1);
+          g.headGroup.lookAt(lookTarget);
+
+          if (g.behavior === 'GOAT_APPLAUD_NOD') {
+            g.headGroup.rotation.x += Math.sin(t * 7.5 + i) * 0.22;
+            g.leftEar.rotation.z = 0.28 + Math.sin(t * 12) * 0.35;
+            g.rightEar.rotation.z = -0.28 - Math.sin(t * 12) * 0.35;
+          } else {
+            g.leftEar.rotation.z = 0.28 + Math.sin(t * 4 + i) * 0.08;
+            g.rightEar.rotation.z = -0.28 - Math.sin(t * 4 + i) * 0.08;
+          }
+
+          const eyeScale = g.recoilTimer > 1.1 ? 1.52 : 1.0;
+          g.leftEyeGroup.scale.setScalar(eyeScale);
+          g.rightEyeGroup.scale.setScalar(eyeScale);
+
+          g.snoutGroup.position.y = ext > 0.55 ? Math.sin(t * 18) * 0.025 : 0;
+          g.jawGroup.rotation.x = (g.chewTimer > 0 || ext > 0.82) ? Math.abs(Math.sin(t * 16)) * 0.38 : 0.04;
+
+          const showShooRing = gameState.stateId === STATE_PLAYING && g.cfg.role === 'eater' && ext > 0.35 && g.recoilTimer <= 0;
+          g.shooHintRing.material.opacity = showShooRing ? 0.35 + Math.sin(t * 8) * 0.18 : 0.0;
+          const ringSc = 0.95 + Math.sin(t * 8) * 0.12;
+          g.shooHintRing.scale.set(ringSc, ringSc, 1);
+        }
+
+        camCtrl.azimuth += (camCtrl.targetAzimuth - camCtrl.azimuth) * Math.min(1, dt * 8);
+        camCtrl.elevation += (camCtrl.targetElevation - camCtrl.elevation) * Math.min(1, dt * 8);
+        camCtrl.distance += (camCtrl.targetDistance - camCtrl.distance) * Math.min(1, dt * 5);
+        camCtrl.focusX += (camCtrl.targetFocusX - camCtrl.focusX) * Math.min(1, dt * 7);
+        camCtrl.focusZ += (camCtrl.targetFocusZ - camCtrl.focusZ) * Math.min(1, dt * 7);
+
+        const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+        const aspectZoom = aspect < 1.32 ? Math.min(1.55, 1.32 / Math.max(0.56, aspect)) : 1.0;
+        const dist = camCtrl.distance * aspectZoom;
+
+        const cx = camCtrl.focusX + Math.sin(camCtrl.azimuth) * Math.cos(camCtrl.elevation) * dist;
+        const cy = Math.sin(camCtrl.elevation) * dist;
+        const cz = camCtrl.focusZ + Math.cos(camCtrl.azimuth) * Math.cos(camCtrl.elevation) * dist;
+        camera.position.set(cx, cy, cz);
+        camera.lookAt(camCtrl.focusX * 0.55, 0.12, camCtrl.focusZ * 0.55);
+      }
+
+      /* =====================================================================
+       * 新しい白紙シートへのリセット
+       * ===================================================================== */
+      function resetToFreshPaper() {
+        gameState.stateId = STATE_PLAYING;
+        gameState.stage = 1;
+        gameState.hasDrawnOnce = false;
+        gameState.scrapCount = 0;
+        gameState.gatheredGoatCount = 1;
+        gameState.canDrawPaper = true;
+        gameState.crayonMode = 'CRAYON_INVITE_BOUNCE';
+        gameState.crayonWorldX = 0;
+        gameState.crayonWorldZ = 0;
+        crayonBodyMat.color.setHex(CRAYON_PALETTE[0]);
+        gameState.availableActions = ['DRAG_DRAW_PAPER', 'TAP_SHOO_GOAT', 'TAP_NEW_PAPER_STACK', 'ORBIT_CAMERA'];
+
+        cells.forEach((c) => {
+          c.eaten = false;
+          c.drawn = false;
+          c.drawProgress = 0;
+          c.tileGroup.visible = true;
+          c.motifGroup.visible = false;
+          c.motifGroup.scale.set(0.001, 0.001, 0.001);
+          c.hintSparkle.visible = false;
+          Object.values(c.biteNotches).forEach((n) => { n.visible = false; });
+        });
+
+        while (activeScraps.length > 0) {
+          const s = activeScraps.pop();
+          scrapPileGroup.remove(s.mesh);
+        }
+
+        goats.forEach((g, idx) => {
+          g.active = idx === 0;
+          g.appearScale = idx === 0 ? 1 : 0;
+          g.behavior = 'GOAT_WATCHING_AFAR';
+          g.neckProgress = 0;
+          g.recoilTimer = 0;
+          g.chewTimer = 0;
+          g.boingPhase = 0;
+          g.bitesTaken = 0;
+          g.targetCell = null;
+          g.targetShadowRing.visible = false;
+          g.dropletGroup.visible = false;
+        });
+
+        grandFrameGroup.visible = false;
+        shapedCardTasselGroup.visible = false;
+        burpConfettiGroup.visible = false;
+        stackBeaconRing.visible = false;
+        paperRootGroup.position.set(0, 0, 0);
+        paperRootGroup.rotation.set(0, 0, 0);
+
+        const resetBtnEl = document.getElementById('resetBtn');
+        if (resetBtnEl) resetBtnEl.classList.remove('pulse-ready');
+
+        camCtrl.targetFocusX = 0;
+        camCtrl.targetFocusZ = 0.05;
+        camCtrl.targetDistance = 7.45;
+        recomputePaperMetrics();
+        syncVisualScene(1.0);
+      }
+
+      /* =====================================================================
+       * タップ＆ドラッグ操作
+       * ===================================================================== */
+      const raycaster = new THREE.Raycaster();
+      const pointerNDC = new THREE.Vector2();
+      const deskPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.05);
+      const hitVec = new THREE.Vector3();
+
+      const pointerState = {
+        down: false,
+        mode: 'NONE',
+        lastClientX: 0,
+        lastClientY: 0,
+        lastWorldX: 0,
+        lastWorldZ: 0
+      };
+
+      function clientToDeskWorld(clientX, clientY) {
+        const rect = renderer.domElement.getBoundingClientRect();
+        pointerNDC.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+        pointerNDC.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+        raycaster.setFromCamera(pointerNDC, camera);
+        const ok = raycaster.ray.intersectPlane(deskPlane, hitVec);
+        return ok ? { x: hitVec.x, z: hitVec.z } : null;
+      }
+
+      function isNearPaperBounds(wx, wz) {
+        const halfW = (COLS * CELL_SIZE) / 2 + 0.42;
+        const halfD = (ROWS * CELL_SIZE) / 2 + 0.42;
+        return Math.abs(wx) <= halfW && Math.abs(wz) <= halfD;
+      }
+
+      function isNearPaperStack(wx, wz) {
+        return Math.hypot(wx - newPaperStackGroup.position.x, wz - newPaperStackGroup.position.z) <= 0.85;
+      }
+
+      renderer.domElement.addEventListener('pointerdown', function (ev) {
+        SoundFX.unlock();
+        pointerState.down = true;
+        pointerState.lastClientX = ev.clientX;
+        pointerState.lastClientY = ev.clientY;
+
+        const wp = clientToDeskWorld(ev.clientX, ev.clientY);
+        if (!wp) {
+          pointerState.mode = 'ORBIT';
+          return;
+        }
+        pointerState.lastWorldX = wp.x;
+        pointerState.lastWorldZ = wp.z;
+
+        if (isNearPaperStack(wp.x, wp.z)) {
+          resetToFreshPaper();
+          SoundFX.playBell();
+          pointerState.mode = 'NONE';
+          return;
+        }
+
+        const shooRes = tryShooGoatAtWorldPoint(wp.x, wp.z, 0);
+        if (shooRes) {
+          pointerState.mode = 'SHOO';
+          camCtrl.targetFocusX = wp.x * 0.25;
+          return;
+        }
+
+        if (gameState.canDrawPaper && gameState.stateId === STATE_PLAYING && isNearPaperBounds(wp.x, wp.z)) {
+          pointerState.mode = 'DRAW';
+          gameState.crayonWorldX = wp.x;
+          gameState.crayonWorldZ = wp.z;
+          paintAtWorldPoint(wp.x, wp.z, BRUSH_RADIUS);
+          camCtrl.targetFocusX = wp.x * 0.34;
+          camCtrl.targetFocusZ = wp.z * 0.30;
+          return;
+        }
+
+        pointerState.mode = 'ORBIT';
+      });
+
+      window.addEventListener('pointermove', function (ev) {
+        if (!pointerState.down) return;
+        const dxClient = ev.clientX - pointerState.lastClientX;
+        const dyClient = ev.clientY - pointerState.lastClientY;
+        pointerState.lastClientX = ev.clientX;
+        pointerState.lastClientY = ev.clientY;
+
+        if (pointerState.mode === 'ORBIT') {
+          camCtrl.targetAzimuth = Math.max(-0.88, Math.min(0.88, camCtrl.targetAzimuth - dxClient * 0.0055));
+          camCtrl.targetElevation = Math.max(0.46, Math.min(1.24, camCtrl.targetElevation + dyClient * 0.0045));
+          return;
+        }
+
+        const wp = clientToDeskWorld(ev.clientX, ev.clientY);
+        if (!wp) return;
+
+        const wDx = wp.x - pointerState.lastWorldX;
+        const wDz = wp.z - pointerState.lastWorldZ;
+
+        tryShooGoatAtWorldPoint(wp.x, wp.z, wDx);
+
+        if (pointerState.mode === 'DRAW' && gameState.canDrawPaper && gameState.stateId === STATE_PLAYING) {
+          const dist = Math.hypot(wDx, wDz);
+          const steps = Math.max(1, Math.ceil(dist / 0.18));
+          for (let s = 1; s <= steps; s++) {
+            const u = s / steps;
+            paintAtWorldPoint(
+              pointerState.lastWorldX + wDx * u,
+              pointerState.lastWorldZ + wDz * u,
+              BRUSH_RADIUS
+            );
+          }
+          gameState.crayonWorldX = wp.x;
+          gameState.crayonWorldZ = wp.z;
+          gameState.crayonVelX = wDx * 14;
+          gameState.crayonVelZ = wDz * 14;
+
+          camCtrl.targetFocusX = Math.max(-1.1, Math.min(1.1, wp.x * 0.34));
+          camCtrl.targetFocusZ = Math.max(-0.75, Math.min(0.75, wp.z * 0.30));
+          camCtrl.targetAzimuth = Math.max(-0.45, Math.min(0.45, wp.x * 0.09));
+        }
+
+        pointerState.lastWorldX = wp.x;
+        pointerState.lastWorldZ = wp.z;
+      });
+
+      window.addEventListener('pointerup', function () {
+        pointerState.down = false;
+        pointerState.mode = 'NONE';
+      });
+
+      renderer.domElement.addEventListener('wheel', function (ev) {
+        ev.preventDefault();
+        camCtrl.targetDistance = Math.max(5.8, Math.min(10.8, camCtrl.targetDistance + ev.deltaY * 0.004));
+      }, { passive: false });
+
+      document.getElementById('resetBtn').addEventListener('click', function () {
+        SoundFX.unlock();
+        resetToFreshPaper();
+        SoundFX.playBell();
+      });
+
+      document.getElementById('soundBtn').addEventListener('click', function () {
+        SoundFX.muted = !SoundFX.muted;
+        if (!SoundFX.muted) SoundFX.unlock();
+        document.getElementById('soundOnIcon').style.display = SoundFX.muted ? 'none' : 'block';
+        document.getElementById('soundOffIcon').style.display = SoundFX.muted ? 'block' : 'none';
+      });
+
+      window.addEventListener('resize', function () {
+        camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      /* =====================================================================
+       * インタラクティブ実装完了条件 検証エンジン
+       * ===================================================================== */
+      function setupClimaxBenchmarkSnapshot() {
+        const prevMuted = SoundFX.muted;
+        SoundFX.muted = true;
+        resetToFreshPaper();
+
+        const eatenPreset = [
+          [0, 0], [0, 3], [5, 0], [5, 1], [5, 2], [5, 3], [0, 1]
+        ];
+        const eatenSet = new Set(eatenPreset.map((p) => p[1] * COLS + p[0]));
+        const unpaintedIdx = 2 * COLS + 2; // (col=2, row=2) -> world (-0.32, +0.32)
+
+        cells.forEach((c) => {
+          if (eatenSet.has(c.idx)) {
+            c.eaten = true;
+            c.drawn = false;
+            c.drawProgress = 0;
+            c.tileGroup.visible = false;
+          } else if (c.idx === unpaintedIdx) {
+            c.eaten = false;
+            c.drawn = false;
+            c.drawProgress = 0;
+            c.tileGroup.visible = true;
+            c.motifGroup.visible = false;
+          } else {
+            c.eaten = false;
+            c.drawn = true;
+            c.drawProgress = 1.0;
+            c.tileGroup.visible = true;
+            c.motifGroup.visible = true;
+            c.motifGroup.scale.set(1, 1, 1);
+          }
+        });
+
+        gameState.hasDrawnOnce = true;
+        gameState.stage = 4;
+        gameState.scrapCount = 4;
+        for (let s = 0; s < 4; s++) {
+          spawnCrumpledScrap(new THREE.Vector3(s % 2 === 0 ? 2.1 : -2.1, 0.5, 0), s % 2 === 0 ? 1 : -1, 0xfff6e0);
+        }
+
+        goats[0].active = true;
+        goats[0].appearScale = 1.0;
+        goats[0].neckProgress = 0.90;
+        goats[0].recoilTimer = 0;
+        goats[0].chewTimer = 0;
+        goats[0].targetCell = pickOuterTargetCell(1);
+
+        goats[1].active = true;
+        goats[1].appearScale = 1.0;
+        goats[1].neckProgress = 0.90;
+        goats[1].recoilTimer = 0;
+        goats[1].chewTimer = 0;
+        goats[1].targetCell = pickOuterTargetCell(-1);
+
+        goats[2].active = true;
+        goats[2].appearScale = 1.0;
+        goats[3].active = true;
+        goats[3].appearScale = 1.0;
+        goats[4].active = true;
+        goats[4].appearScale = 1.0;
+
+        recomputePaperMetrics();
+        syncVisualScene(1.0);
+        SoundFX.muted = prevMuted;
+      }
+
+      function runGestureWithConcreteInput(input) {
+        const prevMuted = SoundFX.muted;
+        SoundFX.muted = true;
+        setupClimaxBenchmarkSnapshot();
+
+        const dtStep = 0.02;
+        const totalSteps = Math.max(1, Math.round(input.durationSec / dtStep));
+        for (let step = 1; step <= totalSteps; step++) {
+          const u = step / totalSteps;
+          const wx = input.startX + (input.endX - input.startX) * u;
+          const wz = input.startZ + (input.endZ - input.startZ) * u;
+
+          stepSimulation(dtStep);
+          syncVisualScene(dtStep);
+          if (gameState.stateId !== STATE_PLAYING) break;
+
+          const shooed = tryShooGoatAtWorldPoint(wx, wz, input.endX - input.startX);
+          if (!shooed && isNearPaperBounds(wx, wz)) {
+            paintAtWorldPoint(wx, wz, BRUSH_RADIUS);
+          }
+          if (gameState.stateId !== STATE_PLAYING) break;
+        }
+        syncVisualScene(0.05);
+        SoundFX.muted = prevMuted;
+
+        return {
+          input,
+          stateId: gameState.stateId,
+          survivingCells: gameState.survivingCells,
+          remainRatio: Number(gameState.remainRatio.toFixed(4)),
+          unpaintedSurviving: gameState.unpaintedSurviving,
+          scrapCount: gameState.scrapCount,
+          gatheredGoatCount: gameState.gatheredGoatCount,
+          canDrawPaper: gameState.canDrawPaper,
+          crayonMode: gameState.crayonMode,
+          grandFrameVisible: grandFrameGroup.visible,
+          shapedTasselVisible: shapedCardTasselGroup.visible,
+          burpConfettiVisible: burpConfettiGroup.visible,
+          goatBehavior: goats[0].behavior,
+          availableActions: gameState.availableActions.slice()
+        };
+      }
+
+      window.__verifyInteractiveStates = function () {
+        // 1. 目標成立状態①: 残り白紙区画(-0.32, +0.32)を素早く(0.12秒)ドラッグして捕食前に描き切る
+        const caseGrand = runGestureWithConcreteInput({
+          startX: -0.42,
+          startZ: 0.26,
+          endX: -0.24,
+          endZ: 0.35,
+          durationSec: 0.12
+        });
+
+        // 2. 目標成立状態②: 食べられながら0.85秒かけて中央下からドラッグし、両側ヤギに計4区画かじられつつ描き切る
+        const caseShaped = runGestureWithConcreteInput({
+          startX: 0.15,
+          startZ: -0.92,
+          endX: -0.30,
+          endZ: 0.32,
+          durationSec: 0.85
+        });
+
+        // 3. 目標不成立状態（自動補正なし）: 白紙区画・ヤギ双方から外れた机手前端(0.0, 2.25)を3.40秒操作し食べ尽くされる
+        const caseEaten = runGestureWithConcreteInput({
+          startX: 0.0,
+          startZ: 2.25,
+          endX: 0.25,
+          endZ: 2.30,
+          durationSec: 3.40
+        });
+
+        const prevMuted = SoundFX.muted;
+        SoundFX.muted = true;
+        resetToFreshPaper();
+        SoundFX.muted = prevMuted;
+
+        const passed =
+          caseGrand.stateId === STATE_GRAND_LETTER_COMPLETE &&
+          caseGrand.remainRatio >= 0.70 &&
+          caseGrand.grandFrameVisible === true &&
+          caseShaped.stateId === STATE_SHAPED_CARD_COMPLETE &&
+          caseShaped.remainRatio >= 0.25 &&
+          caseShaped.remainRatio < 0.70 &&
+          caseShaped.shapedTasselVisible === true &&
+          caseEaten.stateId === STATE_EATEN_SCRAP_HAPPENING &&
+          caseEaten.remainRatio < 0.25 &&
+          caseEaten.burpConfettiVisible === true &&
+          caseEaten.canDrawPaper === false;
+
+        if (!passed) {
+          throw new Error('Interactive state verification failed: ' + JSON.stringify({ caseGrand, caseShaped, caseEaten }));
+        }
+        return { passed, cases: [caseGrand, caseShaped, caseEaten] };
+      };
+
+      window.__gameDebug = {
+        gameState,
+        cells,
+        goats,
+        camera,
+        camCtrl,
+        runGestureWithConcreteInput,
+        resetToFreshPaper
+      };
+
+      /* =====================================================================
+       * メインループ起動
+       * ===================================================================== */
+      let rafId = null;
+      let lastTime = performance.now();
+
+      function animate(now) {
+        rafId = requestAnimationFrame(animate);
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        lastTime = now;
+        stepSimulation(dt);
+        syncVisualScene(dt);
+        renderer.render(scene, camera);
+      }
+
+      window.onload = function () {
+        resetToFreshPaper();
+        window.__verifyInteractiveStates();
+        renderer.render(scene, camera);
+        lastTime = performance.now();
+        if (rafId) cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(animate);
+      };
+
+      /* =====================================================================
+       * 【入力値分岐の検証対応関係（基準スナップショット: stage=4, survivingCells=17/24, unpainted=(col:2,row:2)）】
+       *
+       * 1. 具体的入力値: { startX: -0.42, startZ: 0.26, endX: -0.24, endZ: 0.35, durationSec: 0.12 }
+       *    発火条件式  : gameState.remainRatio >= 0.70 && gameState.unpaintedSurviving === 0
+       *                  (実測 survivingCells = 17, remainRatio = 0.7083 >= 0.70, unpaintedSurviving = 0)
+       *    到達状態ID  : 'STATE_GRAND_LETTER_COMPLETE'（目標成立状態①：大判の手紙として大完成）
+       *    構造変化    : 3D金縁額縁・赤リボン・封蝋付き封筒（grandFrameGroup）が出現し紙面が立ち上がる。
+       *                  全ヤギが感心拍手（GOAT_APPLAUD_NOD）へ遷移し、次操作は ['TAP_NEW_PAPER_STACK', 'ORBIT_CAMERA'] に変化。
+       *
+       * 2. 具体的入力値: { startX: 0.15, startZ: -0.92, endX: -0.30, endZ: 0.32, durationSec: 0.85 }
+       *    発火条件式  : gameState.remainRatio >= 0.25 && gameState.remainRatio < 0.70 && gameState.unpaintedSurviving === 0
+       *                  (両側ヤギが各2区画・計4区画捕食 → 実測 survivingCells = 13, remainRatio = 0.5417, unpaintedSurviving = 0)
+       *    到達状態ID  : 'STATE_SHAPED_CARD_COMPLETE'（目標成立状態②：かじられ跡が味になる変形カード完成）
+       *    構造変化    : 四角い額縁は非生成で、半月歯型リム付きの13区画変形シルエットに3D編み紐タッセル＆浮遊チャーム群
+       *                  （shapedCardTasselGroup）が装着され、机脇に新規3D紙くず2個が物理積層、ヤギ6匹が GOAT_HAPPY_DANCE へ遷移。
+       *
+       * 3. 具体的入力値: { startX: 0.0, startZ: 2.25, endX: 0.25, endZ: 2.30, durationSec: 3.40 }
+       *    発火条件式  : gameState.remainRatio < 0.25
+       *                  (自動補正なしで両側ヤギが計12区画を捕食 → 実測 survivingCells = 5, remainRatio = 0.2083 < 0.25)
+       *    到達状態ID  : 'STATE_EATEN_SCRAP_HAPPENING'（目標不成立状態：自動補正なし・食べ尽くされハプニング）
+       *    構造変化    : 額縁・タッセルとも非生成、クレヨンが机上に転倒ロック（CRAYON_DROPPED_LOCKED, canDrawPaper = false）され、
+       *                  3D紙くず山が10個へ急増、全ヤギが満腹膨張（GOAT_FULL_BELLY_RUB）＋満腹小紙片ゲップ群（burpConfettiGroup）を発火し、
+       *                  描画・追い払いがロックされて次操作は ['TAP_NEW_PAPER_STACK', 'ORBIT_CAMERA'] のみに制限される。
+       * ===================================================================== */
+    })();
+  </script>
+</body>
+</html>
